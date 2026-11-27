@@ -10,6 +10,9 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 260, max: 320)
         } detail: {
             ZStack {
+                // The viewport stays below the toolbar: extending its dark
+                // background under the toolbar made the title unreadable in the
+                // light appearance and let the toolbar cover the HUD.
                 if model.hasMetal {
                     ViewportView(model: model)
                 } else {
@@ -22,7 +25,6 @@ struct ContentView: View {
                 }
                 HudView(snapshot: model.snapshot)
             }
-            .ignoresSafeArea(.container, edges: .top)
         }
         .frame(minWidth: 800, minHeight: 500)
     }
@@ -45,3 +47,17 @@ struct EmptyStateView: View {
             .allowsHitTesting(false)
     }
 }
+
+#if DEBUG
+#Preview("Synthetic Cloud") {
+    let model = EngineModel()
+    model.loadSyntheticCloud(points: 100_000)
+    return ContentView(model: model)
+        .frame(width: 1000, height: 640)
+}
+
+#Preview("Empty State") {
+    ContentView(model: EngineModel())
+        .frame(width: 1000, height: 640)
+}
+#endif
