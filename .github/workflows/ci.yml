@@ -46,6 +46,8 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPOINTLOOM_WERROR=ON
           cmake --build build -j "$(sysctl -n hw.ncpu)"
           ctest --test-dir build --output-on-failure
+          # Show whether the GPU tests ran or were skipped (no Metal device on the runner).
+          build/Metal/PointloomMetalTests --reporter compact --verbosity high | tail -n 20
 
       - name: Install XcodeGen
         run: brew install xcodegen
