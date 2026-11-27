@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    # Apple Silicon runner with Xcode 26.x: verifies the "Xcode 26+" floor.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          cmake --version
+
+      - name: Core purity check
+        run: |
+          scripts/check_core_purity.sh
+          scripts/test_check_core_purity.sh
+
+      - name: Core only (no Metal) - build and test
+        run: |
+          cmake -S Core -B build-core-only -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPOINTLOOM_WERROR=ON
+          cmake --build build-core-only -j "$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-core-only --output-on-failure
+
+      - name: Metal Toolchain
+        run: |
+          if ! xcrun -sdk macosx metal --version > /dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal --version
+
+      - name: Full build and test (core + Metal + bridge)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPOINTLOOM_WERROR=ON
+          cmake --build build -j "$(sysctl -n hw.ncpu)"
+          ctest --test-dir build --output-on-failure
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: App - build and test
+        run: |
+          xcodegen generate
+          xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Debug build
+          xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'platform=macOS'

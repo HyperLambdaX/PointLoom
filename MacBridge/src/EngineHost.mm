@@ -1,0 +1,113 @@
+#include "PointloomBridge/EngineHost.hpp"
+
+#include <dispatch/dispatch.h>
+#include <os/log.h>
+#include <pthread.h>
+
+#include <exception>
+
+#include "EngineHostImpl.hpp"
+
+namespace {
+
+std::atomic<uint64_t> gLiveHosts{0};
+std::atomic<uint64_t> gDeferredDestructions{0};
+std::atomic<uint64_t> gOffMainDestructions{0};
+
+os_log_t bridgeLog() {
+  static os_log_t log = os_log_create("io.github.hyperlambdax.pointloom", "bridge");
+  return log;
+}
+
+}  // namespace
+
+namespace pointloom::mac {
+
+EngineHost* EngineHost::create(uint64_t physicalMemoryBytes) noexcept {
+  EngineHost* host = nullptr;
+  try {
+    host = new EngineHost();
+    host->impl_ = new Impl();
+    Impl& impl = *host->impl_;
+
+    impl.context = metal::MetalContext::createDefault();
+    if (impl.context) {
+      try {
+        impl.allocator = std::make_unique<metal::MetalAllocator>(impl.context->device());
+        impl.renderer = std::make_unique<metal::MetalRenderer>(
+            impl.context->device(), MTL::PixelFormatBGRA8Unorm, MTL::PixelFormatDepth32Float);
+      } catch (const std::exception& e) {
+        os_log_error(bridgeLog(), "Metal backend unavailable: %{public}s", e.what());
+        impl.renderer.reset();
+        impl.allocator.reset();
+        impl.context.reset();
+      }
+    } else {
+      os_log_error(bridgeLog(), "No Metal device; running without rendering");
+    }
+
+    EngineConfig config;
+    config.physicalMemoryBytes = physicalMemoryBytes;
+    config.allocator = impl.allocator.get();  // nullptr -> plain heap memory
+    impl.engine = makeEngine(config);
+    gLiveHosts.fetch_add(1);
+    return host;
+  } catch (const std::exception& e) {
+    os_log_error(bridgeLog(), "Cannot create the engine: %{public}s", e.what());
+  } catch (...) {
+    os_log_error(bridgeLog(), "Cannot create the engine");
+  }
+  if (host != nullptr) {
+    delete host->impl_;
+    host->impl_ = nullptr;
+    delete host;
+  }
+  return nullptr;
+}
+
+EngineHost::~EngineHost() {
+  if (impl_ == nullptr) return;
+  if (pthread_main_np() == 0) gOffMainDestructions.fetch_add(1);
+  // Teardown order (SPEC 7.1): stop event callbacks -> cancel background work
+  // -> wait for it and for the GPU to finish with every frame -> release.
+  if (impl_->engine) {
+    impl_->engine->setEventCallback(nullptr, nullptr);
+    impl_->engine->shutdown();
+  }
+  if (impl_->allocator) impl_->allocator->waitForAllFrames();
+  impl_->engine.reset();
+  impl_->renderer.reset();
+  impl_->allocator.reset();
+  impl_->context.reset();
+  delete impl_;
+  impl_ = nullptr;
+  gLiveHosts.fetch_sub(1);
+}
+
+Engine& EngineHost::engine() noexcept { return *impl_->engine; }
+
+bool EngineHost::hasMetal() const noexcept { return impl_ != nullptr && impl_->renderer != nullptr; }
+
+uint64_t EngineHost::liveInstanceCount() noexcept { return gLiveHosts.load(); }
+uint64_t EngineHost::deferredDestructionCount() noexcept { return gDeferredDestructions.load(); }
+uint64_t EngineHost::offMainDestructionCount() noexcept { return gOffMainDestructions.load(); }
+
+}  // namespace pointloom::mac
+
+void PLEngineHostRetain(pointloom::mac::EngineHost* host) noexcept {
+  host->refCount_.fetch_add(1, std::memory_order_relaxed);
+}
+
+void PLEngineHostRelease(pointloom::mac::EngineHost* host) noexcept {
+  if (host->refCount_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+  if (pthread_main_np() != 0) {
+    delete host;
+    return;
+  }
+  // The Engine may only be touched on the main thread (ADR-013), so a last
+  // release on another thread moves the destruction there.
+  gDeferredDestructions.fetch_add(1);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    delete host;
+  });
+}
