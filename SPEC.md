@@ -163,7 +163,7 @@ M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决�
 - **ADR-016 多云叠加用"单云 / 多云"两种模式（见 8.8）。** 单云模式像浏览照片；多云模式下每个文件有显示开关，↑/↓ 只在可见点云之间切换活动点云。
 - **ADR-017 按键只有一条派发路径。** 带 ⌘ 的字母快捷键只注册为菜单快捷键，由菜单调用 `Engine::perform`；其余按键（方向键及其组合、单字母、数字、+/−、Esc）只经过 App 的 KeyboardRouter 交给 `Engine::handleKey`，菜单里对应的命令不注册快捷键。焦点移动（聚焦搜索框、在搜索框和列表之间切换）全部由 App 处理，核心不涉及焦点。理由：避免同一个键被处理两次，也避免不带修饰键的菜单快捷键在搜索框打字时被截获；焦点是 SwiftUI 的状态，核心改不了。
 - **ADR-018 核心通过注入的时钟读取时间，自己不创建平台定时器。** 去抖、长按、停止交互后恢复完整绘制、动画等定时行为，由核心通过 `nextDeadline()` 告诉 App 下一次需要唤醒的时间，由 App 用平台定时器调度。理由：核心保持平台无关；测试用可手动推进的假时钟，结果确定，不需要 sleep。
-- **ADR-019 Swift 导入 Engine：核心的 `Engine` 不带任何 Swift 标注，由 `PointloomMacBridge` 里的 apinotes 标成引用类型；桥接层的 `EngineHost` 用 `SWIFT_SHARED_REFERENCE` 导入，持有 Engine 和 Metal 资源，按 7.1 的顺序销毁，析构总在主线程执行。**（M0 确定）
+- **ADR-019 Swift 通过桥接层的 `EngineHost` 使用 Engine：`EngineHost` 用 `SWIFT_SHARED_REFERENCE` 导入 Swift，把 Facade 的方法逐个转发给核心的 `Engine`，并持有 Metal 资源、按 7.1 的顺序销毁，析构总在主线程执行；核心的 `Engine` 和头文件不带任何 Swift 标注。**（M0 确定）
 - **ADR-020 App 通过 Xcode 聚合目标调用 CMake，把三个库编成静态库后链接；着色器在构建时编译并嵌进 `PointloomMetal`；只支持 Apple Silicon（arm64）。**（M0 确定）
 
 ## 7. 接口

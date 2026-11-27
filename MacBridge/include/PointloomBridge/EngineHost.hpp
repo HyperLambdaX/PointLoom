@@ -1,11 +1,13 @@
 #pragma once
 
-// EngineHost owns everything behind one App window: the Metal backend (device,
-// allocator, renderer) and the core Engine, and tears them down in the order
-// required by SPEC 7.1. It is imported into Swift as a reference-counted class
-// (SWIFT_SHARED_REFERENCE). The core's Engine itself carries no Swift
-// annotations; PointloomBridge.apinotes imports it as an unmanaged reference
-// whose lifetime is bounded by its EngineHost (docs/adr/ADR-019).
+// EngineHost is the App's handle to the engine. It owns everything behind one
+// App window: the Metal backend (device, allocator, renderer) and the core
+// Engine, and tears them down in the order required by SPEC 7.1. Swift imports
+// it as a reference-counted class (SWIFT_SHARED_REFERENCE) and calls the
+// Facade through it: every method below forwards 1:1 to pointloom::Engine
+// (Facade.hpp), which itself carries no Swift annotations (docs/adr/ADR-019).
+// All methods are main-thread only, except that the event callback may be
+// invoked by the core on any thread.
 
 #include <swift/bridging>
 
@@ -30,12 +32,22 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   /// Main thread only. Returns nullptr if the Engine cannot be created.
   static EngineHost* create(uint64_t physicalMemoryBytes) noexcept SWIFT_RETURNS_RETAINED;
 
-  /// The Engine. Valid for as long as this host is alive; do not keep it
-  /// beyond the host's lifetime.
-  pointloom::Engine& engine() noexcept;
-
   /// False when no Metal device (or pipeline) is available; the Engine still works.
   bool hasMetal() const noexcept;
+
+  // ---- Facade (forwarded to pointloom::Engine, see Facade.hpp) -------------
+  void perform(pointloom::Action action) noexcept;
+  void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
+  void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;
+  bool handleKey(const pointloom::KeyEvent& event, pointloom::Focus focus) noexcept;
+  void handlePointer(const pointloom::PointerEvent& event) noexcept;
+  void releaseAllInputs() noexcept;
+  bool wantsContinuousRedraw() const noexcept;
+  double nextDeadline() const noexcept;
+  void onMemoryPressure(int32_t level) noexcept;
+  void setEventCallback(pointloom::EventCallback callback, void* context) noexcept;
+  void processPendingEvents() noexcept;
+  pointloom::UiSnapshot snapshot() const noexcept;
 
   // Diagnostics for tests.
   static uint64_t liveInstanceCount() noexcept;

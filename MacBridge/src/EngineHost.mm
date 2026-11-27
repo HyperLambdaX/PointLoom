@@ -84,9 +84,42 @@ EngineHost::~EngineHost() {
   gLiveHosts.fetch_sub(1);
 }
 
-Engine& EngineHost::engine() noexcept { return *impl_->engine; }
-
 bool EngineHost::hasMetal() const noexcept { return impl_ != nullptr && impl_->renderer != nullptr; }
+
+// ---- Facade forwarding ----------------------------------------------------------
+// The Engine's methods are noexcept and catch everything themselves.
+
+void EngineHost::perform(Action action) noexcept { impl_->engine->perform(action); }
+
+void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
+  impl_->engine->debugLoadSyntheticCloud(pointCount);
+}
+
+void EngineHost::setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept {
+  impl_->engine->setViewport(widthPx, heightPx, backingScale);
+}
+
+bool EngineHost::handleKey(const KeyEvent& event, Focus focus) noexcept {
+  return impl_->engine->handleKey(event, focus);
+}
+
+void EngineHost::handlePointer(const PointerEvent& event) noexcept { impl_->engine->handlePointer(event); }
+
+void EngineHost::releaseAllInputs() noexcept { impl_->engine->releaseAllInputs(); }
+
+bool EngineHost::wantsContinuousRedraw() const noexcept { return impl_->engine->wantsContinuousRedraw(); }
+
+double EngineHost::nextDeadline() const noexcept { return impl_->engine->nextDeadline(); }
+
+void EngineHost::onMemoryPressure(int32_t level) noexcept { impl_->engine->onMemoryPressure(level); }
+
+void EngineHost::setEventCallback(EventCallback callback, void* context) noexcept {
+  impl_->engine->setEventCallback(callback, context);
+}
+
+void EngineHost::processPendingEvents() noexcept { impl_->engine->processPendingEvents(); }
+
+UiSnapshot EngineHost::snapshot() const noexcept { return impl_->engine->snapshot(); }
 
 uint64_t EngineHost::liveInstanceCount() noexcept { return gLiveHosts.load(); }
 uint64_t EngineHost::deferredDestructionCount() noexcept { return gDeferredDestructions.load(); }

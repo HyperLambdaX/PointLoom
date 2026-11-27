@@ -20,8 +20,7 @@ final class BridgeSmokeTests: XCTestCase {
     }
 
     func testEngineImportAndInitialSnapshot() throws {
-        let host = try makeHost()
-        let engine = host.engine()
+        let engine = try makeHost()
         let snapshot = engine.snapshot()
         XCTAssertFalse(snapshot.hasData)
         XCTAssertGreaterThan(snapshot.revision, 0)

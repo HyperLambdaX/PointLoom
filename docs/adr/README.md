@@ -26,7 +26,7 @@
 | ADR-016 | 多云叠加用"单云 / 多云"两种模式 | 已接受 | [ADR-016](ADR-016-single-overlay-modes.md) |
 | ADR-017 | 按键只有一条派发路径 | 已接受 | [ADR-017](ADR-017-single-key-dispatch-path.md) |
 | ADR-018 | 核心通过注入的时钟读取时间，自己不创建平台定时器 | 已接受 | [ADR-018](ADR-018-injected-clock.md) |
-| ADR-019 | Swift 导入 Engine：核心类型用 apinotes 标注，桥接层的 EngineHost 用 SWIFT_SHARED_REFERENCE | 已接受 | [ADR-019](ADR-019-swift-import-engine.md) |
+| ADR-019 | Swift 通过桥接层的 EngineHost（SWIFT_SHARED_REFERENCE）使用 Engine | 已接受 | [ADR-019](ADR-019-swift-import-engine.md) |
 | ADR-020 | App 链接原生库的方式：Xcode 调用 CMake 构建静态库；只支持 Apple Silicon | 已接受 | [ADR-020](ADR-020-native-libraries-linking.md) |
 
 ## 如何新增 ADR

@@ -1,4 +1,5 @@
-// Swift module for the App: the bridge headers plus the core Facade they include.
+// Swift module for the App: the bridge headers plus the core Facade types they
+// include. Swift talks to the engine only through pointloom::mac::EngineHost.
 module PointloomBridge {
   header "PointloomBridge/EngineHost.hpp"
   header "PointloomBridge/MetalViewRenderer.h"

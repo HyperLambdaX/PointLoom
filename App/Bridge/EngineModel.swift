@@ -31,8 +31,9 @@ final class EngineModel {
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
 
-    @ObservationIgnored private var host: pointloom.mac.EngineHost?
-    @ObservationIgnored private var engine: pointloom.Engine?
+    /// The engine, as seen from Swift (a reference-counted bridge object that
+    /// forwards the Facade; ADR-019).
+    @ObservationIgnored private var engine: pointloom.mac.EngineHost?
     @ObservationIgnored private var relay: Unmanaged<EngineEventRelay>?
     @ObservationIgnored private var deadlineTimer: DispatchSourceTimer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -42,12 +43,10 @@ final class EngineModel {
     var hasScheduledDeadline: Bool { deadlineTimer != nil }
 
     init(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
-        guard let host = pointloom.mac.EngineHost.create(physicalMemory) else { return }
-        self.host = host
-        let engine = host.engine()
+        guard let engine = pointloom.mac.EngineHost.create(physicalMemory) else { return }
         self.engine = engine
         engineAvailable = true
-        hasMetal = host.hasMetal()
+        hasMetal = engine.hasMetal()
 
         let relay = EngineEventRelay()
         relay.model = self
@@ -68,8 +67,7 @@ final class EngineModel {
         engine?.setEventCallback(nil, nil)
         relay?.release()
         relay = nil
-        engine = nil
-        host = nil
+        engine = nil  // last reference: EngineHost tears everything down (SPEC 7.1)
         engineAvailable = false
     }
 
@@ -110,14 +108,14 @@ final class EngineModel {
     // MARK: - Rendering
 
     var metalDevice: MTLDevice? {
-        guard let host else { return nil }
-        return pointloom.mac.MetalViewRenderer.device(host)
+        guard let engine else { return nil }
+        return pointloom.mac.MetalViewRenderer.device(engine)
     }
 
     @discardableResult
     func draw(drawable: CAMetalDrawable?, pass: MTLRenderPassDescriptor?) -> Bool {
-        guard let host else { return false }
-        let drawn = pointloom.mac.MetalViewRenderer.draw(host, drawable, pass)
+        guard let engine else { return false }
+        let drawn = pointloom.mac.MetalViewRenderer.draw(engine, drawable, pass)
         // Building the snapshot may advance clock-driven animations.
         scheduleDeadline()
         return drawn
