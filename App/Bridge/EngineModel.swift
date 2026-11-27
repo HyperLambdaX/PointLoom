@@ -1,0 +1,208 @@
+import Dispatch
+import Foundation
+import Metal
+import Observation
+import PointloomBridge
+import QuartzCore
+
+/// Implemented by the viewport so the model can ask for redraws.
+@MainActor
+protocol ViewportRedrawing: AnyObject {
+    func setNeedsRedraw()
+    func setContinuousRedraw(_ continuous: Bool)
+}
+
+/// Receives engine events on any thread and forwards them to the model on the
+/// main thread. It is the callback context handed to the C++ engine; the model
+/// clears the callback before releasing it, so the engine never sees a dangling
+/// context (SPEC 7.1 lifecycle).
+final class EngineEventRelay: @unchecked Sendable {
+    weak var model: EngineModel?
+}
+
+/// Owns the C++ engine for the App: forwards calls, publishes UI snapshots
+/// (only when their revision changes) and schedules the engine's deadlines
+/// with a one-shot timer (ADR-018). Holds no business logic.
+@MainActor
+@Observable
+final class EngineModel {
+    /// Latest structured state from the core. Views format it into text.
+    private(set) var snapshot = pointloom.UiSnapshot()
+    private(set) var hasMetal = false
+    private(set) var engineAvailable = false
+
+    @ObservationIgnored private var host: pointloom.mac.EngineHost?
+    @ObservationIgnored private var engine: pointloom.Engine?
+    @ObservationIgnored private var relay: Unmanaged<EngineEventRelay>?
+    @ObservationIgnored private var deadlineTimer: DispatchSourceTimer?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored weak var viewport: ViewportRedrawing?
+
+    /// True while a deadline timer is armed (for tests).
+    var hasScheduledDeadline: Bool { deadlineTimer != nil }
+
+    init(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+        guard let host = pointloom.mac.EngineHost.create(physicalMemory) else { return }
+        self.host = host
+        let engine = host.engine()
+        self.engine = engine
+        engineAvailable = true
+        hasMetal = host.hasMetal()
+
+        let relay = EngineEventRelay()
+        relay.model = self
+        let retained = Unmanaged.passRetained(relay)
+        self.relay = retained
+        engine.setEventCallback(EngineModel.eventCallback, retained.toOpaque())
+        refreshSnapshot()
+    }
+
+    /// Stops callbacks, cancels timers and destroys the engine. Idempotent.
+    func shutdown() {
+        deadlineTimer?.cancel()
+        deadlineTimer = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+        // Order matters: once setEventCallback(nil) returns the engine will not
+        // touch the relay again, so it can be released.
+        engine?.setEventCallback(nil, nil)
+        relay?.release()
+        relay = nil
+        engine = nil
+        host = nil
+        engineAvailable = false
+    }
+
+    // MARK: - Commands
+
+    func perform(_ action: pointloom.Action) {
+        engine?.perform(action)
+        afterEngineCall()
+    }
+
+    func loadSyntheticCloud(points: UInt32) {
+        engine?.debugLoadSyntheticCloud(points)
+        afterEngineCall()
+    }
+
+    // MARK: - Viewport and input
+
+    func setViewport(widthPx: UInt32, heightPx: UInt32, backingScale: Float) {
+        engine?.setViewport(widthPx, heightPx, backingScale)
+        afterEngineCall()
+    }
+
+    func handlePointer(_ event: pointloom.PointerEvent) {
+        engine?.handlePointer(event)
+        afterEngineCall()
+    }
+
+    func releaseAllInputs() {
+        engine?.releaseAllInputs()
+        afterEngineCall()
+    }
+
+    func onMemoryPressure(level: Int32) {
+        engine?.onMemoryPressure(level)
+        afterEngineCall()
+    }
+
+    // MARK: - Rendering
+
+    var metalDevice: MTLDevice? {
+        guard let host else { return nil }
+        return pointloom.mac.MetalViewRenderer.device(host)
+    }
+
+    @discardableResult
+    func draw(drawable: CAMetalDrawable?, pass: MTLRenderPassDescriptor?) -> Bool {
+        guard let host else { return false }
+        let drawn = pointloom.mac.MetalViewRenderer.draw(host, drawable, pass)
+        // Building the snapshot may advance clock-driven animations.
+        scheduleDeadline()
+        return drawn
+    }
+
+    // MARK: - Events
+
+    /// Invoked by the core on any thread; must not call back into the engine.
+    private static let eventCallback: pointloom.EventCallback = { context, kind in
+        guard let context else { return }
+        let relay = Unmanaged<EngineEventRelay>.fromOpaque(context).takeUnretainedValue()
+        let rawKind = kind.rawValue
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let kind = pointloom.EventKind(rawValue: rawKind) else { return }
+                relay.model?.handleEngineEvent(kind)
+            }
+        }
+    }
+
+    private func handleEngineEvent(_ kind: pointloom.EventKind) {
+        switch kind {
+        case .PendingWork:
+            processEvents()
+        case .NeedsRedraw:
+            viewport?.setNeedsRedraw()
+        default:
+            break
+        }
+    }
+
+    func processEvents() {
+        engine?.processPendingEvents()
+        afterEngineCall()
+    }
+
+    private func afterEngineCall() {
+        refreshSnapshot()
+        scheduleDeadline()
+        if let engine {
+            viewport?.setContinuousRedraw(engine.wantsContinuousRedraw())
+        }
+    }
+
+    private func refreshSnapshot() {
+        guard let engine else { return }
+        let latest = engine.snapshot()
+        if latest.revision != snapshot.revision {
+            snapshot = latest
+        }
+    }
+
+    /// Re-arms the single one-shot timer for the engine's next deadline.
+    private func scheduleDeadline() {
+        deadlineTimer?.cancel()
+        deadlineTimer = nil
+        guard let engine else { return }
+        let seconds = engine.nextDeadline()
+        guard seconds >= 0 else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + seconds, leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.deadlineTimer = nil
+                self?.processEvents()
+            }
+        }
+        timer.resume()
+        deadlineTimer = timer
+    }
+
+    // MARK: - System notifications
+
+    /// Releases held inputs when the window loses focus or the App deactivates,
+    /// so a held key or drag never keeps going (SPEC 7.2).
+    func observeFocusLoss(center: NotificationCenter = .default) {
+        let names: [Notification.Name] = [
+            Notification.Name("NSWindowDidResignKeyNotification"),
+            Notification.Name("NSApplicationDidResignActiveNotification"),
+        ]
+        for name in names {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseAllInputs() }
+            }
+            observers.append(token)
+        }
+    }
+}

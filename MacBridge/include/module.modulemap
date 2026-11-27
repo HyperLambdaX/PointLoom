@@ -1,0 +1,7 @@
+// Swift module for the App: the bridge headers plus the core Facade they include.
+module PointloomBridge {
+  header "PointloomBridge/EngineHost.hpp"
+  header "PointloomBridge/MetalViewRenderer.h"
+  requires cplusplus, objc
+  export *
+}

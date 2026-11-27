@@ -1,0 +1,899 @@
+# Pointloom — v1 规格说明
+
+> 文档版本 v0.5（2026-11-27）。项目名 Pointloom（中文名"织点"）。
+>
+> v0.4 合并了外部审查报告中我们认可的修改（拆分构建目标、数据源与显示缓存分离、峰值内存预算、三种版本号、分块读取、GPU 布局约定、拾取协议等）、相机位姿与转动中心分开存储，以及多点云的单云 / 多云两种模式。v0.5 修正了复审发现的问题：平移语义、按键派发、Facade 的时间 / 视口 / 失焦接口、多云模式与搜索的配合、文件夹刷新与改写检测等，详见第 14 节。首个完整版本（MVP）= M0–M5。v1 只做 macOS，但架构上保留以后迁移到其他平台的可能。
+>
+> 给 Claude Code：这是本项目需求和架构的唯一依据，工作方式和命令见 `CLAUDE.md`。标注"建议"的地方可以按实际情况调整，但要在汇报里说明理由；标注"必须"的地方，以及没有标注的地方，都按文档实现，不要自行改动，有疑问先问我。
+
+## 1. 背景与目标
+
+### 1.1 要解决的两个问题
+
+CloudCompare 功能很强，但对于"查看—对比—调试"这种日常流程太重，而且有两个具体的痛点：
+
+1. **转动中心不对**：同时显示多个坐标相差很大的点云时，默认的转动中心是所有点云包围盒的并集中心，往往落在两个点云之间的空地上。
+2. **逐个查看很麻烦**：要在 DB Tree 里手动隐藏上一个、显示下一个，不能像 Finder 那样用 ↑/↓ 直接翻。
+
+Pointloom 是一款轻量、高性能的点云查看器：打开文件夹，用 ↑/↓ 逐个浏览；需要时把原始点云和算法结果叠在一起对比；转动中心始终在你正在看的点云上。以后再加入基础处理算法和节点式工作流（见第 12 节）。它不追求复制 CloudCompare 的算法工具。
+
+**MVP（M0–M5）必须同时解决上面两个问题。**
+
+### 1.2 平台策略（必须）
+
+- **v1 只做 macOS，Mac 上的性能和原生体验是第一位的。** 不做任何 Linux / Windows 的构建、测试或适配。
+- **架构上保留迁移的可能，但只保留几乎零成本的部分**：业务逻辑写在纯 C++ 的核心库里；GPU 后端和平台桥接是独立的构建目标；解码器能写入普通内存。守住这一点的手段是：Mac 上能单独编译出不带 Metal 的核心库并跑通测试，同时用脚本检查核心里没有任何 Apple 专用的头文件和宏（见第 10 节）。
+
+### 1.3 使用场景
+
+- 无人机 LiDAR / SLAM 输出的点云，主要用于电力线巡检：同一个工程目录下有原始数据、裁剪结果、去噪结果和算法分割结果，经常要检查导线、杆塔、植被、地面。
+- 典型的对比流程：同时显示"原始点云"和"导线提取结果"，把导线结果设为活动点云，按 F 聚焦并围绕它旋转，随时开关原始点云，检查提取结果和背景是否吻合。
+- 单个文件最多约 850 万点，设计上限按单个文件 2000 万点考虑；不考虑上亿点的文件。
+- 坐标通常是 UTM 大坐标（数值在几十万到几百万米）。
+- 数据经常放在移动硬盘或 NAS 上：读取时尽量顺序读，避免大量随机 I/O。
+- 用户是 3D 视觉 / C++ 算法工程师。算法可能一边运行一边往正在浏览的文件夹里写结果，所以要处理"文件在读取过程中被改写"的情况，能随时刷新文件夹（⌘R），并在发现文件被改写后重新加载。
+
+### 1.4 产品原则（必须）
+
+- **只读**：绝不修改、移动源文件，也不改变坐标数据本身。
+- **交互路径最短**：常用操作一个按键完成。
+- **"选中""可见""活动""已缓存""正在显示"是不同的概念，分开建模**，互不隐含。
+- **世界坐标一律用 double 保存和计算**；只有局部坐标和每帧算出的相对量用 float。
+- **显示缓存可以抽样、降精度、重排；处理算法必须从数据源取数据**，不能默认使用显示缓存。
+- **渲染受预算约束**：内存和每帧点数都有上限。
+- **可测量**：加载耗时、帧率、内存都能测出来并记录。
+
+## 2. 范围与里程碑总览
+
+| 阶段 | 内容 |
+|---|---|
+| **MVP（M0–M5）** | 单云浏览：打开文件夹或单个 PCD、文件列表、搜索、↑/↓ 切换、手动刷新与改写检测、相机与转动中心、着色、后台加载与缓存、拾取。多云叠加：显示开关、活动点云、F / ⇧F 取景、围绕活动点云旋转 |
+| **M6 LAS** | LAS 1.2–1.4 的未压缩格式 |
+| **M7 打磨与发布** | EDL、监听文件夹自动刷新、设置窗口、图标、开源准备 |
+| **以后** | 见第 12 节 |
+
+## 3. 架构总览（必须）
+
+### 3.1 构建目标
+
+```
+┌ App（SwiftUI + 少量 AppKit）──────────────────────────────────┐
+│ 窗口、菜单、侧边栏、HUD、Inspector、文件对话框、系统服务        │
+│ 采集按键 / 鼠标 / 触控板事件；管理焦点；格式化所有显示的文字    │
+└──────┬─────────────────────────────────┬──────────────────────┘
+       │ 通过 Facade 调用                 │ 每帧调用
+┌──────▼──────────────────────┐  ┌───────▼──────────────────────────────┐
+│ PointloomCore（纯 C++20）    │  │ PointloomMacBridge（Objective-C++/C++）│
+│ 不依赖 Swift、Apple SDK、    │  │ Swift 互操作标注、MetalViewRenderer    │
+│ 任何 GPU API                 │◄─┤ （拿到 Engine 的渲染快照，交给 Metal  │
+│                              │  │  后端绘制）、拾取结果回传              │
+│ io / data / workspace /      │  └───────┬──────────────────────────────┘
+│ loading / camera / input /   │          │
+│ render（平台无关部分）/      │  ┌───────▼──────────────────────────────┐
+│ facade                       │◄─┤ PointloomMetal（C++ + metal-cpp）     │
+└──────────────────────────────┘  │ GPU 内存分配、管线、绘制、拾取读回     │
+                                  └──────────────────────────────────────┘
+```
+
+依赖方向是单向的：`PointloomMetal` 和 `PointloomMacBridge` 依赖 `PointloomCore`，反过来绝不允许。以后如果要做其他平台，就是新增 `PointloomVulkan` 和对应的外壳，核心不动。
+
+### 3.2 什么放核心、什么放适配层（必须）
+
+- **放核心**：领域状态（工作区、文件、活动 / 可见点云）、业务规则（导航、切换策略、多云规则）、相机数学、加载调度和缓存、"按键 / 指针事件 → 动作"的语义映射、渲染场景的描述（画哪些点云、画多少点、什么着色）、拾取请求的发起和结果的处理、所有定时行为的逻辑（时间来自注入的时钟，见 ADR-018）。
+- **放适配层**（Metal 后端、桥接、App）：GPU 资源和绘制、平台生命周期、原生输入事件的采集和转换、焦点管理、平台定时器、窗口和系统服务（文件对话框、bookmark、内存压力通知、菜单）、界面的排版和文字格式化（数字格式、⌘ 还是 Ctrl 的显示、无障碍描述等）。
+- 核心给界面的是**结构化数据**（点数、包围盒、状态码、枚举），不是拼好的句子。
+
+## 4. 技术栈与约束（必须）
+
+| 项 | 选择 |
+|---|---|
+| App | SwiftUI + 少量 AppKit，最低支持 macOS 15；视口是 `MTKView` 子类，通过 `NSViewRepresentable` 嵌入 |
+| 核心 | C++20，CMake 构建。`PointloomCore` 不能包含任何 Apple 头文件、Swift 头文件或 GPU API，由 CI 中的纯度检查保证（见第 10 节） |
+| 渲染 | `PointloomMetal` 用 Apple 官方的 metal-cpp（C++17 以上，仅头文件，Apache 2.0）。着色器用 MSL，保持简单，不用 Metal 独有的高级特性（argument buffer、mesh shader 等） |
+| 不选的渲染方案 | SceneKit（已被 Apple 标为弃用）、RealityKit、SwiftUI `Canvas`、OpenGL（macOS 上已弃用）。WebGPU 的 point-list 只能画 1 像素的点，要画大点就得另做四边形或计算着色器光栅化；v1 不选它，是为了先在 macOS 上只保留一条经过验证的路径 |
+| 线程 | 用 `std::thread` 加原子取消标志，不用 `std::jthread` / `std::stop_token`（不同标准库的支持程度不一致）。核心里不能用 GCD |
+| 浮点解析 | 用 fast_float（仅头文件），不用浮点版 `std::from_chars`（同样存在标准库支持差异） |
+| 文件读取 | 分块读取（`pread`，每次几 MB），不用 mmap，见 8.1 |
+| Swift ↔ C++ | Swift 直接调用 C++（`SWIFT_OBJC_INTEROP_MODE = objcxx`），只通过 Facade 和桥接层交互，规则见 7.1 |
+| 工程 | 核心、Metal 后端、桥接都用 CMake（它是源文件组成的唯一依据）；App 用 XcodeGen 的 `project.yml` 生成 `.xcodeproj`（Info.plist 的内容也写在 `project.yml` 里），不手改、也不提交 pbxproj。App 怎么链接这些库由你决定，写进 `CLAUDE.md` |
+| 第三方依赖 | 不用 PCL、PDAL。只允许 metal-cpp、fast_float、Catch2 v3（测试）、liblzf（**仅测试**，作为 LZF 压缩的参考实现）、XcodeGen（工具）。其他依赖要先问。所有库都以固定版本放进仓库的 `third_party/`（Catch2 v3 用官方提供的 amalgamated 两个文件），构建时不需要联网 |
+| Swift | Xcode 26+（Swift 6 工具链），使用 Swift 5 语言模式；App 的状态用 `@MainActor` + `@Observable` |
+| 沙盒与分发 | v1 不开 App Sandbox（不上架 App Store，计划开源到 GitHub），开启 Hardened Runtime；暂不做 Developer ID 签名和公证，见第 13 节 |
+| 坐标系 | 世界坐标 Z 轴向上（LiDAR / UTM 习惯），所有相机和旋转逻辑都按 Z-up 实现；图形 API 的裁剪空间约定见 7.4 |
+| 界面语言 | English；遵循 macOS HIG 的大小写规则（菜单项和按钮用 Title Case，说明文字用 sentence case） |
+| 代码语言 | 代码、标识符、注释、commit message、README 用英文；`SPEC.md` 和 ADR 用中文 |
+| 许可证 | 不能复制 CloudCompare 等 GPL 项目的代码；参考任何第三方实现之前，先确认它的许可证 |
+| 测试机 | MacBook Air M4（16 GB）、MacBook Pro M2 Max（32 GB）、Mac mini M4 Pro（24 GB）；性能数据注明是在哪台机器上测的 |
+
+## 5. 目录结构（建议）
+
+```
+Pointloom/
+├─ CLAUDE.md
+├─ SPEC.md
+├─ project.yml                  # XcodeGen：App（含 Info.plist 的内容）
+├─ scripts/
+│  └─ check_core_purity.sh      # 核心纯度检查，见第 10 节
+├─ .github/workflows/ci.yml     # macOS：纯度检查 + 无 Metal 的核心构建 + 完整构建和测试
+├─ docs/
+│  ├─ adr/                      # 架构决策记录，M0 时按第 6 节建好初始文件
+│  └─ perf.md                   # 实测性能记录
+├─ Core/                        # PointloomCore（纯 C++20）
+│  ├─ CMakeLists.txt            # 可以单独作为 CMake 项目构建
+│  ├─ include/pointloom/        # 对外头文件；Facade.hpp 是给外壳用的入口
+│  ├─ src/  io/ data/ workspace/ loading/ camera/ input/ render/ facade/
+│  ├─ third_party/              # fast_float、catch2（amalgamated）、liblzf（仅测试）
+│  ├─ tests/                    # Catch2
+│  ├─ tests/fixtures/           # 用 PCL / Open3D 生成的小样本文件 + 生成脚本
+│  └─ tools/cloudinfo.cpp       # 命令行：打印文件头信息和各阶段耗时（使用普通内存）
+├─ Metal/                       # PointloomMetal（C++ + metal-cpp）
+│  ├─ CMakeLists.txt
+│  ├─ src/                      # MetalAllocator、MetalRenderer、Shaders.metal
+│  └─ third_party/metal-cpp/
+├─ MacBridge/                   # PointloomMacBridge：Swift 互操作标注、MetalViewRenderer
+├─ App/                         # SwiftUI
+│  ├─ PointloomApp.swift
+│  ├─ AppCommands.swift         # 菜单
+│  ├─ Bridge/                   # EngineModel：把核心事件转到 @MainActor，调度 nextDeadline 定时器
+│  ├─ Platform/                 # 文件对话框、bookmark、内存压力、KeyboardRouter
+│  ├─ Viewport/                 # MTKView 子类
+│  └─ Views/                    # Sidebar、FileRow、HUD、Legend、Inspector、EmptyState、PerfOverlay
+└─ AppTests/                    # App 的少量测试（桥接冒烟测试等）
+```
+
+## 6. 已定决策（ADR）
+
+M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决策，同样补一条。
+
+- **ADR-001 App 用 SwiftUI，渲染用 Metal；Metal 代码通过 metal-cpp 写在独立的 `PointloomMetal` 里。** 不用 SceneKit。代价是相机、渲染器、拾取都要自己写。
+- **ADR-002 坐标链：世界坐标用 double + 每个点云一个原点 + 局部坐标用 float + 渲染时相对相机计算（camera-relative）。** 原点取第一个读取块中有效点的各轴中位数：它只需要落在数据范围内，不追求全局中心，也不需要额外的随机读取，并且不受零星飞点影响。每个点云就是一个"tile"，v1 不再细分；解码后检查局部坐标的实际幅度，超出量化预算时给出提示（见 8.1）。
+- **ADR-003 活动点云和可见点云分开。** 默认以活动点云的稳健中心作为转动中心；不可见的点云（即使已缓存）不影响相机；Fit Visible 只能由用户明确触发。
+- **ADR-004 选中立即响应，加载异步完成。** 每次显示请求都带一个 `viewRequestId`，过时的结果绝不覆盖当前显示；预读可以取消。
+- **ADR-005 格式顺序：先 PCD（ascii / binary / binary_compressed），M6 做 LAS，LAZ 不在计划内。**
+- **ADR-006 v1 不做 LOD / 八叉树。** 用块级打乱加点预算控制每帧负载；只有实测证明不够时才重新评估。
+- **ADR-007 读取器自己写（C++），不引入 PCL / PDAL。** 只有将来需要 LAZ 时再评估 PDAL。LZF 解码自己实现，liblzf 只在测试中作为参考。
+- **ADR-008 单云模式下切换文件的相机策略默认是"智能"（见 8.7），可在设置里改成"总是取景"或"保持视角"；⌘↑/⌘↓ 永远保持视角。** 多云模式下切换活动点云永远保持视角。v1 不做每个文件单独保存视角。
+- **ADR-009 相机朝向用 Z-up 的转台模型（yaw / pitch，不允许 roll）；相机位姿（位置 + 朝向）和转动中心分开存储；平移只移动相机，转动中心的世界坐标保持不变。** 理由：转台模型不会累积滚转；位姿和转动中心分开后，更换转动中心时画面可以保持不动，旋转和缩放时转动中心在屏幕上的位置也保持不变；平移不带动转动中心，用户用 P 选中的点在平移后仍然是原来那个点，不会变成悬在空中的点。
+- **ADR-010 切到还没加载好的文件时，旧点云变暗，HUD 写明"正在加载 A，当前显示 B"，而不是清空视口。**
+- **ADR-011 业务逻辑完整的核心 + 独立的平台适配层。** 划分规则见 3.2。
+- **ADR-012 核心通过分配器接口和渲染快照与 GPU 后端交互**，不包含任何 GPU 类型（见 7.3）。v1 只有 `PointloomMetal`。
+- **ADR-013 核心的状态只在主线程上修改，v1 的渲染也在主线程。** 后台线程只负责读文件和解码；GPU 的完成回调（命令缓冲区完成、拾取读回、延迟释放的确认）运行在 Metal 的内部线程上。它们都只把结果放进事件队列，由主线程处理并校验版本号。渲染快照是不可变的，以后需要时可以把渲染挪到单独的线程。
+- **ADR-014 数据分三层：数据源（Dataset）、显示用点云（RenderCloud）、GPU 资源。** 显示点云到源数据的索引映射必须可以重建，但不逐点存储（见 8.2）。
+- **ADR-015 文件用分块读取，不用 mmap。** 理由：文件可能在读取过程中被算法改写，mmap 遇到文件被截断会触发 SIGBUS；分块读取只会表现为"读到的字节不够"，可以正常报错。顺序解码时两者吞吐相近。
+- **ADR-016 多云叠加用"单云 / 多云"两种模式（见 8.8）。** 单云模式像浏览照片；多云模式下每个文件有显示开关，↑/↓ 只在可见点云之间切换活动点云。
+- **ADR-017 按键只有一条派发路径。** 带 ⌘ 的字母快捷键只注册为菜单快捷键，由菜单调用 `Engine::perform`；其余按键（方向键及其组合、单字母、数字、+/−、Esc）只经过 App 的 KeyboardRouter 交给 `Engine::handleKey`，菜单里对应的命令不注册快捷键。焦点移动（聚焦搜索框、在搜索框和列表之间切换）全部由 App 处理，核心不涉及焦点。理由：避免同一个键被处理两次，也避免不带修饰键的菜单快捷键在搜索框打字时被截获；焦点是 SwiftUI 的状态，核心改不了。
+- **ADR-018 核心通过注入的时钟读取时间，自己不创建平台定时器。** 去抖、长按、停止交互后恢复完整绘制、动画等定时行为，由核心通过 `nextDeadline()` 告诉 App 下一次需要唤醒的时间，由 App 用平台定时器调度。理由：核心保持平台无关；测试用可手动推进的假时钟，结果确定，不需要 sleep。
+- **ADR-019 Swift 导入 Engine：核心的 `Engine` 不带任何 Swift 标注，由 `PointloomMacBridge` 里的 apinotes 标成引用类型；桥接层的 `EngineHost` 用 `SWIFT_SHARED_REFERENCE` 导入，持有 Engine 和 Metal 资源，按 7.1 的顺序销毁，析构总在主线程执行。**（M0 确定）
+- **ADR-020 App 通过 Xcode 聚合目标调用 CMake，把三个库编成静态库后链接；着色器在构建时编译并嵌进 `PointloomMetal`；只支持 Apple Silicon（arm64）。**（M0 确定）
+
+## 7. 接口
+
+### 7.1 Facade：Swift 与核心之间的边界（必须）
+
+App 只能通过 `Core/include/pointloom/Facade.hpp`（以及桥接层里的 `MetalViewRenderer`）和 C++ 交互：
+
+- **线程**：所有方法都只能在主线程调用。唯一的例外是事件回调：核心可能在任意线程调用它，App 收到后切回主线程，再调用 `processPendingEvents()`。
+- **异常**：边界上的每个函数内部都用 `try/catch` 捕获所有异常（包括内存分配失败），转成错误结果或错误事件返回；对外标注 `noexcept`。C++ 异常一旦传进 Swift 就是致命错误。
+- **类型简单**：只用基本类型、简单结构体、`std::string`、`std::vector`。不用模板（包括 `std::optional`、`std::array`、`std::pair`）、`std::function`、裸指针所有权转移，也不用 C 数组（导入 Swift 后会变成元组）。需要表达"可能没有"时用 0 或标志位；三维量用 `Vec3d` 结构体。
+- **点数据绝不跨越这个边界**；App 拿到的只有状态快照。
+- **文件用稳定的 `FileId` 标识**，不用行号（扫描、搜索、排序都会改变行号）。`FileId` 从 1 开始，0 表示"无"；刷新文件夹后，同一相对路径的文件保持同一个 `FileId`。
+- **Swift 导入方式**：`Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARED_REFERENCE` 标注）。这些 Swift 专用的标注只放在 `PointloomMacBridge` 里，`PointloomCore` 的头文件不依赖它们。如果遇到障碍，可以退回到"不透明句柄 + C 函数"的方式。选哪种记进 ADR。
+- **生命周期**：销毁 `Engine` 的顺序必须是：停止事件回调 → 取消所有后台任务 → 等待任务收尾和 GPU 资源释放 → 释放桥接对象。App 传给事件回调的上下文指针，在回调停止之前必须一直有效。
+
+### 7.2 Facade 草案（建议，可调整，但必须遵守 7.1）
+
+```cpp
+namespace pointloom {
+
+using FileId = uint64_t;                // 从 1 开始，0 表示"无"
+struct Vec3d { double x, y, z; };
+struct MatchRange { int begin, end; };  // UTF-8 字节偏移，左闭右开
+
+enum class Action : uint16_t {          // 菜单命令和按键最终都落到这些动作上
+  OpenFolder, OpenFile, BrowseEnclosingFolder, ReloadFolder,
+  Next, Previous, NextKeepView, PreviousKeepView,
+  FitActive, FitActiveFullExtent, FitVisible, ResetView,
+  PickPivot, PivotAtScreenCenter, ToggleOverlayMode,
+  ColorHeight, ColorIntensity, ColorRgb, ColorLabel, ColorByCloud,
+  PointSizeUp, PointSizeDown, ToggleHud, ToggleInspector, TogglePerf,
+  CancelLoad,
+};
+
+enum class Key : uint16_t { Up, Down, Left, Right, Escape, F, R, H, O, P,
+                            Digit1, Digit2, Digit3, Digit4, Digit5, Plus, Minus };
+enum Modifier : uint32_t { Shift = 1, Alt = 2, Primary = 4 /* macOS 上是 ⌘ */ };
+enum class Focus : uint8_t { List, Viewport, TextField, Modal };
+
+struct KeyEvent     { Key key; uint32_t modifiers; bool down; bool repeat; };
+struct PointerEvent { PointerKind kind; float x, y, dx, dy; float magnify;   // 坐标单位：像素，原点在左上角
+                      uint32_t modifiers; int clickCount; bool precise; };   // precise：触控板
+
+struct FileRow {
+  FileId id; std::string name, subfolder;
+  uint64_t pointCount, fileBytes;
+  std::vector<MatchRange> matches;      // 文件名中的匹配位置
+  RowState state; bool visible; bool active; bool precisionWarning;
+  bool pinned;                          // 多云模式下不匹配搜索、但因为可见而固定在 Visible 分组的行
+};
+
+struct HudInfo {                        // 结构化数据，由 App 负责格式化成文字
+  FileId selected, requested, displayed;   // 三者可能不同，见 8.3；0 表示无
+  int index, total;                     // 当前文件在导航列表中的位置
+  uint64_t sourcePointCount, loadedPointCount;
+  Vec3d extent;                         // 稳健包围盒的尺寸（米）
+  float sourceQuantization;             // 源坐标量化间距（米），见 8.1
+  LoadStatus status;                    // Idle / Loading / Cancelled / Failed / Subset / NoPoints …
+  Toast toast;                          // 短暂提示的类型和参数，比如 KeptView、Framed、NoPointHere、FileReloaded
+  bool showPivot; Vec3d pivotWorld;     // 拾取后短暂显示
+};
+
+struct UiSnapshot {
+  uint64_t revision;                    // 只有内容变化时才递增；App 据此决定是否刷新界面
+  std::vector<FileRow> rows;            // 导航列表；多云模式下 pinned 行排在最前
+  DisplayMode mode;                     // Single / Overlay
+  HudInfo hud; LegendInfo legend; InspectorInfo inspector; PerfInfo perf;
+  bool hasData; bool canBrowseEnclosingFolder; bool pickingPivot;
+};
+
+enum class EventKind : uint8_t { PendingWork, NeedsRedraw, ShowOpenPanel /* … */ };
+
+class Engine {
+public:
+  // 工作区
+  void openFolder(const char* utf8Path) noexcept;
+  void openFile(const char* utf8Path) noexcept;
+  void setQuery(const char* utf8) noexcept;
+  void selectFile(FileId id, bool fitActive) noexcept;   // 点击列表行；双击时 fitActive = true
+  void setVisible(FileId id, bool visible) noexcept;     // 多云模式下的显示开关
+  void perform(Action) noexcept;                          // 菜单命令
+
+  // 视口与输入
+  void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;
+  bool handleKey(const KeyEvent&, Focus) noexcept;        // 返回 true 表示核心已处理，App 应吞掉这个事件
+  void handlePointer(const PointerEvent&) noexcept;
+  void releaseAllInputs() noexcept;                       // 结束所有按住的按键和进行中的拖动
+  bool wantsContinuousRedraw() const noexcept;            // 惯性旋转、按住 ←→、动画期间为 true
+
+  // 时间、系统服务和事件
+  double nextDeadline() const noexcept;                   // 距离下一个定时任务的秒数；< 0 表示没有
+  void onMemoryPressure(int level) noexcept;              // 0 正常、1 warning、2 critical
+  void setEventCallback(void (*cb)(void* ctx, EventKind), void* ctx) noexcept;
+  void processPendingEvents() noexcept;                   // 主线程调用：执行到期的定时任务，处理事件队列
+  UiSnapshot snapshot() const noexcept;
+};
+}
+```
+
+- `Engine` 由桥接层创建：`makeEngine(EngineConfig)`。`EngineConfig` 里带上物理内存大小、GPU 后端提供的分配器（见 7.3）和时钟。不传分配器时使用普通内存，`cloudinfo` 和测试都走这条路径；不传时钟时使用 `std::chrono::steady_clock`。
+- **时间（见 ADR-018）**：核心的所有定时行为（80 ms 去抖、←→ 长按 200 ms、停止交互 150 ms 后恢复完整绘制、200 ms 居中动画等）都基于注入的时钟。App 每次调用 Engine 之后读取 `nextDeadline()`，用一个一次性定时器在到期时调用 `processPendingEvents()`；动画期间 `wantsContinuousRedraw()` 为 true，视口连续绘制，核心在每帧生成渲染快照时按时钟推进动画。测试用可手动推进的假时钟，不 sleep。提示的淡入淡出属于界面表现，由 App 自己计时。
+- **视口**：视口尺寸或 `backingScaleFactor` 变化时调用 `setViewport`。取景、拾取和指针坐标换算都用这里的尺寸，不依赖绘制时才传入的尺寸。
+- **失焦**：窗口失去焦点、App 进入后台、弹出模态窗口或文件对话框时调用 `releaseAllInputs`，结束按住的方向键和进行中的拖动。否则按住 → 时切到别的 App，keyUp 送不到我们的窗口，视图会一直转下去。
+- `processPendingEvents()` 每次处理的事件数量有上限；没处理完时，核心再发一次 `PendingWork` 事件。
+- App 只在 `UiSnapshot.revision` 变化时刷新界面，不要每一帧都复制几千行的文件列表。
+- "Open Folder"这类需要系统对话框的动作：核心发出 `ShowOpenPanel` 事件，由 App 弹出 `NSOpenPanel`；或者 App 在菜单里直接弹出对话框，再调用 `openFolder`。两种方式选一种，记进 ADR。
+
+### 7.3 核心与 GPU 后端之间的接口（C++ 内部，必须）
+
+这一层只在 C++ 之间使用，不受 7.1 的"类型简单"限制，可以用虚接口。
+
+**分配器**：
+
+```cpp
+struct Allocation { AllocationId id; void* cpuPtr; size_t bytes; };
+
+class GpuAllocator {                    // 由 GPU 后端实现；核心另有一个普通内存的默认实现
+public:
+  virtual Allocation allocate(size_t bytes, AllocationKind) = 0;   // 返回 CPU 可写的内存
+  virtual void publish(AllocationId) = 0;      // CPU 写完后调用；完成时通过事件通知核心
+  virtual void release(AllocationId) = 0;      // 延迟到 GPU 不再使用后才真正释放
+  virtual MemoryModel memoryModel() const = 0; // 统一内存，还是 CPU / 显存分开计算
+};
+```
+
+- Apple Silicon 上，`PointloomMetal` 分配 `storageModeShared` 的 `MTLBuffer`，解码器直接写进去，`publish` 几乎可以立即完成（仍然要保证 CPU 写入完成之后才开始 GPU 读取）。以后如果有独立显卡的后端，`publish` 就是"从暂存区上传到显存"。所以加载状态机里始终保留"上传中"这一步（见 8.4）。
+- `release` 必须延迟：一个点云被缓存淘汰时，GPU 可能还在用它画正在进行中的帧。后端要跟踪进行中的帧，等 GPU 用完再释放。
+- **线程**：Metal 的完成回调（命令缓冲区完成、拾取读回、延迟释放的确认）运行在 Metal 的内部线程上，只能把结果放进核心的事件队列，由主线程在 `processPendingEvents()` 里处理（ADR-013），不能直接调用 `Engine`。
+
+**渲染快照**：核心每帧生成一个不可变的 `RenderSceneSnapshot`，内容包括：相机的视图旋转矩阵和投影矩阵、每个参与绘制的点云（见 8.3）的 `AllocationId`、`originRel`（见 8.6）、本帧绘制的点数、着色模式和参数、是否变暗、转动中心标记、方向轴，以及待处理的拾取请求。后端只照着快照画，不读任何工作区状态。
+
+**拾取协议**：
+
+- 拾取请求由核心发起（P、⇧P、双击、转动中心不在屏幕上时的自动拾取），放在渲染快照里，带有 `pickRequestId`、它所属的 `viewRequestId`、目标像素和窗口大小。
+- 后端用一次小范围的 ID 渲染完成拾取：以目标位置为中心的 N×N 像素窗口（默认 15×15，自动拾取时可能扩大到 61×61，见 8.7），用 scissor 限定，写入 `R32Uint` 纹理，并带深度附件（reverse-Z），保证每个像素记录的是最前面的点。写入的值是**全局拾取 ID**：0 表示没命中；快照里为每个参与绘制的点云分配一段连续的 ID 区间（区间起点 + vertex_id），生成快照时检查 ID 总数不超过 2³² − 1。
+- 窗口内有多个像素命中时，选离目标位置最近的像素；距离相同时，选深度更靠近相机的。
+- 读回是异步的。结果通过桥接层交回核心时带上 `pickRequestId`；如果对应的显示请求已经过时（比如期间切换了文件），核心直接丢弃这个结果，**旧的拾取结果绝不能修改新视图的转动中心**。
+- 注意：scissor 只减少片元的工作，顶点仍然要全部处理一遍。拾取耗时要实测。
+
+### 7.4 GPU 数据布局约定（必须）
+
+这些约定用 `static_assert` 检查，并用已知的点数据验证渲染结果：
+
+- **位置**：每个点 3 个 float32，紧密排列，步长 12 字节。Metal 着色器里用 `packed_float3` 读取。（以后如果用 Vulkan，应通过格式为 `R32G32B32_SFLOAT`、步长为 12 的顶点属性读取；不要用 std430 的 `vec3` 数组，它的步长是 16 字节。）
+- **属性**：强度是 float32 数组；颜色是每点 4 个 uint8（R、G、B、A 依次排列）；类别是 uint32 数组。每种属性一个单独的缓冲区，文件里没有的属性就不分配。
+- **Uniform**：用显式填充对齐到 16 字节的结构体；矩阵按列主序存储。
+- **裁剪空间**：深度范围 [0, 1]，使用 reverse-Z（见 8.6）。
+- **像素坐标**：拾取和指针事件都用像素坐标，原点在视口左上角；App 负责把点（pt）乘以 `backingScaleFactor` 换算成像素。
+- **颜色空间**：drawable 用 `bgra8Unorm`（不带 `_srgb` 后缀），`CAMetalLayer.colorspace` 设为 sRGB；着色器直接输出 sRGB 编码的颜色值（色带表和点云文件里的 RGB 都按 sRGB 编码处理），不做线性化。变暗（乘 0.35）等运算因此发生在 gamma 空间，v1 可以接受；M7 做 EDL 时如果需要线性空间，再记一条 ADR。不要把 `_srgb` 像素格式和"着色器输出 sRGB 值"混用，否则颜色会发灰或发暗。
+
+## 8. 核心各模块
+
+### 8.1 读取器（`io/`）
+
+#### PCD 格式要点（必须全部正确处理）
+
+文件头是 ASCII 文本，逐行解析；`#` 开头的是注释，换行要兼容 `\r\n`。字段依次是 `VERSION`、`FIELDS`、`SIZE`、`TYPE`（I/U/F）、`COUNT`、`WIDTH`、`HEIGHT`、`VIEWPOINT`、`POINTS`、`DATA`，`DATA` 行之后紧接着就是数据区。
+
+- **`COUNT` 可以省略，省略时每个字段的 COUNT 都是 1。**
+- 三种 `DATA` 格式：
+  - `ascii`：每行一个点，空白分隔，可能出现 `nan`。用 fast_float 解析，不要用 iostream。
+  - `binary`：逐点交错存储（AoS），每个点的字节数 = Σ(SIZE × COUNT)。
+  - `binary_compressed`：数据区开头是 `uint32 压缩后字节数` 和 `uint32 解压后字节数`，后面跟一个 LZF 压缩块。**解压后的数据按字段分块存储（SoA）**：先是所有点的第 1 个字段，再是所有点的第 2 个字段，依此类推。`_` 填充字段和 COUNT>1 的字段在压缩布局中的处理方式要和 PCL 保持一致（实现前先对照 PCL 的读写代码确认），绝不能把普通 binary 的偏移计算套在压缩数据上。
+- 字段：
+  - `x y z`：类型可能是 F4、F8，甚至 I/U，统一按 double 读取。
+  - 强度：字段名 `intensity`，也兼容 `i` 和 `reflectance`；类型可能是 F4、U1 或 U2。
+  - 颜色：`rgb` 可能是 F4（按 PCL 惯例把 `0x00RRGGBB` 的位模式塞在一个 float 里，需要按位重新解释），也可能是 U4 整数；`rgba` 是 U4；也兼容分开存的 `r g b`（U1）。
+  - 类别：`label`、`classification`、`class`，类型 U1、U2 或 U4。
+  - 其他字段（normal、ring、timestamp、cluster_id、`_` 填充字段、COUNT>1 的数组字段）v1 按字节数跳过，但要出现在字段列表里，Inspector 会显示，以后做"按任意字段着色"时也会用到。
+- 读取二进制数据时一律用 `memcpy` 取值，不要把字节指针强转成 `float*` 等类型直接解引用（地址可能未对齐）。
+- 点数、字段尺寸、解压长度等所有长度计算都要做溢出检查。
+- `HEIGHT > 1` 的有序点云按平铺处理；xyz 里有 NaN 或 Inf 的点不进入显示缓存。
+- 点数以 `WIDTH × HEIGHT` 为准，并和 `POINTS` 交叉校验。两者不一致、数据区长度不够，或者文件头不合法时，返回错误，不能越界读取。
+
+LZF 解码自己实现（liblzf 格式，几十行代码），必须做完整的越界检查；测试中用 liblzf 生成压缩数据作为参考。
+
+#### 读取方式（必须，见 ADR-015）
+
+- 用 `pread` 分块读取（每块几 MB），读到的字节数不足时按"文件被截断"报错。整个解码过程只做顺序读取，不做额外的随机读取。
+- 读取前和读取完后各检查一次文件大小和修改时间；两次不一致时，把结果标记为过期并丢弃，稍后重新加载。
+- `sourceRevision` = 文件大小 + 修改时间。缓存的键包含它；选中文件时的改写检测见 8.3。
+
+#### 解码目标和接口（建议，可调整）
+
+- **解码器只认 `DecodeTarget` 里的裸指针**，不关心内存来自哪里：可以是 `GpuAllocator` 分配的共享内存，也可以是普通内存（`cloudinfo`、测试）。
+- **属性分开存储（SoA）**；文件里没有的属性就不分配。
+- **可以取消**：解码过程中定期检查一个原子取消标志，被取消时尽快返回，并且不泄漏资源。
+
+```cpp
+namespace pointloom::io {
+
+struct DecodeTarget {               // 由调用方分配
+  uint64_t capacity;
+  float*    positions;              // 3 个 float32 一组，紧密排列（已减去原点）
+  float*    intensity;              // 可为 nullptr
+  uint8_t*  rgba;                   // 可为 nullptr；每点 4 字节，R G B A
+  uint32_t* label;                  // 可为 nullptr
+};
+
+struct DecodeResult {
+  bool ok; bool cancelled; bool stale; std::string error;
+  uint64_t sourcePointCount;        // 文件中的点数
+  uint64_t loadedPointCount;        // 实际写入显示缓存的点数（可能为 0）
+  double origin[3];                 // 本点云的原点（世界坐标）
+  Bounds3d sourceBounds;            // 全部有效点的真实包围盒（世界坐标，double；没有有效点时为空）
+  Bounds3d loadedBounds;            // 写入显示缓存的点的包围盒（世界坐标，double）
+  Bounds3d robustBounds;            // 稳健包围盒：每个轴取 0.5% / 99.5% 分位数（基于抽样，近似值）
+  std::optional<double> principalYaw;  // XY 主方向（弧度，见统计量）；方向不明显时为空
+  float intensityLo, intensityHi;   // 强度的 2% / 98% 分位数（基于抽样）
+  float sourceQuantization;         // 源坐标量化间距，只对 float32 源有意义
+  float maxLocalMagnitude;          // 局部坐标的最大绝对值
+  IndexMap indexMap;                // 显示顺序 → 源记录序号的重建信息，见 8.2
+  Timings timings;                  // read / decode / shuffle / stats
+};
+}
+```
+
+#### 坐标链（必须，见 ADR-002）
+
+float32 相邻可表示值的间距（量化间距）是 `2^(⌊log₂|x|⌋ − 23)`：数值约 1 万时约 0.98 mm，约 5 万时约 3.9 mm，约 100 万时约 6.25 cm，约 500 万时约 50 cm。这只是数值量化间距，不是测量精度，也不是整条渲染链的误差上限。
+
+1. **读入**：xyz 一律按 double 读取（F4 源先转成 double）。
+2. **原点**：取第一个读取块（几 MB）中有效点的各轴中位数（double，世界坐标）。原点只需要落在数据范围内，不追求全局中心，局部坐标的幅度由第 4 步检查兜底。这样不需要额外的随机读取（数据放在移动硬盘或 NAS 上时，几千次随机读取可能要几十秒），三种格式也走同一条路径：binary 和 ascii 用第一块里的点；binary_compressed 用解压后 x / y / z 数据块各自开头的一段。中位数不会被零星的飞点带偏，因此不需要"超限后重新解码"这条路径。
+3. **局部坐标**：每个点先在 double 下减去原点，再转成 float 写入缓冲区。解码过程中不能生成完整的 double 点云副本。
+4. **幅度检查**：解码时记录局部坐标的最大绝对值。超过 50 km（量化间距约 3.9 mm）时，说明这个文件本身跨度就很大，在 Inspector 里提示，不重新解码。50 km 是经验阈值，不是精度保证。
+5. **渲染**：每一帧在 CPU 上用 double 算出 `点云原点 − 相机位置`，再转成 float 交给着色器（见 8.6）。**不能**在着色器里用两个大的 float 坐标相减。
+6. **显示坐标**：界面上显示的拾取点坐标 = 点云原点（double）+ 局部坐标，这是"显示重建坐标"。需要原始精度时，通过显示到源的索引映射回查源数据（见 8.2）。
+7. **源坐标量化**：如果文件里的 xyz 本来就是 float32，而且坐标很大，那么精度在写文件时就已经丢失了，本程序无法恢复，局部原点只能避免继续丢失。读取时计算源坐标在最大幅度处的量化间距，大于等于 1 cm 时在 Inspector 和 HUD 里提示，用"源坐标量化间距约 0.25 m"这类说法，不要说成"精度"，避免让人误以为是扫描精度。
+
+#### 块级打乱（给"点预算"用）
+
+渲染时会只画前 N 个点来降低负载（见 8.6）。LiDAR 点按扫描线顺序存储，不打乱的话，前 N 个点只覆盖文件开头的一段数据。
+
+- 每 32 个源记录为一块，用固定种子打乱块的顺序（种子可以由文件大小派生），所有属性缓冲区使用同一个排列。
+- 这是为了**改善前缀子集的空间覆盖**，不保证空间均匀，也不保证稀疏结构（比如导线）完整。效果要用真实点云验证。
+- 目标：1000 万点在 100 ms 以内。
+
+#### 统计量
+
+解码时顺便算出：源数据和已加载数据的真实包围盒（在 double 坐标上累积）、稳健包围盒（每个轴 0.5% / 99.5% 分位数）、强度的 2% / 98% 分位数、源坐标量化间距、局部坐标最大幅度，以及 **XY 主方向**：在同一个子样本上算 XY 坐标的 2×2 协方差矩阵，取最大特征值对应的方向；两个特征值之比小于 1.5（方向不明显）时不给出。分位数和主方向都在固定数量的随机子样本上计算（比如 100 万个点），不要对全部点排序。
+
+稳健包围盒用于初始取景（零星的飞点会让真实包围盒的中心偏离主体）；同时提供"按完整范围取景"（⌥F），因为稀疏的导线、绝缘子或远端杆塔可能落在分位数范围之外。Inspector 显示真实包围盒。主方向给 R 键使用（见 8.7）。
+
+#### 超出内存预算的文件
+
+按正常数据量（单个文件最多约 850 万点）不会触发，这只是一道保险。超预算策略的目的是**省内存，不是省读取**：
+
+- xyz 照样全部扫描一遍，用于计算准确的源包围盒和统计量（`sourceBounds` 永远是准确的）。
+- 只把一部分**块**写进显示缓存：用固定种子随机选择整块（而不是固定步长取点，避免和扫描周期产生混叠）。
+- HUD 和 Inspector 标明 "Subset · 33% of points"，并同时显示源点数和已加载点数。
+- binary_compressed 必须完整解压；如果解压后的大小本身就超出预算，报错并说明原因。
+- 可选优化（M4，先测量收益再决定）：LZF 的回溯距离最多 8 KB，因此可以流式解压，只保留需要的字段，能明显降低 binary_compressed 的峰值内存。
+
+#### 健壮性（必须）
+
+任何损坏、截断、文件头不合法或在读取中被改写的文件，都只能返回错误或标记为过期，绝不能崩溃，也不能越界读写。
+
+### 8.2 数据模型（`data/`，必须，见 ADR-014）
+
+| 层 | 内容 | 用途 |
+|---|---|---|
+| **Dataset（数据源）** | 文件路径、`sourceRevision`、字段列表、源点数、坐标信息、源坐标量化间距；能按需重新读取任意字段 | 以后的处理算法、原始精度回查都从这里取数据 |
+| **RenderCloud（显示用点云）** | 原点、局部 float 坐标和显示属性的分配（`AllocationId`）、已加载点数、统计量、索引映射信息 | 显示和拾取 |
+| **GPU 资源** | 后端里的缓冲区、上传状态、资源生命周期 | 由 GPU 后端管理 |
+
+- **显示缓存允许抽样、降低数值精度和改变顺序；处理算法必须通过 Dataset 获取满足自身要求的数据。**
+- **显示顺序到源记录的映射必须可以重建，但不逐点存储**（2000 万点逐点存一个 uint32 就是 80 MB）。v1 的做法：记录块的排列表，加上每块一个 32 位的"有效点"掩码（标出哪些点因为 NaN 被丢弃），再加上超预算时被选中的块列表。平均每点不到半字节，2000 万点约 7.5 MB，计入内存预算。
+- `RenderCloud` 只读、可以共享，并且不依赖它来自文件。以后"某个处理步骤输出的点云"也要能作为一个普通的数据源，被缓存、显示、叠加和比较。
+
+### 8.3 工作区与导航（`workspace/`）
+
+**状态**：
+
+```cpp
+struct WorkspaceState {                 // 核心内部状态，不受 7.1 的类型限制
+  uint64_t workspaceEpoch;              // 每次打开新的文件夹或文件时递增
+  std::vector<FileEntry> files;         // 当前文件夹的全部文件，用 FileId 标识，已排序
+  SearchQuery query;                    // 搜索条件；过滤结果就是导航列表
+  DisplayMode mode;                     // Single / Overlay，见 8.8
+  std::optional<FileId> selected;       // 列表里选中的文件（= 活动点云）
+  std::optional<FileId> requested;      // 正在为它加载的文件
+  std::optional<FileId> displayed;      // 视口里实际显示的活动点云
+  std::set<FileId> visible;             // 可见点云；单云模式下等于 {selected}
+  std::set<FileId> overlayVisible;      // 多云模式下用户设置的可见集合（切回单云时保存）
+  SwitchPolicy switchPolicy;            // Smart / AlwaysFrame / KeepView（只用于单云模式）
+  uint64_t viewRequestId;               // 见下方"三种版本号"
+};
+```
+
+**三种版本号**：
+
+| 版本号 | 作用 |
+|---|---|
+| `workspaceEpoch` | 打开新的文件夹或文件后，旧工作区的扫描结果和加载结果一律丢弃 |
+| `sourceRevision` | 文件大小 + 修改时间；判断同一路径的文件是否被改写过，作为缓存键的一部分 |
+| `viewRequestId` | 判断一个加载或拾取结果是否仍然对应用户当前想看的内容 |
+
+- `viewRequestId` 在以下情况递增：活动点云改变（单云模式下切换文件、多云模式下切换活动点云）、按 Esc 取消、打开新的工作区。**打开或关闭非活动点云的显示开关不递增它。**
+
+**"选中""请求""显示"分开记录**：新文件加载期间，视口里还显示着旧点云（变暗），HUD 要写明 "Loading A · showing B"，不能让人误以为画面里就是 A。
+
+**参与绘制的点云**：渲染快照画出所有已就绪的可见点云；单云模式加载期间，画的是变暗的 `displayed`。
+
+**打开与扫描**：
+
+- 启动时什么都不加载（不自动重新打开上次的文件夹）。
+- **打开文件夹**：递归扫描其中所有 PCD，进入"文件夹模式"。**打开单个文件**：进入"单文件模式"，列表里只有这一个文件；**Browse Enclosing Folder** 切换到它所在的文件夹，并保持选中这个文件。
+- **打开新的工作区时**：清空 `visible`、`overlayVisible` 和 `selected` / `requested` / `displayed`，`workspaceEpoch` 递增；保留当前的显示模式和着色模式。
+- 用 `std::filesystem::recursive_directory_iterator`，打开 `skip_permission_denied`，不跟随符号链接；跳过以 `.` 开头的隐藏文件和目录，以及 `.app` 等 macOS 包目录；扩展名不区分大小写。
+- 每个文件只读文件头。后台并发读取（限制并发数，比如 8），分批把结果交回主线程，边扫描边更新列表。列表的选中状态跟随 `FileId`，扫描中途插入新文件不会让选中项跳到别的文件上。
+
+**刷新与改写检测（必须，M2）**：
+
+- **⌘R（Reload Folder）**：重新扫描当前文件夹（单文件模式下重新检查这个文件）。按相对路径匹配已有条目，保持原来的 `FileId`；新增的文件插入列表，消失的文件移除，其缓存按 7.3 延迟释放。如果被移除的是活动点云：单云模式选中列表中相邻的文件；多云模式把它从可见集合移除，活动点云按 8.8 的规则转移。
+- **选中文件时检查是否被改写**：每次活动点云改变或打开显示开关时，检查文件的大小和修改时间。
+  - 缓存命中时先立即显示，同时在后台 stat 一次；发现 `sourceRevision` 不一致时，使旧缓存失效（GPU 资源延迟释放），重新读文件头并加载，HUD 短暂提示 "File changed · reloading"。
+  - 缓存未命中时，按 8.1 的正常加载流程处理（读取前后都会检查）。
+  - 读取失败的文件也记下当时的 `sourceRevision`。再次选中时如果 revision 已经变化（多半是之前读的时候还没写完），清除失败状态并自动重试；revision 没变则直接显示之前的错误。
+  - stat 放在后台线程做，避免网络盘卡住界面；结果按版本号校验。
+
+**排序**：按相对路径做自然排序，规则尽量接近 Finder：不区分 ASCII 大小写，连续数字按数值比较（`T2` 排在 `T10` 前面），其他字符按 UTF-8 字节比较。自己实现，不引入 ICU。
+
+**搜索**（v1 只搜文件名和相对路径）：不区分 ASCII 大小写；非 ASCII 字符（比如中文）按原样匹配；空格分隔多个关键词，要求所有关键词都出现在相对路径中（AND 关系）；返回文件名里所有匹配片段的位置，由 App 负责高亮。过滤后的结果就是导航列表。过滤条件变化时：
+
+- **单云模式**：如果当前文件还在结果里就保持选中，否则选中第一个结果（按切换策略处理相机）。
+- **多云模式**：不改变活动点云，也不改变可见集合。不匹配搜索条件的可见点云固定显示在列表顶部的 Visible 分组里（`FileRow.pinned`），保证随时可以关掉它们的显示开关。
+
+**导航（单云模式）**：
+
+```
+navigate(target, keepView):    // ↑/↓ 时 target 是导航列表中的相邻项（两端停住，不循环）；单击列表行时是那一行
+  viewRequestId += 1；selected = target；visible = {target}
+  如果 target 已经在 GPU 端就绪：
+    立即显示（不经过去抖），按相机策略处理（见 8.7）；后台检查是否被改写（见上）
+  否则：
+    requested = target；视口继续显示 displayed（变暗）；HUD 显示 "Loading target · showing displayed"
+    如果距离上一次切换已经超过 80 ms：立即发起加载
+    否则：等到 80 ms 内没有新的切换再发起（只合并快速连按，单独按一次不用等）
+    加载请求带上当前 viewRequestId
+  过时的加载降级为预读，或者取消；当前文件显示后再安排预读
+
+processPendingEvents()（主线程，每次处理的事件数量有上限，没处理完时再发一次 PendingWork）：
+  先执行已经到期的定时任务（去抖、长按、恢复完整绘制等）
+  对每个完成的加载结果：
+    workspaceEpoch 或 sourceRevision 不匹配 → 丢弃
+    能放进缓存（预算允许）→ 放进缓存
+    对应活动点云、并且 viewRequestId 匹配 → 发布到视口（displayed = selected），按相机策略处理一次
+    对应非活动的可见点云（多云模式）→ 就绪后直接参与绘制，不触发相机策略
+    否则 → 只留在缓存里
+```
+
+多云模式下的导航规则见 8.8。
+
+### 8.4 加载与内存（`loading/`）
+
+**加载状态**：`discovered → metadataReady → decoding → publishing（上传中）→ ready`，以及终止状态 `failed`、`cancelled`、`stale`（文件在读取中被改写）。Metal 上 `publishing` 几乎立即完成，但状态机里必须保留这一步。
+
+**线程**：一个小的线程池，解码 2 个线程，扫描文件头和 stat 8 个线程，基于 `std::thread` 和原子取消标志。按 ADR-013，工作线程只产出结果，不修改核心状态。
+
+**取消（必须）**：
+- 按 Esc 时，**先让当前的显示请求失效**（`viewRequestId` 递增），**再**请求后台取消。只设置取消标志不够，因为结果可能已经完成并进入了事件队列。
+- 取消不能在主线程上等待解码结束。被取消的任务要释放已申请的内存。
+
+**峰值内存预算（必须）**：
+
+- 总预算默认 min(2 GiB, 物理内存的 12%)，可以在设置里修改。
+- **启动任何解码任务之前，先按预计峰值预留额度。** 峰值可以从文件头算出来，包括：输出缓冲区（点数 × 每点字节数）、binary_compressed 的解压缓冲区（文件里写明了解压后大小）、打乱用的临时区、索引映射。
+- 预算要覆盖：当前显示的点云、加载期间保留的旧点云、正在解码的输出和临时区、已完成但还没处理的结果、已被缓存淘汰但 GPU 还在使用的资源。
+- 额度不够时：先淘汰缓存中既不可见、也不在视口中显示、也不是当前请求的点云；还不够就推迟或放弃预读。**可见点云和视口中正在显示的点云（包括加载期间变暗显示的旧点云）不能被淘汰。**
+- "前后各预读 2 个文件"只是候选范围，实际启动几个由预算决定。
+- 统一内存（Apple Silicon）上，同一份共享分配只计一次；以后如果有独立显卡的后端，CPU 内存、显存、上传暂存区分别计算（由分配器的 `memoryModel()` 决定）。
+
+**内存压力**：App 监听系统通知（`DispatchSource.makeMemoryPressureSource`），调用 `onMemoryPressure`：warning 时清掉预读的缓存；critical 时只保留可见点云和视口中正在显示的点云。
+
+**错误与反馈**：加载失败时，列表条目显示警告图标，视口显示错误信息，App 不能崩溃。加载超过 300 ms 时，视口显示一个不打扰的进度指示。按 Esc 取消加载后，旧点云继续保持变暗，HUD 显示 "Loading cancelled"。
+
+### 8.5 按键与指针映射（`input/`）
+
+| 按键 | 作用 |
+|---|---|
+| ⌘O | 打开文件夹 |
+| ⇧⌘O | 打开单个 PCD 文件 |
+| ⌘R | 刷新当前文件夹（Reload Folder），见 8.3 |
+| ⇧⌘↑ | 单文件模式下，切换到这个文件所在的文件夹 |
+| ↑ / ↓ | 单云模式：切换到上一个 / 下一个文件，按 8.7 的策略处理相机。多云模式：在可见点云之间切换活动点云，见 8.8 |
+| ⌘↑ / ⌘↓ | 单云模式：切换文件，强制保持当前视角。多云模式：同 ↑ / ↓ |
+| ← / → | 绕转动中心水平旋转。按下立即转 5°；按住超过 200 ms 后以约 90°/s 平滑连续旋转，松开即停。用按下和松开事件驱动，忽略系统的按键重复，连续旋转由核心的定时任务和连续绘制驱动 |
+| O | 切换单云 / 多云模式 |
+| 单击列表中的文件 | 单云模式：切换到这个文件，按 8.7 的策略处理相机。多云模式：设为活动点云（隐藏的文件会自动变为可见），画面不动 |
+| 双击列表中的文件 | 设为活动点云，并执行 Fit Active |
+| P | 进入"拾取转动中心"模式，规则见 8.7 |
+| ⇧P | 把屏幕中央附近的点设为转动中心（画面不动） |
+| 双击视口中的点 | 等同于"P + 单击"（⌥ + 双击：同时移到屏幕中央） |
+| ⌘F | 聚焦搜索框（App 处理） |
+| 在搜索框里按 ↓ 或 Return | 焦点移到结果列表（App 处理） |
+| Esc | 在搜索框里：清空搜索，焦点回到列表（App 处理）；在"拾取转动中心"模式下：退出该模式；在其他地方：取消当前加载 |
+| F | Fit Active（用稳健包围盒） |
+| ⌥F | Fit Active（用完整包围盒） |
+| ⇧F | Fit Visible（所有可见点云） |
+| R | 重置视图 |
+| 1 / 2 / 3 / 4 / 5 | 着色模式：Height / Intensity / RGB / Label / By Cloud |
+| + / − | 增大 / 减小点的尺寸 |
+| H | 显示 / 隐藏 HUD |
+| ⌥⌘I | 显示 / 隐藏 Inspector |
+| ⌥⌘P | 显示 / 隐藏性能面板 |
+
+（表中的 ⌘ 在核心里是 `Primary` 修饰键。菜单里怎么显示由 App 决定。）
+
+- **派发规则（必须，见 ADR-017）**：带 ⌘ 的字母快捷键（⌘O、⇧⌘O、⌘R、⌘F、⌥⌘I、⌥⌘P）只注册为菜单快捷键，由菜单调用 `Engine::perform`（⌘F 由 App 直接处理焦点）。其余按键（方向键、⌘↑/⌘↓、⇧⌘↑、单字母、数字、+/−、Esc）只经过 KeyboardRouter 交给 `Engine::handleKey`；菜单里对应的命令不注册快捷键，可以在菜单项标题里写出按键，或者在 Help 菜单里列出快捷键表。
+- **按键识别**（在 App 的 KeyboardRouter 里完成）：字母和数字键按 `charactersIgnoringModifiers` 识别（兼容不同键盘布局）；方向键和 Esc 按 keyCode 或特殊键识别；`Plus` 同时对应 `=`、`+` 和小键盘的 `+`，`Minus` 同时对应 `-` 和小键盘的 `-`。
+- 映射逻辑是纯函数：`(Key, 修饰键, 焦点, 模式) → Action 或"不处理"`，可以单独测试。带修饰键的组合和单独的方向键要区分处理。
+- 焦点是文本框或模态窗口时，一律返回"不处理"，避免打字时误触快捷键（搜索框里的按键由 App 处理）。
+- **指针**：左键拖动旋转；右键拖动或 Shift + 左键拖动平移；滚轮缩放。触控板（`precise = true`）：双指滑动旋转；Shift + 双指滑动平移；双指捏合缩放。App 负责区分滚轮和触控板，核心负责决定做什么。按下后移动不超过 3 px 就松开算单击，否则算拖动（P 模式下据此区分拾取和旋转）。
+
+### 8.6 渲染场景（`render/`，必须）
+
+核心里的渲染模块只负责生成 7.3 的 `RenderSceneSnapshot`，不调用任何 GPU API。
+
+**相对相机的变换**：
+
+```
+CPU（每帧、每个参与绘制的点云）：
+  offset = cloud.originWorld − camera.eyeWorld      // double 相减
+  originRel = float3(offset)                        // 相减之后才转 float
+  viewRotation = 只含旋转的 3×3 视图矩阵
+  projection = 投影矩阵（reverse-Z）
+
+顶点着色器（后端）：
+  pRel  = position[vertex_id] + originRel
+  pView = viewRotation * pRel
+  clip  = projection * float4(pView, 1)
+```
+
+- 视图矩阵里不能包含大的平移量，也不能把大平移拆成几个 float 矩阵相乘。
+- **深度**：reverse-Z（清空值为 0，比较函数用 `greater`），投影用无限远平面，深度格式 `depth32Float`。近平面固定为一个很小的值（比如 1 cm）：在 reverse-Z 加浮点深度的组合下，这几乎不损失深度精度，也不会误裁掉任何点，因此不需要根据包围盒动态估计近平面。reverse-Z 改善的是深度精度，不能修复已经量化的顶点坐标。
+- **按需重绘**：只在相机、数据或设置变化时重绘（核心发 `NeedsRedraw` 事件）；动画期间 `wantsContinuousRedraw()` 返回 true。"停止交互 150 ms 后恢复完整绘制"这类行为由核心的定时任务驱动（见 7.2 和 ADR-018），不能依赖碰巧还有下一帧。
+- **点**：用 `[[point_size]]` 绘制。点大小以屏幕点（pt）为单位，默认 2 pt，可以用 +/− 在 1–8 之间调整。像素尺寸不超过约 3 px 时直接画方点；更大时在片元着色器里根据 `[[point_coord]]` 裁成圆形。原因：`discard` 会削弱 Apple GPU 的隐藏面消除，上千万个小点全部 discard 可能拖累帧率。阈值以实测为准。（以后如果做 Vulkan 后端，要先查询 `largePoints`、`pointSizeRange`、`pointSizeGranularity`；不支持大点时改用四边形或限制可选的点大小。）
+- **着色模式**（文件里没有对应属性时，界面上置灰）：
+  1. **Height**：用稳健包围盒的 z 范围映射到一条感知均匀的色带（比如 turbo）。
+  2. **Intensity**：先按 2%–98% 分位数拉伸，再映射为灰度或单色色带。
+  3. **RGB**。文件有颜色时默认用这个模式，否则默认用 Height。
+  4. **Label**（优先级低，实现最简单的版本即可）：按类别值使用固定的分类调色板；另提供 ASPRS 预设（13 地线、14 导线、15 杆塔、16 绝缘子等连接件）。
+  5. **By Cloud**：每个点云一种颜色，只影响显示。多云模式下对比原始点云和提取结果时很有用。
+- **点预算**：交互期间（拖动、按住旋转、惯性旋转）所有参与绘制的点云**共享**每帧最多 N 个点的预算（默认 300 万，可设置），按各点云的已加载点数按比例分配，每个点云只画前若干个点；停止交互 150 ms 后画全部点。
+- **加载中**：按 ADR-010，旧点云以降低亮度的方式绘制（比如亮度乘 0.35），直到新点云就绪。
+- 视口背景始终是深色（比如从 `#1C1F26` 到 `#0E1014` 的竖向渐变）；右下角画一个小的 XYZ 方向轴；转动中心标记按 8.7 的规则显示。这些都在 GPU 上画。
+- M7 再做：EDL（Eye-Dome Lighting）后处理，可以开关。
+
+### 8.7 相机与转动中心（`camera/`，必须，见 ADR-009）
+
+**状态：相机位姿和转动中心分开存储**
+
+```cpp
+struct CameraState {                    // 全部用 double
+  Vec3d eyeWorld;                       // 相机位置
+  double yaw, pitch;                    // 朝向：Z-up 转台，没有 roll；pitch 限制在 (−89°, 89°)
+  double fovY;
+  Vec3d pivotWorld;                     // 转动中心，和相机位姿相互独立
+  PivotSource pivotSource;              // ActiveCenter / Picked / ScreenCenter / VisibleCenter
+};
+```
+
+相机不一定"看着"转动中心，转动中心可以在屏幕上的任何位置，甚至在屏幕外。只有这样，才能做到"更换转动中心时画面不动"。
+
+**操作**：旋转、缩放、更换转动中心（保持画面）这三种操作都要保证转动中心在屏幕上的投影位置不变；平移时转动中心的世界坐标不变，它在屏幕上的投影跟着光标移动；"居中"会把转动中心移到屏幕中央。
+
+| 操作 | 做法 |
+|---|---|
+| 旋转（拖动、← →） | 把相机位姿整体绕转动中心旋转：先绕"经过转动中心、方向为相机右向量"的轴转 Δpitch，再绕"经过转动中心的世界 Z 轴"转 Δyaw，合起来记作 R。位置：`eye' = pivot + R·(eye − pivot)`；朝向：`yaw += Δyaw`、`pitch += Δpitch`。pitch 被限位时，只应用允许的那一部分 |
+| 平移 | **只移动相机位置**（在屏幕平面内），转动中心的世界坐标保持不变。移动量按转动中心的深度换算，使转动中心在屏幕上正好跟着光标走（像抓住场景拖动）。转动中心在相机背后或深度不可用时，改用视锥内离视线最近的可见点云稳健中心的深度。平移可能把转动中心移出屏幕，由下面"转动中心不在屏幕上时"的规则处理 |
+| 缩放（滚轮、捏合） | 相机沿"相机 → 转动中心"的连线前后移动，距离按比例缩放。距离降到下限（取 1 cm 和活动点云半径的千分之一中较大的那个）后继续放大时，相机和转动中心一起沿视线前移，保持下限距离，避免缩放卡住（此时转动中心的来源改为 `ScreenCenter`） |
+| 更换转动中心，保持画面 | 只改 `pivotWorld`，相机位姿不变，画面完全不动 |
+| 更换转动中心并居中 | 保持朝向不变，平移相机，使新的转动中心落在屏幕中央，相机到它的距离保持不变；用 200 ms 左右的缓动动画 |
+
+- 每一帧的视图矩阵都由 `eye + yaw + pitch` 直接算出；位姿用上表中的解析公式更新，不要逐帧累积矩阵。
+- 转动中心改变时，在视口里画一个小标记（比如十字加小圆），显示 1 秒后淡出；旋转、平移、缩放的过程中也显示。设置里可以改成"一直显示"。
+
+**默认转动中心**（`pivotSource`，优先级从高到低）：
+
+1. **用户指定的点**：`Picked`（由 P 或双击设置）或 `ScreenCenter`（由 ⇧P 或下面的自动拾取设置）。一直有效，直到按 F / ⌥F / R、活动点云改变、触发了取景，或者被新的拾取替换。平移不改变它。
+2. **用户明确要求的可见集合中心**（`VisibleCenter`：由 ⇧F 设置）：一直有效，直到按 F / ⌥F / R 或活动点云改变。
+3. **活动点云稳健包围盒的中心**（`ActiveCenter`，默认）：打开第一个文件、按 F / R、活动点云改变时，都回到这个来源。
+4. 没有任何数据时用世界原点，只作占位。
+
+- **严禁**把"所有已加载文件的包围盒并集中心"当作默认转动中心；不可见的点云（即使已缓存）不能影响相机。
+- **转动中心不在屏幕上时**：开始一次旋转或缩放（按下鼠标、按下 ← →、一次滚轮或捏合手势的第一个事件；距离上一个滚轮事件超过 150 ms 的事件算作新手势的开始）时，如果转动中心不在视锥内或在相机背后，先自动执行一次屏幕中央拾取，把找到的点设为转动中心（`ScreenCenter`，画面不动），再开始操作。查找顺序：
+  1. 屏幕中央 15×15 像素内的点；
+  2. 没有命中时，扩大到 61×61 像素；
+  3. 仍然没有时，取视线上的一点，它到相机的距离等于"视锥内离视线最近的可见点云的稳健中心"到相机的距离；
+  4. 视锥内没有任何可见点云时，才用原转动中心的距离。
+
+  不能把原转动中心的距离当作第一兜底：两个点云相距很远时，这个距离可能有上千万米，一转视角就甩飞。设置里可以关掉这个行为。**不做** CloudCompare 那种"一直自动拾取屏幕中央"的模式，避免用户手动设置的转动中心被悄悄覆盖。
+
+**拾取转动中心**（参考 CloudCompare 的 P 键）：
+
+- **P**：进入"拾取转动中心"模式。光标变成十字（`UiSnapshot.pickingPivot`），HUD 提示用户单击一个点。下一次单击视口里的点，就把它设为转动中心（画面不动），然后自动退出这个模式；⌥ + 单击时同时把它移到屏幕中央。单击在空白处时提示 "No point here"，留在这个模式里；按 Esc 或再按一次 P 退出。在这个模式下，拖动仍然可以旋转视图（单击和拖动按 8.5 的 3 px 阈值区分）。
+- **⇧P**：直接把屏幕中央附近的点设为转动中心，画面不动。
+- **双击**：等同于"P + 单击"；⌥ + 双击时同时居中。
+- **拾取不会改变活动点云**：在 A 是活动点云时双击 B 上的点，转动中心移到这个点，活动点云仍然是 A。活动点云只由列表决定。
+- 设置成功后，HUD 短暂显示这个点的显示重建坐标（点云原点 + 局部坐标，double）。拾取按 7.3 的协议完成。
+
+**取景**：
+
+- **Fit Active（F）**：用活动点云的稳健包围盒算出中心和半径（半对角线，不小于 1 m，保证单点或极小的点云也能正常取景）；保持当前朝向，把相机沿视线方向放到"留 1.2 倍余量、能完整显示包围盒"的最小距离处（根据垂直、水平视场角和视口宽高比计算）；转动中心设为这个中心（`ActiveCenter`）。**⌥F** 同样操作，但用完整包围盒。活动点云没有任何有效点时，HUD 显示 "No points"，相机和转动中心都不变。
+- **重置视图（R）**：恢复默认朝向，然后执行 Fit Active。默认朝向：pitch 俯视 35°；yaw 让活动点云的 XY 主方向（8.1 统计量）在屏幕上呈水平方向，这样不管电力线走廊朝哪个方向都会横向展开；主方向不明显时，退回到让稳健包围盒在 XY 平面上较长的边呈水平方向。
+- **Fit Visible（⇧F）**：用所有可见点云稳健包围盒的并集取景，转动中心设为并集的中心（`VisibleCenter`）。注意："可见"不等于"在当前屏幕里"：两个相距很远的点云同时取景，相机就要拉得很远，它们在屏幕上都会变小。这个设计保留它们真实的坐标关系。
+
+**单云模式下切换文件时的相机策略**（ADR-008）：
+
+- **第一个打开的文件**总是执行 R。
+- **⌘↑ / ⌘↓** 永远保持当前视角。
+- **↑ / ↓ 和单击列表行**按设置中的策略处理（双击列表行总是执行 Fit Active）：
+  - **Smart（默认）**：用**视口里最后实际显示的点云**和新点云的稳健包围盒（double）计算 `separation = |c1 − c2| / max(r1 + r2, ε)`。`separation > 3` 视为"不同区域"，执行 Fit Active；否则保持视角。另外，如果新点云的稳健包围盒完全不在当前视锥内，也执行 Fit Active。快速连续切换时一闪而过、从未显示过的中间文件不参与判断；新点云没有有效点时保持视角。判定结果必须是确定的。
+  - **Always Frame**：每次都执行 Fit Active（保持当前角度）。
+  - **Keep View**：每次都保持视角。
+- 每次切换后，`HudInfo.toast` 短暂说明实际采取的动作（Framed · different area / Kept view）。
+- 阈值 3 是经验值，要能在设置里调整，并且有对应的单元测试。
+- **保持视角时**：相机位姿不变；转动中心改为新活动点云的稳健中心（`ActiveCenter`），画面不会因此移动。
+
+### 8.8 多点云（单云 / 多云模式，必须，见 ADR-016）
+
+| 模式 | 适合的场景 | ↑ / ↓ 的行为 |
+|---|---|---|
+| **单云模式**（默认） | 像浏览照片一样逐个检查文件 | 切换文件，同时只显示当前这一个 |
+| **多云模式** | 对比原始点云和算法结果 | 在**当前可见**的点云之间切换活动点云（按列表顺序，跳过隐藏的文件，到两端停住、不循环），其他点云的显示开关保持不变 |
+
+**多云模式的规则**：
+
+- 每个文件旁边有显示开关，可以单独显示或隐藏。点击显示开关只切换显示，不改变活动点云。
+- **单击列表中的文件**：把它设为活动点云；如果它是隐藏的，同时把它变为可见（点击表示"我要看它"）。
+- **活动点云永远只有一个，并且一定是可见的。** HUD、Inspector、默认转动中心、F 都只看它。
+- **隐藏活动点云时**：活动点云自动交给列表中离它最近的另一个可见点云；如果没有其他可见点云，视口为空，HUD 提示 "No visible clouds"。
+- **切换活动点云时，画面保持不动**，转动中心改为新活动点云的稳健中心。多云模式下是在同一个空间里对比，自动取景只会打断用户；想重新取景就按 F 或 ⇧F。
+- **打开显示开关时**，如果这个点云还没加载，就按 8.4 加载；如果会超出内存预算，拒绝并提示用户先隐藏其他点云。
+- **搜索**：改变搜索条件不改变活动点云和可见集合；不匹配的可见点云固定在列表顶部的 Visible 分组里（见 8.3）。
+- **PCD 没有坐标参考系**，多个点云同时可见时，HUD 提示 "Alignment not verified"：位置按文件里存的坐标显示，本程序不做配准。
+
+**切换模式（O 键或工具栏）**：
+
+- 单云 → 多云：可见集合恢复为上次多云模式时的 `overlayVisible`，再加上当前文件；当前文件仍然是活动点云。如果要恢复的点云超出内存预算，按列表顺序能放下几个就加载几个，其余关掉显示开关并提示。
+- 多云 → 单云：只显示活动点云；把多云的可见集合保存到 `overlayVisible`，下次切回时恢复。
+- 切换模式时画面保持不动。
+
+**典型流程**（验收时按这个走一遍）：打开文件夹 → 按 O 进入多云模式 → 打开"原始点云"和"导线结果"的显示开关 → 单击"导线结果"把它设为活动点云 → 按 F 聚焦导线并围绕它旋转 → 点"原始点云"的显示开关，反复显示和隐藏，检查提取结果和背景是否吻合 → 在搜索框里输入别的关键词，确认两个可见点云仍在 Visible 分组里 → 按 ↓ 把活动点云切到原始点云，画面不动 → 按 ⇧F 看两者的整体范围。
+
+## 9. macOS App（`App/` 与 `MacBridge/`）
+
+App 只做界面、系统服务、焦点管理和输入转换，**不包含业务逻辑**。
+
+### 9.1 桥接与状态
+
+- `Bridge/` 里有一个 `@MainActor @Observable` 的 `EngineModel`，持有 `Engine` 和最新的 `UiSnapshot`。核心的事件回调触发后，切回主线程调用 `processPendingEvents()`；只有快照的 `revision` 变化时才更新 SwiftUI 状态。
+- `EngineModel` 每次调用 Engine 之后读取 `nextDeadline()`，用一个一次性定时器（比如 `DispatchSourceTimer`）在到期时调用 `processPendingEvents()`；新的 deadline 替换旧的。
+- SwiftUI 视图不能持有点数据，也不做任何排序、过滤、相机计算。
+- 所有显示给用户的文字都由 App 根据结构化数据格式化（数字格式、单位、⌘ 等符号）。
+
+### 9.2 系统服务
+
+- **文件**：File ▸ Open Folder…（⌘O）、Open File…（⇧⌘O）用 `NSOpenPanel`；File ▸ Reload Folder（⌘R）；也支持把文件夹或 `.pcd` 文件拖到窗口或 Dock 图标上。
+- **文件类型声明**：.pcd 没有系统内置的类型。在 `project.yml` 生成的 Info.plist 里声明 imported type（`UTImportedTypeDeclarations`，扩展名 `pcd`，遵循 `public.data`），并在 `CFBundleDocumentTypes` 里声明可以打开 .pcd 文件和文件夹。这样拖到 Dock 图标、Finder 的"打开方式"和 `NSOpenPanel` 的类型过滤才能正常工作。
+- **最近打开**：File ▸ Open Recent 同时记录文件夹和单个文件，保存为 bookmark（`URL.bookmarkData`），不要存纯路径；这样文件夹改名或移动后仍然能找到，以后如果要开沙盒，只需改成 security-scoped bookmark。bookmark 失效或系统拒绝访问（比如用户在"桌面""文稿"或外接硬盘的隐私提示里点了不允许）时，显示错误信息，并把它从最近列表里移除，不能崩溃。
+- **内存**：启动时把物理内存大小传给核心；监听内存压力并转发给核心。
+- **菜单**：所有命令都放进菜单栏（File / View / Navigate），菜单命令调用 `Engine::perform`。按 ADR-017，只有带 ⌘ 的字母快捷键注册为菜单快捷键，其余按键不在菜单上注册。
+
+### 9.3 输入采集与视口
+
+- `Platform/` 里的 `KeyboardRouter` 用 `NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp])` 在窗口级采集按键。按 ADR-017 和 8.5，它只转发表中不带 ⌘ 字母的按键（方向键及其组合、单字母、数字、+/−、Esc），翻译成 `KeyEvent`，连同当前焦点交给 `Engine::handleKey`；核心返回已处理时吞掉事件，否则放行。焦点在搜索框时，⌘F、↓、Return、Esc 由 App 自己处理。有模态窗口或文件对话框打开时，焦点报为 `Modal`。
+- 窗口失去焦点（`NSWindow.didResignKeyNotification`）、App 进入后台、弹出模态窗口或文件对话框时，调用 `Engine::releaseAllInputs()`。
+- `Viewport/` 里的 `MTKView` 子类直接处理鼠标和触控板事件（`mouseDragged`、`scrollWheel`、`magnify(with:)` 等，用 `hasPreciseScrollingDeltas` 区分触控板），把坐标换算成像素后交给核心。不要用 SwiftUI 手势。视口尺寸或 `backingScaleFactor` 变化时（`drawableSizeWillChange` 等）调用 `Engine::setViewport`。
+- 视口按需重绘（`isPaused = true`、`enableSetNeedsDisplay = true`）；`wantsContinuousRedraw()` 为 true 时切换为连续绘制。`draw(in:)` 里调用桥接层的 `MetalViewRenderer::draw(engine, drawable, renderPassDescriptor)`：它向 Engine 要渲染快照，交给 `PointloomMetal` 绘制，并在拾取读回完成后把结果放进核心的事件队列。Metal 对象只在桥接层和 Metal 后端之间传递，不进入核心。
+- 快照里 `pickingPivot` 为 true 时，视口的光标换成十字。
+- 正确处理 Retina、窗口缩放、最小化，以及在不同显示器之间移动（`backingScaleFactor` 变化）。
+
+### 9.4 界面
+
+整体参考 macOS 自带的"预览"和"照片"：使用原生控件，风格克制，信息密度适中。
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ ● ● ●  [Single|Overlay]  [Height|Intensity|RGB|Label|Cloud]  Size  ⓘ  │  ← 工具栏
+├────────────────────┬─────────────────────────────────────────────────┤
+│ 🔍 Search files    │ wire_result.pcd                                 │
+│ 12 of 86 files     │ 3 of 12 · 2,104,377 pts · 412 × 86 × 52 m       │
+│ VISIBLE            │                                                 │
+│ 👁 raw_scan        │                 Metal 视口                       │
+│ ─────────────      │                                                 │
+│ 👁 ▶wire_result    │                                                 │
+│    tower_result    │ ▬▬▬ 色标                       ↑↓ Switch · …  xyz│
+└────────────────────┴─────────────────────────────────────────────────┘
+```
+
+- **窗口**：`NavigationSplitView`，左侧是侧边栏（宽 240–320 pt，可以收起），右侧是视口，最右侧是可收起的 Inspector。
+- **工具栏**（常用操作不超过 6 个）：Single / Overlay 分段控件、着色模式分段控件、点大小控制、"Camera on switch"下拉菜单（Smart / Always Frame / Keep View，只在单云模式下可用）、Inspector 开关。其余操作放进菜单。
+- **侧边栏**：
+  - 顶部是搜索框（自定义 `TextField` + `@FocusState`，不用 `.searchable`），占位文字为 "Search files"；下方一行小字显示文件计数。
+  - 每个条目两行：第一行是文件名（按匹配位置高亮），第二行是灰色小字 "subfolder · 2.1M pts · 50 MB"。正在加载时显示小转圈，读取失败时显示警告图标，源坐标量化间距过大时显示一个小提示标记。
+  - **多云模式下**，每行左侧有显示开关（眼睛图标，点击它只切换显示、不选中这一行）；活动点云的那一行高亮；可见但非活动的行用较弱的样式标出；不匹配搜索条件的可见点云（`pinned`）显示在列表顶部的 "Visible" 分组里。
+  - 列表的选中项始终和活动点云同步，并自动滚动保持可见（`ScrollViewReader`）。没有匹配结果时显示 `No files match "xxx"`。
+- **视口 HUD**（叠在视口上方，`.ultraThinMaterial` 圆角背景）：左上角显示文件名和 "3 of 12 · 2,104,377 pts · 412 × 86 × 52 m"；需要时再加一行状态（"Loading A · showing B"、源坐标量化间距、子集比例、"Alignment not verified"、"No points"等）；toast 短暂显示后淡出；左下角是色标（两端标出真实数值）；右下角是按键提示，3 秒无操作后淡出。
+- **Inspector**（⌥⌘I）：完整的字段列表（名称、类型、字节数、COUNT）、DATA 格式、源点数和已加载点数、源包围盒和稳健包围盒（世界坐标）、点云原点、源坐标量化间距、局部坐标最大幅度、坐标显示说明（"显示重建坐标，量化间距约 x mm"）、加载各阶段耗时。
+- **性能面板**（⌥⌘P，叠在视口右上角）：帧率、本帧绘制点数、内存预算的使用情况（已用 / 预留 / 总额）、最近一次加载各阶段耗时。
+- **空状态（启动后的首页）**：侧边栏和视口都是空的，只在视口中央用一行浅色小字提示 "Open a folder (⌘O) or a PCD file (⇧⌘O)"。
+- 动画要克制：切换文件时视口不加过场动画（要快）；HUD 文字变化时可以有很短的淡入淡出。
+
+## 10. 测试与 CI
+
+所有涉及时间的核心测试都使用可手动推进的假时钟（ADR-018），不能 sleep。
+
+**核心（Catch2，绝大部分测试都在这里，不需要 GPU）**：
+
+- **读取器**：
+  - 自己生成的合成文件，覆盖：三种 DATA 格式 × xyz 为 F4 / F8 × 字段组合（只有 xyz；xyz + intensity；xyz + rgb（F4 和 U4 两种）；xyz + rgba + label；带 `_` 填充字段；带 COUNT>1 的字段；带 cluster_id 等额外字段；省略 COUNT）× 含 NaN × `\r\n` 换行 × HEIGHT>1 × 空点云 × 单个点 × 全部点都是 NaN。
+  - **用 PCL 和 Open3D 生成的小样本文件**（每个几 KB，放在 `tests/fixtures/`，附上生成脚本和所用版本），避免"用自己写的写入器验证自己的读取器"而共同保留同一个格式误解。
+- **读取精度**：同一个形状分别放在原点、(1e6, 1e6, 0)、(1e7, 1e7, 0)，用 F8 存储；读入后三者的局部坐标应在量化间距以内一致。用 F4 存一个 UTM 量级的版本，验证源坐标量化间距的计算。文件开头有远处飞点时，原点仍然落在主体附近。
+- **统计量**：XY 主方向在 0°、45°、120° 的合成走廊上算得正确；接近各向同性的点云不给出主方向。
+- **健壮性**：在随机位置截断合法文件后读取，必须返回错误；读取过程中改写文件（模拟算法正在输出），必须返回 `stale` 而不是崩溃；解码中途取消必须很快返回且不泄漏。全部测试用 AddressSanitizer 再跑一遍。
+- **索引映射**：随机选取显示点，重建出的源记录序号和直接读源文件得到的坐标一致（包括有 NaN、有子集的情况）。
+- **相机数学**（double）：
+  - 旋转一整圈 360° 后相机回到起点；转动中心**不在屏幕中央**时，旋转和缩放后它的屏幕投影不变；pitch 限位时只应用允许的部分。
+  - 平移后转动中心的世界坐标不变，并且它的屏幕投影移动的像素数与光标相同。
+  - "更换转动中心，保持画面"前后视图矩阵完全相同；"居中"结束时转动中心在屏幕正中。
+  - 转动中心在屏幕外时，旋转和缩放开始前都自动改用屏幕中央的点；四级查找顺序依次生效；A、B 相距 1270 万米时兜底深度不会取到 B 的距离。
+  - 缩放到距离下限后继续放大会向前推进，不会卡住。
+  - Fit Active / ⌥F / ⇧F 的距离计算；单点点云的最小半径；空点云时相机不变。
+  - R 在斜向走廊上让主方向水平；没有主方向时退回包围盒长边。
+  - Smart 策略的判定（包括阈值边界、"只看最后实际显示的点云"、单击列表行和 ↑/↓ 一致）。
+- **拾取转动中心**：P 模式的进入和退出（单击命中、单击空白、Esc、再按 P）；⇧P；双击；⌥ 组合的居中；拾取不改变活动点云；单击和拖动按 3 px 阈值区分。
+- **导航和竞态**：用可控延迟、乱序完成的模拟加载器测试：快速连续切换后，最终显示的内容和选中的文件一致；过时的结果绝不会被显示；Esc 之后已完成的结果也不会被显示；打开新文件夹后，旧工作区的结果被丢弃，可见集合被清空；拾取请求发出后立刻切换文件，旧结果不会修改新视图；前沿去抖：单独按一次立即发起加载，快速连按只加载最后一个。
+- **刷新与改写检测**：⌘R 后新增和删除的文件正确反映，已有文件的 `FileId` 不变，选中项尽量保持；删除活动点云后的转移规则；缓存命中后发现文件已改写，缓存失效并重新加载；读取失败的文件在 revision 变化后自动重试，revision 不变时不重试。
+- **多云**：两份相距很远的点云同时可见时，默认围绕活动点云旋转；缓存中有远处的点云但不可见时，它不影响相机；切换活动点云和 ⇧F 的行为可预测；隐藏活动点云后活动点云正确转移；模式切换前后可见集合正确保存和恢复（包括超出预算时只恢复一部分）；非活动可见点云加载完成后参与绘制，但不触发相机策略，也不改变 `viewRequestId`；搜索条件变化不改变活动点云和可见集合，不匹配的可见点云标记为 `pinned`；多云共享点预算和内存预算。
+- **按键映射**：覆盖焦点分别在列表、视口、文本框和模态窗口，两种模式，以及各种修饰键组合；焦点为文本框时一律不处理。
+- **输入**：按住 → 后调用 `releaseAllInputs()`，连续旋转立即停止，`wantsContinuousRedraw()` 变为 false。
+- **搜索和排序**：多关键词匹配、匹配位置、自然排序、中文文件名、扫描中途插入新文件时选中项不变。
+- **内存预算**：峰值预留、额度不足时的淘汰顺序、可见和正在显示的点云不被淘汰、内存压力的处理、延迟释放。
+- **压力测试**：在核心层模拟连续切换 300 次、中途取消 100 次，检查结束后内存回到基线附近。
+
+**Metal 后端（需要 Metal 设备，没有时自动跳过）**：
+
+- **精度渲染**：同一个合成形状分别放在原点、(1e6, 1e6, 0)、(1e7, 1e7, 0)，相机放在相同的相对位置，离屏渲染出的图像应几乎一致（逐像素比较，给出容差）。同时保留一个"直接用 float 存世界坐标"的对照实现，证明它在 1e7 处会出错，防止以后有人改回去。
+- **布局与颜色**：用已知的点数据渲染，验证位置、颜色、类别的读取都正确；已知的 sRGB 颜色渲染后读回的值不变（防止 sRGB 被处理两次）。
+- **拾取**：已知点的拾取结果正确；没命中时返回 0；ID 区间映射正确；窗口内有多个点时选离目标最近的；同一像素上选最前面的点。
+
+**App（少量）**：桥接冒烟测试（创建 Engine、打开合成文件夹、快照内容正确、销毁顺序正确）；Debug 菜单里的 "Run Navigation Stress Test"，在真实界面下复现上面的压力测试。
+
+**手动检查清单**：窗口缩放、最小化、在内置屏幕和外接屏幕之间拖动、Retina 和非 Retina 屏幕、搜索框打字时不误触快捷键（包括 F、P、数字）、按住 → 时切到别的 App 再切回、拖一个 .pcd 到 Dock 图标、8.8 的典型流程。
+
+**核心纯度检查（必须）**：`scripts/check_core_purity.sh` 扫描 `Core/` 下除 `Core/third_party/` 以外的所有源文件和 CMake 文件，出现以下任何内容即失败：`#include <dispatch/`、`<CoreFoundation/`、`<Foundation/`、`<simd/`、`<os/`、`<objc/`、`<Metal`、`<QuartzCore/`、`<TargetConditionals.h>`、`__APPLE__`、`__OBJC__`、`@import`，以及在 CMake 里链接任何 framework。这个脚本同时注册为一个 ctest 用例。原因：在 Mac 上单独编译核心时，编译器照样能找到 Apple SDK，"能编译通过"证明不了核心没有依赖 Apple。v1 不另设 Linux 构建任务；以后真要迁移时，第一步就是加一个 Linux 的核心构建任务。
+
+**CI（GitHub Actions，macOS）**：一个任务里依次做：核心纯度检查；不带 Metal 的核心构建和测试；完整构建核心、Metal 后端、桥接和 App，跑全部测试（没有 Metal 设备时，需要 GPU 的测试自动跳过）。CI 镜像里没有 Metal 工具链时，先执行 `xcodebuild -downloadComponent MetalToolchain`。
+
+## 11. 里程碑与验收
+
+每个里程碑结束时：构建、全部测试和 CI 通过；汇报实测数据和需要我手动验证的清单；把下面对应的复选框改成 `[x]`，并写上完成日期和 commit；提交一次 commit；然后停下来等我确认。
+
+- [ ] **M0 架构验证 + 纵向打通**：
+  - 目录结构；`PointloomCore`、`PointloomMetal`、`PointloomMacBridge` 三个独立的 CMake 目标；第三方库按固定版本放进 `third_party/`；`project.yml`；CI；核心纯度检查脚本；按第 6 节建好 `docs/adr/`。
+  - 验证工具链：CMake 和 Xcode 的 C++ 标准、标准库、架构配置一致；module map 的导入方式；`Engine` 的引用计数和销毁线程；异步回调不会使用已经释放的 Swift 上下文；不带 Metal 的核心能单独编译和测试。
+  - Facade 骨架包含时钟注入、`nextDeadline()`、`setViewport()`、`releaseAllInputs()`，App 侧的定时器调度跑通。
+  - App 能启动，有菜单栏和空状态首页。`PointloomMetal` 能画出程序生成的 10 万个点，**这些点放在 UTM 量级的坐标上（比如 (500000, 3500000, 50) 附近），从第一天起就走 8.1 / 8.6 的坐标链**。
+  - 实现 double 的 `CameraState` 和轨道控制（位姿和转动中心分开；旋转、平移（不移动转动中心）、缩放、Fit Active、R、"更换转动中心，保持画面"），配上单元测试。
+  - `CLAUDE.md` 里的命令全部实际跑通。
+- [ ] **M1 读取与精度**：完成 8.1 和 8.2；单元测试全部通过（包括 ASan 版本和 PCL / Open3D 样本）；用我的样例数据跑 `cloudinfo` 并汇报耗时、源坐标量化间距和局部坐标最大幅度。
+- [ ] **M2 文件浏览**：
+  - 核心：扫描、排序、搜索、导航（含前沿去抖）、三种版本号、选中 / 请求 / 显示分开记录、按键映射、⌘R 刷新和选中时的改写检测。
+  - 读取器以最简单的同步方式接入（解码完成后直接发布；大文件会短暂卡顿，M4 再改成异步），视口显示真实点云。
+  - App：空状态首页、打开文件夹和单个文件（菜单、拖放、Browse Enclosing Folder、Open Recent、.pcd 类型声明）、侧边栏、搜索框、KeyboardRouter（按 ADR-017 派发）、HUD。
+  - 验收：快速连续切换后，最终显示的内容和选中的文件一致；往文件夹里新写一个文件后按 ⌘R 能看到它；文件被改写后再次选中，显示的是新内容；在搜索框里打字不会触发任何快捷键。
+- [ ] **M3 相机与渲染**：7.4 的 GPU 布局和颜色空间；五种着色模式、点大小（方点 / 圆点按尺寸切换）、色标、方向轴；←→ 旋转；F / ⌥F / R（R 用 XY 主方向）；P / ⇧P / 双击设置转动中心（先实现基础版，异步协议在 M4 完善）；鼠标和触控板操作（转动中心不在屏幕上时，旋转和缩放前自动拾取）；单云模式的切换策略和提示；精度渲染测试。验收：把任意可见点设为转动中心时画面不跳；平移后用 P 选的点仍然是转动中心；大坐标渲染通过验证。
+- [ ] **M4 加载与拾取**：完整的加载状态机（包括"上传中"）、取消闭环、峰值内存预算、预读、内存压力、延迟释放、旧点云变暗、超预算时加载子集、点预算、7.3 的完整拾取协议、转动中心不在屏幕上时的四级查找、错误状态、Inspector、性能面板、导航竞态测试、压力测试；可选：LZF 流式解压（先测量收益）。按本节末尾的性能目标汇报数据，并记录到 `docs/perf.md`。验收：过时的任务不会覆盖当前结果；资源回收和内存受控。
+- [ ] **M5 多点云**：按 8.8 实现单云 / 多云模式、显示开关、活动点云、⇧F、By Cloud 着色、"Alignment not verified" 提示、多云模式与搜索的配合（Visible 分组），以及第 10 节的多云测试。验收：走一遍 8.8 的典型流程；A 在 (1e6, 1e6, 0)、B 在 (1e7, 1e7, 0) 同时可见时，绕 A 旋转正常，切换活动点云到 B 时画面不跳、转动中心移到 B，按 F 后相机对准 B，不会被 A 拉走。**M5 完成即为 MVP。**
+- [ ] **M6 LAS**：LAS 1.2–1.4，点格式 0–10（不压缩）；xyz = 整数 × scale + offset，按 double 计算；读取 intensity、classification（格式 0–5 是低 5 位，6–10 是整个字节）、RGB（16 位转 8 位）；1.4 的 64 位点数；能识别 GeoTIFF / WKT 坐标参考系的 VLR，并在 Inspector 里显示（不做重投影）；源坐标量化间距 = scale；扫描、搜索、侧边栏、Info.plist 的类型声明都加上 `.las`，条目显示格式标记；遇到 `.laz` 时显示 "LAZ isn't supported yet"。测试要覆盖不同的点格式和 scale / offset。
+- [ ] **M7 打磨与发布**：EDL、监听文件夹变化并自动刷新（在 ⌘R 的基础上）、设置窗口（内存预算、点预算、旋转步长、Smart 阈值、相机策略、转动中心标记、屏幕外自动拾取开关）、App 图标、辅助功能标签；按第 13 节准备开源（README、LICENSE、Release 打包）。
+
+### 性能目标（在开发机上实测并汇报）
+
+以下是工程目标，不是已测数据。在第 4 节列出的测试机上实测，按 p50 / p95 记录到 `docs/perf.md`，注明机器、文件、窗口分辨率、缩放倍数、点大小和属性组合。
+
+| 指标 | 目标 | 测量条件 |
+|---|---|---|
+| 850 万点 binary PCD，从按键到新文件第一帧真正呈现 | < 500 ms | 应用缓存未命中、系统文件缓存已命中；另外单独记录首次从磁盘读取的数据（内置 SSD 和外接硬盘各一次） |
+| 切换到 GPU 端已就绪的文件 | p95 < 50 ms | 不经过去抖 |
+| 1000 万点交互 | ≥ 60 fps | 加载 1000 万点、交互时绘制 300 万点；固定窗口分辨率和缩放 |
+| 1000 万点块级打乱 | < 100 ms | — |
+| 扫描 2000 个文件的文件头 | < 2 s | 系统文件缓存冷、热两种情况分别记录 |
+| 内存 | 实际分配不超过预算 | 连续切换 300 次后内存不持续增长 |
+
+ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且不能卡住界面（M2 的同步加载阶段除外）。
+
+## 12. 不做 / 以后再说
+
+**不做**：点云编辑、ICP 配准、导线提取 / 拟合、CSF / PMF 滤波、复杂的分类工具、Mesh / 3DGS、Web 分享、坐标参考系重投影、完整替代 CloudCompare、测量和裁剪。
+
+**v1 之后的候选**（按价值大致排序）：
+
+1. 按任意数值字段着色（比如 cluster_id 用分类色、拟合残差用色带），配合图例和上下界设置——对调试算法输出很有用，读取器已经保留了全部字段信息，Dataset 也能按需重读任意字段。
+2. 多云模式下的"浏览替换"：固定一份参考点云，用一个快捷键连续翻其他文件，每个都自动叠在参考点云上。
+3. 锁定转动中心（切换活动点云时也不变）。
+4. 渐进式预览：先显示空间上有代表性的一部分点，再补全（加载状态机里可以插入 `previewReady`）。
+5. 每个文件单独保存视角（书签）、前 / 侧 / 顶视图。
+6. LAZ（到时再评估 PDAL 或 LASzip）、PLY。
+7. LOD / 八叉树、磁盘缓存（只有数据规模明显变大时才需要）。
+8. 按文件头内容过滤（比如 `points>1M`）、自定义 label 映射文件。
+9. 其他平台：新增 `PointloomVulkan` 和对应的外壳，核心不动。到时再定目标系统版本、窗口系统、打包方式。
+
+**长期设想**（这也是取名 Pointloom 的原因：把点"织"成结果）：加入一些基础的点云处理算法，以及类似 Coze 的节点式工作流模块——用户自己搭建处理流程，App 显示经过这个流程处理后的结果。处理算法和工作流的执行引擎放在核心里，从 Dataset 取数据；节点编辑器的界面比较复杂，如果到时候也要做其他平台，届时再评估外壳是否统一用 Qt。
+
+架构上要给这些功能留余地，但不要提前实现。
+
+## 13. 开源与分发
+
+项目计划开源到 GitHub，从 M0 起就按开源仓库的标准维护：
+
+- **别人 clone 下来就能构建**：不提交生成的 `.xcodeproj`、`build/` 目录和任何样例数据（`tests/fixtures/` 里的小样本除外）；第三方库放在 `third_party/`，构建不需要联网。README 写明构建依赖：Xcode 26+、Metal Toolchain（Xcode 26 起需要单独下载：Xcode ▸ Settings ▸ Components，或 `xcodebuild -downloadComponent MetalToolchain`）、XcodeGen、CMake。
+- **语言**：代码、注释、commit message、README 用英文。
+- **仓库里不出现个人信息**：代码和配置里不能有本机路径、用户名。样例数据路径只通过环境变量 `CLOUD_SAMPLE_DIR` 读取；Bundle ID 在 `project.yml` 里集中配置，建议用 `io.github.<GitHub 用户名>.pointloom` 这种格式。
+- **Release**：GitHub Releases 里提供打包好的 .app（zip），暂不做 Developer ID 签名和公证。README 里说明首次打开的方法：系统设置 → 隐私与安全性 → 点击 "Open Anyway"。
+- **以后**：如果加入 Apple Developer Program，再加 Developer ID 签名 + 公证的脚本，到时再定。
+- README 包含：功能介绍、截图、键盘快捷键、构建步骤、首次打开说明。LICENSE 用哪种协议，到 M7 时先问我。
+
+## 14. 变更记录
+
+需求或架构有变化时，在 `docs/adr/` 里新增或更新 ADR，并在这里追加一行：
+
+| 日期 | 变更内容 | 原因 | 影响的 ADR / 里程碑 | 测试结果 | 是否改变 v1 范围 |
+|---|---|---|---|---|---|
+| 2026-11-22 | 合并 PRD v0.1 与之前的 SwiftUI 版 SPEC | 统一成一份文档 | ADR-001 至 ADR-010 | — | 是：叠加模式改为 M5，LAS 改为 M6 |
+| 2026-11-22 | 项目改名为 Pointloom（织点），补充长期设想 | 为以后加入处理算法和工作流留出空间 | 第 12 节 | — | 否 |
+| 2026-11-26 | 架构改为厚 C++ 核心 + 薄 SwiftUI 外壳；渲染器用 metal-cpp 实现 | Mac 性能优先，同时保留迁移的可能 | ADR-001、ADR-011 至 ADR-013 | — | 否 |
+| 2026-11-27 | 相机位姿和转动中心分开存储；新增 P / ⇧P、⌥ 居中、屏幕外自动拾取 | 旧模型无法做到"更换转动中心时画面不动" | ADR-009 | — | 否 |
+| 2026-11-27 | v0.4：拆分 Core / Metal / Bridge 构建目标；Facade 去掉 Metal 指针，改为渲染快照 + 分配器 + 拾取协议；数据源与显示缓存分离、可重建的索引映射；峰值内存预算与延迟释放；三种版本号，选中 / 请求 / 显示分开记录；分块读取替代 mmap；用 std::thread + fast_float 绕开标准库差异；原点取抽样中位数；double 包围盒、完整范围取景、固定近平面；GPU 布局约定；PCD 兼容性补充与 PCL / Open3D 样本；多云采用单云 / 多云两种模式；M5 纳入 MVP；去掉 Ubuntu 相关要求 | 外部审查报告 + 多云方案讨论 | ADR-002 至 ADR-016；全部里程碑 | — | 是：MVP = M0–M5 |
+| 2026-11-27 | v0.5：平移只移动相机，转动中心的世界坐标不变；转动中心不在屏幕上时，旋转和缩放前都自动拾取，四级查找，兜底深度不再直接用原距离；缩放到下限后前推；按键只有一条派发路径，焦点由 App 处理；Facade 增加时钟注入 / `nextDeadline` / `setViewport` / `releaseAllInputs`，去掉 std::optional 等模板类型和 C 数组；多云模式下搜索不改变活动点云，可见点云固定在 Visible 分组；补充多云和"正在显示"情况下的加载、淘汰规则，新工作区清空可见集合；M2 加入 ⌘R 刷新、改写检测和同步加载；原点改取第一个读取块的中位数；R 键用 XY 主方向；sRGB 方案、方点 / 圆点、拾取选择规则、GPU 回调线程、前沿去抖、最小半径、.pcd 类型声明、按键识别；核心纯度检查脚本（不加 Linux 任务）；依赖放进 third_party；Xcode 26+；代码和 commit 用英文；里程碑加复选框 | 复审 | ADR-002、ADR-009、ADR-013，新增 ADR-017、ADR-018；M0–M5 | — | 否（⌘R 从 M7 提前到 M2） |
+| 2026-11-27 | M0：新增 ADR-019（Swift 导入 Engine 的方式）、ADR-020（App 链接原生库的方式，只支持 arm64） | SPEC 7.1 和第 4 节要求把这两项选择记录下来；只支持 arm64 由维护者确认 | ADR-019、ADR-020；M0 | 核心、Metal、App 测试全部通过（含 ASan） | 是：不支持 Intel Mac |

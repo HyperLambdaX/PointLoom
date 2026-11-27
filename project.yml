@@ -1,0 +1,116 @@
+# XcodeGen project for the Pointloom App. Generate with `xcodegen generate`.
+# The generated Pointloom.xcodeproj is not committed. Info.plist content lives
+# here (App/Generated/Info.plist is written by XcodeGen and ignored by git).
+# The C++ libraries are built by CMake through the PointloomNative aggregate
+# target (see scripts/xcode_build_native.sh and docs/adr/ADR-020).
+name: Pointloom
+
+options:
+  bundleIdPrefix: io.github.hyperlambdax
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    # Apple Silicon only; matches CMAKE_OSX_ARCHITECTURES (Core/cmake/PointloomSettings.cmake).
+    ARCHS: arm64
+    EXCLUDED_ARCHS: x86_64
+    SWIFT_VERSION: "5.0"
+    SWIFT_OBJC_INTEROP_MODE: objcxx
+    CLANG_CXX_LANGUAGE_STANDARD: c++20
+    CLANG_CXX_LIBRARY: libc++
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+    # Ad-hoc signing; no Developer ID yet (SPEC 13).
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    POINTLOOM_NATIVE_DIR: $(OBJROOT)/PointloomNative/$(CONFIGURATION)
+    HEADER_SEARCH_PATHS:
+      - $(PROJECT_DIR)/Core/include
+      - $(PROJECT_DIR)/MacBridge/include
+    SWIFT_INCLUDE_PATHS:
+      - $(PROJECT_DIR)/MacBridge/include
+    LIBRARY_SEARCH_PATHS:
+      - $(POINTLOOM_NATIVE_DIR)
+    OTHER_LDFLAGS:
+      - -lPointloomMacBridge
+      - -lPointloomMetal
+      - -lPointloomCore
+      - -framework
+      - Metal
+      - -framework
+      - QuartzCore
+      - -framework
+      - Foundation
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+
+aggregateTargets:
+  PointloomNative:
+    buildScripts:
+      - name: Build Native Libraries (CMake)
+        script: '"${PROJECT_DIR}/scripts/xcode_build_native.sh"'
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        outputFiles:
+          - $(POINTLOOM_NATIVE_DIR)/libPointloomCore.a
+          - $(POINTLOOM_NATIVE_DIR)/libPointloomMetal.a
+          - $(POINTLOOM_NATIVE_DIR)/libPointloomMacBridge.a
+
+targets:
+  Pointloom:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - "Generated/**"
+    dependencies:
+      - target: PointloomNative
+        link: false
+    info:
+      path: App/Generated/Info.plist
+      properties:
+        CFBundleName: Pointloom
+        CFBundleDisplayName: Pointloom
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        CFBundleDevelopmentRegion: en
+        LSApplicationCategoryType: public.app-category.developer-tools
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSPrincipalClass: NSApplication
+        NSHighResolutionCapable: true
+        NSSupportsAutomaticGraphicsSwitching: true
+    settings:
+      base:
+        PRODUCT_NAME: Pointloom
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: App/Generated/Info.plist
+    scheme:
+      testTargets:
+        - PointloomTests
+      gatherCoverageData: false
+
+  # Bridge smoke tests. A plain (non-hosted) test bundle that links the native
+  # libraries and compiles the App's Bridge layer, so it needs no UI.
+  PointloomTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AppTests
+      - path: App/Bridge
+    dependencies:
+      - target: PointloomNative
+        link: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom.tests
+        GENERATE_INFOPLIST_FILE: YES

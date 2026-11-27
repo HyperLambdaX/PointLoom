@@ -1,0 +1,279 @@
+#pragma once
+
+// The boundary between the App (Swift) and the core (SPEC 7.1).
+//
+// Rules for everything declared here:
+//  - Call only on the main thread. The single exception is the event callback,
+//    which the core may invoke from any thread.
+//  - Every Engine method is noexcept; exceptions are caught inside and turned
+//    into an error code in the UI snapshot.
+//  - Simple types only: fundamentals, plain structs, std::string, std::vector.
+//    No std::optional / std::pair / std::array / std::function / C arrays.
+//  - Point data never crosses this boundary; the App only sees snapshots.
+//  - Swift interop annotations do NOT belong here; they live in
+//    PointloomMacBridge (see docs/adr/ADR-019).
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "pointloom/Types.hpp"
+
+namespace pointloom {
+
+struct EngineConfig;  // C++-only creation parameters, see EngineBackend.hpp
+
+/// A match of the search query inside a file name. UTF-8 byte offsets, [begin, end).
+struct MatchRange {
+  int32_t begin = 0;
+  int32_t end = 0;
+};
+
+/// Menu commands and key presses all end up as one of these actions.
+enum class Action : uint16_t {
+  OpenFolder,
+  OpenFile,
+  BrowseEnclosingFolder,
+  ReloadFolder,
+  Next,
+  Previous,
+  NextKeepView,
+  PreviousKeepView,
+  FitActive,
+  FitActiveFullExtent,
+  FitVisible,
+  ResetView,
+  PickPivot,
+  PivotAtScreenCenter,
+  ToggleOverlayMode,
+  ColorHeight,
+  ColorIntensity,
+  ColorRgb,
+  ColorLabel,
+  ColorByCloud,
+  PointSizeUp,
+  PointSizeDown,
+  ToggleHud,
+  ToggleInspector,
+  TogglePerf,
+  CancelLoad,
+};
+
+enum class Key : uint16_t {
+  Up,
+  Down,
+  Left,
+  Right,
+  Escape,
+  F,
+  R,
+  H,
+  O,
+  P,
+  Digit1,
+  Digit2,
+  Digit3,
+  Digit4,
+  Digit5,
+  Plus,
+  Minus,
+};
+
+/// Modifier bit flags for KeyEvent::modifiers and PointerEvent::modifiers
+/// (combine the raw values with bitwise OR).
+enum class Modifier : uint32_t {
+  Shift = 1,
+  Alt = 2,
+  Primary = 4,  // Command on macOS
+};
+
+constexpr bool hasModifier(uint32_t modifiers, Modifier m) noexcept {
+  return (modifiers & static_cast<uint32_t>(m)) != 0;
+}
+
+/// Which part of the window has keyboard focus. Focus itself is managed by the App.
+enum class Focus : uint8_t { List, Viewport, TextField, Modal };
+
+enum class PointerKind : uint8_t {
+  LeftDown,
+  LeftDrag,
+  LeftUp,
+  RightDown,
+  RightDrag,
+  RightUp,
+  Scroll,
+  Magnify,
+};
+
+struct KeyEvent {
+  Key key = Key::Up;
+  uint32_t modifiers = 0;
+  bool down = true;
+  bool repeat = false;
+};
+
+/// Pointer coordinates are in pixels with the origin at the top-left of the viewport.
+struct PointerEvent {
+  PointerKind kind = PointerKind::LeftDown;
+  float x = 0.0f;
+  float y = 0.0f;
+  float dx = 0.0f;  // drag delta or scroll delta, pixels (y grows downward)
+  float dy = 0.0f;
+  float magnify = 0.0f;  // pinch amount; > 0 means zoom in
+  uint32_t modifiers = 0;
+  int32_t clickCount = 0;
+  bool precise = false;  // true for trackpad scroll events
+};
+
+enum class DisplayMode : uint8_t { Single, Overlay };
+enum class ColorMode : uint8_t { Height, Intensity, Rgb, Label, ByCloud };
+enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
+enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
+enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
+enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints };
+
+enum class ToastKind : uint8_t {
+  None,
+  KeptView,
+  Framed,
+  NoPointHere,
+  FileReloaded,
+  NoPoints,
+};
+
+/// A short-lived notice. `serial` changes every time a toast is raised, so the
+/// App can restart its fade timer even when the kind stays the same.
+struct Toast {
+  ToastKind kind = ToastKind::None;
+  uint64_t serial = 0;
+};
+
+enum class ErrorCode : uint8_t { None, OutOfMemory, Internal };
+
+struct FileRow {
+  FileId id = 0;
+  std::string name;
+  std::string subfolder;
+  uint64_t pointCount = 0;
+  uint64_t fileBytes = 0;
+  std::vector<MatchRange> matches;
+  RowState state = RowState::Unloaded;
+  bool visible = false;
+  bool active = false;
+  bool precisionWarning = false;
+  bool pinned = false;
+};
+
+/// Structured HUD data; the App formats it into text.
+struct HudInfo {
+  FileId selected = 0;
+  FileId requested = 0;
+  FileId displayed = 0;
+  int32_t index = 0;
+  int32_t total = 0;
+  uint64_t sourcePointCount = 0;
+  uint64_t loadedPointCount = 0;
+  Vec3d extent;                     // robust bounding box size, metres
+  float sourceQuantization = 0.0f;  // metres, see SPEC 8.1
+  LoadStatus status = LoadStatus::Idle;
+  Toast toast;
+  bool showPivot = false;
+  Vec3d pivotWorld;
+  PivotSource pivotSource = PivotSource::None;
+};
+
+struct LegendInfo {
+  ColorMode mode = ColorMode::Height;
+  bool available = false;
+  double low = 0.0;  // value at the low end of the color ramp (world units)
+  double high = 0.0;
+};
+
+struct InspectorInfo {
+  Vec3d origin;
+  Vec3d sourceBoundsMin;
+  Vec3d sourceBoundsMax;
+  Vec3d robustBoundsMin;
+  Vec3d robustBoundsMax;
+  float maxLocalMagnitude = 0.0f;
+  double generateMs = 0.0;  // time spent producing the display cloud
+};
+
+struct PerfInfo {
+  uint64_t lastFramePoints = 0;
+  uint64_t memoryInUseBytes = 0;
+  uint64_t memoryBudgetBytes = 0;
+};
+
+struct UiSnapshot {
+  uint64_t revision = 0;  // increments only when the content changes
+  std::vector<FileRow> rows;
+  DisplayMode mode = DisplayMode::Single;
+  ColorMode colorMode = ColorMode::Height;
+  SwitchPolicy switchPolicy = SwitchPolicy::Smart;
+  HudInfo hud;
+  LegendInfo legend;
+  InspectorInfo inspector;
+  PerfInfo perf;
+  bool hasData = false;
+  bool canBrowseEnclosingFolder = false;
+  bool pickingPivot = false;
+  float pointSizePt = 2.0f;
+  ErrorCode lastError = ErrorCode::None;
+  uint64_t errorSerial = 0;
+};
+
+enum class EventKind : uint8_t { PendingWork, NeedsRedraw, ShowOpenPanel };
+
+/// Called by the core from ANY thread. The callee must not call back into the
+/// Engine synchronously; it should hop to the main thread and call
+/// processPendingEvents() (for PendingWork) or schedule a redraw (NeedsRedraw).
+using EventCallback = void (*)(void* context, EventKind kind);
+
+class Engine {
+ public:
+  explicit Engine(const EngineConfig& config);
+  ~Engine();
+  Engine(const Engine&) = delete;
+  Engine& operator=(const Engine&) = delete;
+
+  // Commands
+  void perform(Action action) noexcept;
+  /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
+  /// and displays it through the regular coordinate chain.
+  void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
+
+  // Viewport and input
+  void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;
+  /// Returns true when the core handled the key and the App should swallow it.
+  bool handleKey(const KeyEvent& event, Focus focus) noexcept;
+  void handlePointer(const PointerEvent& event) noexcept;
+  /// Ends every held key and in-progress drag (window lost focus, modal shown, ...).
+  void releaseAllInputs() noexcept;
+  bool wantsContinuousRedraw() const noexcept;
+
+  // Time, system services and events
+  /// Seconds until the next timed task is due; < 0 means none is scheduled.
+  double nextDeadline() const noexcept;
+  /// 0 = normal, 1 = warning, 2 = critical.
+  void onMemoryPressure(int32_t level) noexcept;
+  /// Passing a null callback stops callbacks: once this returns, the previous
+  /// callback is not running and will never be invoked again.
+  void setEventCallback(EventCallback callback, void* context) noexcept;
+  /// Runs due timers and drains (a bounded number of) queued events.
+  void processPendingEvents() noexcept;
+  UiSnapshot snapshot() const noexcept;
+
+  /// Cancels background work, waits for it and releases GPU allocations.
+  /// Idempotent; the destructor calls it too.
+  void shutdown() noexcept;
+
+  struct Impl;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+  friend Impl& engineImpl(Engine& engine) noexcept;
+};
+
+}  // namespace pointloom

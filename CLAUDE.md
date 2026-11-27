@@ -1,0 +1,88 @@
+# Pointloom
+
+高性能点云查看器（macOS）：纯 C++ 核心（PointloomCore）+ Metal 后端（PointloomMetal，metal-cpp）+ 桥接层（PointloomMacBridge）+ SwiftUI App。完整的需求和架构在 `SPEC.md`，开始任何工作之前先读它；架构决策记录在 `docs/adr/`。
+
+## 环境要求
+
+Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcodebuild -downloadComponent MetalToolchain`）、CMake、XcodeGen。第三方库都在 `third_party/` 里，构建不需要联网。
+
+## 常用命令
+
+以下命令在 M0 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+
+```sh
+# 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
+scripts/check_core_purity.sh
+scripts/test_check_core_purity.sh
+
+# 核心 + Metal 后端 + 桥接：构建、测试、命令行工具
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+build/Core/cloudinfo "$CLOUD_SAMPLE_DIR"        # M1 之前只提示"尚未实现"
+build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链，打印统计量和耗时
+build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）
+
+# 只构建核心（不带 Metal）
+cmake -S Core -B build-core-only
+cmake --build build-core-only -j
+ctest --test-dir build-core-only --output-on-failure
+
+# AddressSanitizer 版本
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPOINTLOOM_ASAN=ON
+cmake --build build-asan -j
+ctest --test-dir build-asan --output-on-failure
+
+# App（修改 project.yml 或增删文件后都要重新生成工程）
+xcodegen generate
+xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Debug build
+xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'platform=macOS'
+```
+
+- CI 额外加了 `-DPOINTLOOM_WERROR=ON`（警告视为错误），本地提交前建议也这样构建一次。
+- Debug 版 App 支持启动参数 `-PointloomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
+- Xcode 构建 App 时，聚合目标 `PointloomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
+
+## 样例数据
+
+- 样例数据路径通过环境变量 `CLOUD_SAMPLE_DIR` 提供（我在自己的 shell 配置里设置）。本仓库会开源，不要把这个路径或任何本机路径写进仓库里的文件。
+- 这个目录只读：不要修改、移动或提交其中任何文件。测试需要的数据用代码生成，或者放在 `Core/tests/fixtures/` 里的小样本（附生成脚本）。
+
+## 架构规则（必须）
+
+- `PointloomCore` 是纯 C++ 目标，不依赖 Swift、Apple SDK 或任何 GPU API，也不能用 GCD。Metal 代码只能在 `PointloomMetal`，Swift 互操作标注只能在 `PointloomMacBridge`。依赖方向只能是这两者依赖核心，反过来不行。纯度检查脚本必须一直通过。
+- 领域状态、业务规则、相机数学、加载调度、输入语义、定时行为的逻辑放核心；平台生命周期、原生输入采集、焦点管理、平台定时器、窗口和系统服务、界面排版和文字格式化放适配层（`SPEC.md` 3.2）。核心给界面的是结构化数据，不是拼好的句子。
+- App 只通过 `Facade.hpp` 和桥接层调用 C++，遵守 `SPEC.md` 7.1：只在主线程调用；边界函数内部捕获所有异常并转成错误结果；类型简单（不用 `std::optional`、`std::pair`、C 数组等）；点数据绝不跨越边界；文件用 `FileId` 标识（0 表示无）。
+- 核心状态只在主线程修改（ADR-013）。后台线程和 Metal 的完成回调只往事件队列里放结果。所有异步结果（加载、拾取）在发布前都必须校验 `workspaceEpoch`、`sourceRevision` 和 `viewRequestId`。
+- 核心通过注入的时钟读取时间，不创建平台定时器；定时需求通过 `nextDeadline()` 交给 App 调度（ADR-018）。测试用假时钟，不 sleep。
+- 按键只有一条派发路径（ADR-017）：带 ⌘ 的字母快捷键走菜单 → `perform()`；其余按键走 KeyboardRouter → `handleKey()`，不在菜单上注册；焦点移动由 App 处理。
+- 相机：位姿和转动中心分开存储；平移只移动相机，转动中心的世界坐标不变（ADR-009）。
+- 解码器必须支持普通内存目标；共享 GPU 内存是可选的优化路径，通过 `GpuAllocator` 提供。
+- 数据源（Dataset）和显示缓存（RenderCloud）分开；处理算法不能默认使用抽样后的显示数据。
+- 世界坐标一律用 double；只有相减之后的相对量才能转成 float。世界坐标系 Z 轴向上。
+- 文件用分块顺序读取，不用 mmap，不做大量随机读取；线程用 `std::thread` + 原子标志；浮点解析用 fast_float。
+- metal-cpp 对象用 RAII 管理引用计数，不要裸调 retain / release。着色器保持简单。GPU 数据布局和颜色空间遵守 `SPEC.md` 7.4，并用 `static_assert` 检查。
+
+## 工作规则
+
+- 按 `SPEC.md` 第 11 节的里程碑顺序推进，一次只做一个。开始一个里程碑之前，先给出计划，等我确认。
+- 里程碑完成的标准：构建通过、全部测试通过、CI 通过、汇报实测性能数据和需要我手动验证的清单、在 `SPEC.md` 第 11 节勾选对应的复选框并写上日期和 commit、提交 commit。然后停下来等我。
+- `SPEC.md` 里没有标注"建议"的内容都按"必须"处理。
+- 出现新的架构决策，或者要偏离 `SPEC.md` 第 6 节的 ADR 时，先问我；确定后在 `docs/adr/` 里记录，并在 `SPEC.md` 第 14 节追加一行变更记录。
+- 凡是改动坐标链、相机或渲染变换的代码，提交前必须跑一遍精度渲染测试和相机数学测试。
+- 修改核心后，跑一遍纯度检查和"只构建核心"的命令。
+- 不要手改 `.xcodeproj`（它由 XcodeGen 生成，已加入 `.gitignore`），工程配置和 Info.plist 的内容只改 `project.yml`。各个库由哪些源文件组成，以 CMake 为准。
+- 不要引入 `SPEC.md` 第 4 节以外的依赖，确实需要时先问我。新依赖以固定版本放进 `third_party/`。不能复制 CloudCompare 等 GPL 项目的代码。
+- 所有解析代码都要做越界和溢出检查，二进制取值用 `memcpy`。
+- 源文件只读，任何情况下都不能修改用户的点云文件。
+- 代码、标识符、注释、commit message、README 用英文；`SPEC.md` 和 ADR 用中文。界面文字用英文，遵循 macOS HIG 的大小写规则。
+- 遇到 macOS 15 上不可用的 API 时，选择替代方案，并在汇报里说明。
+- 遇到 `SPEC.md` 没有覆盖或有歧义的设计问题，先问我，不要自己猜。
+
+## 项目记录
+
+- Swift 导入 `Engine` 的方式：Swift 直接调用 C++（objcxx 互操作）。核心的 `pointloom::Engine` 不带标注，由 `MacBridge/include/PointloomBridge.apinotes` 标成 immortal 引用；桥接层的 `pointloom::mac::EngineHost` 用 `SWIFT_SHARED_REFERENCE`，持有 Engine 和 Metal 资源，按 7.1 的顺序销毁，最后一次 release 不在主线程时把析构挪到主线程（ADR-019）。
+- App 链接核心、Metal 后端和桥接层的方式：`project.yml` 的聚合目标 `PointloomNative` 调用 `scripts/xcode_build_native.sh`，用 CMake 编出三个静态库到 `$(OBJROOT)/PointloomNative/$(CONFIGURATION)`，App 和测试用 `-l` 链接；着色器在 CMake 构建时编译并嵌进 `PointloomMetal`；只支持 arm64（ADR-020）。
+- `third_party/` 中 fast_float、Catch2、liblzf、metal-cpp 的版本：fast_float v8.3.3、Catch2 v3.16.1（amalgamated）、liblzf 3.6、metal-cpp `release/metal-cpp_macOS26.4_iOS26.4`（详见 `Core/third_party/README.md`、`Metal/third_party/README.md`）。
+- 打开文件对话框由谁发起（核心发事件，还是 App 直接弹出）：（M2 时填写）
+- 实测性能数据记录在 `docs/perf.md`。
