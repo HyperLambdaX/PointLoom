@@ -819,7 +819,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 
 每个里程碑结束时：构建、全部测试和 CI 通过；汇报实测数据和需要我手动验证的清单；把下面对应的复选框改成 `[x]`，并写上完成日期和 commit；提交一次 commit；然后停下来等我确认。
 
-- [ ] **M0 架构验证 + 纵向打通**：
+- [x] **M0 架构验证 + 纵向打通**（2026-11-27 完成；commit 1dac9be、3b08b7b，分支 `m0`）：
   - 目录结构；`PointloomCore`、`PointloomMetal`、`PointloomMacBridge` 三个独立的 CMake 目标；第三方库按固定版本放进 `third_party/`；`project.yml`；CI；核心纯度检查脚本；按第 6 节建好 `docs/adr/`。
   - 验证工具链：CMake 和 Xcode 的 C++ 标准、标准库、架构配置一致；module map 的导入方式；`Engine` 的引用计数和销毁线程；异步回调不会使用已经释放的 Swift 上下文；不带 Metal 的核心能单独编译和测试。
   - Facade 骨架包含时钟注入、`nextDeadline()`、`setViewport()`、`releaseAllInputs()`，App 侧的定时器调度跑通。

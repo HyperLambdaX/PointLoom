@@ -26,7 +26,7 @@ SPEC 7.1 要求 `Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARE
 - 引用计数、"主线程销毁"和 Metal 资源的生命周期本来就要放在桥接层的某个对象上；让它同时作为 Swift 看到的引擎对象，核心不需要为 Swift 引入侵入式引用计数，标注也只出现在桥接层。
 - 转发函数都是一行，成本很低；Facade 增加方法时，在 `EngineHost` 上加一个同名转发即可。
 - **考虑过、但没有选的方案**：
-  - *用 API Notes 把核心的 `Engine` 标成 immortal 引用，Swift 直接调用 `Engine` 的方法*（M0 先实现了这个方案）。本机的 Xcode 27.2（Swift 6.4）可以导入，但 CI 上的 Xcode 26.6（Swift 6.2）没有导入返回 `Engine&` 的方法（`value of type 'pointloom.mac.EngineHost' has no member 'engine'`），不满足"Xcode 26+"的要求，所以放弃。
+  - *用 API Notes 把核心的 `Engine` 标成 immortal 引用，Swift 直接调用 `Engine` 的方法*（M0 先实现了这个方案）。本机的 Xcode 27.2（Swift 6.4.2）可以导入，但 CI 上的 Xcode 26.6（Swift 6.3.3）没有导入返回 `Engine&` 的方法（`value of type 'pointloom.mac.EngineHost' has no member 'engine'`），不满足"Xcode 26+"的要求，所以放弃。
   - *不透明句柄 + C 函数*：要为每个方法写 C 包装，还要手工转换 `UiSnapshot` 里的 `std::vector` / `std::string`，成本高。M0 验证表明 Swift 6.2 和 6.4 都能直接导入这些类型。
 
 ## 影响

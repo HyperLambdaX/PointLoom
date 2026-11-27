@@ -81,7 +81,7 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 
 ## 项目记录
 
-- Swift 导入 `Engine` 的方式：Swift 直接调用 C++（objcxx 互操作）。Swift 只持有桥接层的 `pointloom::mac::EngineHost`（`SWIFT_SHARED_REFERENCE`），它把 Facade 的方法逐个转发给核心的 `Engine`，持有 Metal 资源，按 7.1 的顺序销毁，最后一次 release 不在主线程时把析构挪到主线程。Facade 新增方法时要在 `EngineHost` 上加同名转发。用 apinotes 直接导入核心 `Engine` 的方案在 Xcode 26（Swift 6.2）上不可用（ADR-019）。
+- Swift 导入 `Engine` 的方式：Swift 直接调用 C++（objcxx 互操作）。Swift 只持有桥接层的 `pointloom::mac::EngineHost`（`SWIFT_SHARED_REFERENCE`），它把 Facade 的方法逐个转发给核心的 `Engine`，持有 Metal 资源，按 7.1 的顺序销毁，最后一次 release 不在主线程时把析构挪到主线程。Facade 新增方法时要在 `EngineHost` 上加同名转发。用 apinotes 直接导入核心 `Engine` 的方案在 Xcode 26.6（Swift 6.3）上不可用（ADR-019）。
 - App 链接核心、Metal 后端和桥接层的方式：`project.yml` 的聚合目标 `PointloomNative` 调用 `scripts/xcode_build_native.sh`，用 CMake 编出三个静态库到 `$(OBJROOT)/PointloomNative/$(CONFIGURATION)`，App 和测试用 `-l` 链接；着色器在 CMake 构建时编译并嵌进 `PointloomMetal`；只支持 arm64（ADR-020）。
 - `third_party/` 中 fast_float、Catch2、liblzf、metal-cpp 的版本：fast_float v8.3.3、Catch2 v3.16.1（amalgamated）、liblzf 3.6、metal-cpp `release/metal-cpp_macOS26.4_iOS26.4`（详见 `Core/third_party/README.md`、`Metal/third_party/README.md`）。
 - 打开文件对话框由谁发起（核心发事件，还是 App 直接弹出）：（M2 时填写）
