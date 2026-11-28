@@ -131,6 +131,21 @@ void EngineHost::processPendingEvents() noexcept { impl_->engine->processPending
 
 UiSnapshot EngineHost::snapshot() const noexcept { return impl_->engine->snapshot(); }
 
+std::vector<float> EngineHost::debugCameraDigest() noexcept {
+  try {
+    const RenderSceneSnapshot snap = buildRenderSnapshot(*impl_->engine);
+    std::vector<float> digest(snap.viewRotation.m, snap.viewRotation.m + 16);
+    digest.insert(digest.end(), snap.projection.m, snap.projection.m + 16);
+    if (!snap.clouds.empty()) {
+      const float* rel = snap.clouds.front().originRel;
+      digest.insert(digest.end(), rel, rel + 3);
+    }
+    return digest;
+  } catch (...) {
+    return {};
+  }
+}
+
 uint64_t EngineHost::liveInstanceCount() noexcept { return gLiveHosts.load(); }
 uint64_t EngineHost::deferredDestructionCount() noexcept { return gDeferredDestructions.load(); }
 uint64_t EngineHost::offMainDestructionCount() noexcept { return gOffMainDestructions.load(); }

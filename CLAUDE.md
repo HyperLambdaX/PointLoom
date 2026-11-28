@@ -52,6 +52,7 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 - CI 额外加了 `-DPOINTLOOM_WERROR=ON`（警告视为错误），本地提交前建议也这样构建一次。
 - Debug 版 App 支持启动参数 `-PointloomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
 - Xcode 构建 App 时，聚合目标 `PointloomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
+- `xcodebuild test` 会跑两个测试目标：`PointloomTests` 不托管，直接编译桥接层和用到的 App 源文件，在测试自己开的窗口里驱动 SwiftUI 视图；`PointloomAppTests` 托管在 Pointloom.app 里，测试时会启动 App，走真实的菜单、KeyboardRouter 和引擎。两者都在进程内发送 NSEvent，不需要辅助功能权限。
 
 ## 样例数据
 

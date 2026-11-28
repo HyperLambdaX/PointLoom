@@ -6,30 +6,19 @@ import SwiftUI
 struct SidebarView: View {
     let model: EngineModel
     let reselect: ReselectMonitor
+    let searchFocus: SearchFocus
     @State private var query = ""
-    @FocusState private var focus: Field?
-
-    private enum Field: Hashable {
-        case search
-        case list
-    }
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Search files", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .search)
+            SearchField(text: $query, focus: searchFocus,
+                        onMoveToList: { listFocused = true },
+                        onCancel: {
+                            query = ""
+                            listFocused = true
+                        })
                 .onChange(of: query) { _, text in model.setQuery(text) }
-                .onSubmit { focus = .list }
-                .onKeyPress(.downArrow) {
-                    focus = .list
-                    return .handled
-                }
-                .onKeyPress(.escape) {
-                    query = ""
-                    focus = .list
-                    return .handled
-                }
                 .padding(.horizontal, 10)
             Text(countText)
                 .font(.caption)
@@ -44,7 +33,7 @@ struct SidebarView: View {
                             .tag(row.id)
                     }
                 }
-                .focused($focus, equals: .list)
+                .focused($listFocused)
                 .contextMenu(forSelectionType: UInt64.self, menu: { _ in EmptyView() }, primaryAction: { ids in
                     // Double-click: make it active and frame it.
                     if let id = ids.first { model.selectFile(id, fitActive: true) }
@@ -69,7 +58,6 @@ struct SidebarView: View {
             }
         }
         .padding(.top, 8)
-        .onChange(of: model.searchFocusRequest) { _, _ in focus = .search }
     }
 
     private var selection: Binding<UInt64?> {

@@ -8,6 +8,7 @@ struct AppCommands: Commands {
     let model: EngineModel
     let opener: WorkspaceOpener
     let recents: RecentItems
+    let searchFocus: SearchFocus
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -33,7 +34,9 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(replacing: .textEditing) {
-            Button("Find…") { model.requestSearchFocus() }
+            // Focuses the search field before returning, so keys typed right
+            // after ⌘F go into it (see SearchFocus).
+            Button("Find…") { searchFocus.focus() }
                 .keyboardShortcut("f", modifiers: .command)
         }
 

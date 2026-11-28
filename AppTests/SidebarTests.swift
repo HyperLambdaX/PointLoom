@@ -31,8 +31,9 @@ final class SidebarTests: XCTestCase {
         try binaryPCD(count: 5).write(to: folder.appendingPathComponent("b.pcd"))
         let model = openFolder(folder)
         defer { model.shutdown() }
-        let (reselect, table) = try showSidebar(model)
-        defer { reselect.uninstall() }
+        let sidebar = try showSidebar(model)
+        defer { sidebar.reselect.uninstall() }
+        let table = sidebar.table
         XCTAssertTrue(spin { table.selectedRow == 0 })
         XCTAssertEqual(model.snapshot.hud.loadedPointCount, 3)
 
@@ -54,8 +55,9 @@ final class SidebarTests: XCTestCase {
         let brokenId = try XCTUnwrap(model.rows.first { $0.name == "b_broken.pcd" }?.id)
         model.selectFile(brokenId, fitActive: false)
         XCTAssertTrue(spin { model.snapshot.hud.status == .Failed })
-        let (reselect, table) = try showSidebar(model)
-        defer { reselect.uninstall() }
+        let sidebar = try showSidebar(model)
+        defer { sidebar.reselect.uninstall() }
+        let table = sidebar.table
         XCTAssertTrue(spin { table.selectedRow == 1 })
 
         // Unchanged: the same error again, and the old cloud stays.
@@ -77,18 +79,64 @@ final class SidebarTests: XCTestCase {
         try binaryPCD(count: 5).write(to: folder.appendingPathComponent("b.pcd"))
         let model = openFolder(folder)
         defer { model.shutdown() }
-        let (reselect, table) = try showSidebar(model)
-        defer { reselect.uninstall() }
+        let sidebar = try showSidebar(model)
+        defer { sidebar.reselect.uninstall() }
+        let table = sidebar.table
         XCTAssertTrue(spin { table.selectedRow == 0 })
 
-        XCTAssertTrue(reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table)))
+        XCTAssertTrue(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table)))
         // Another row is a selection change, which the List reports itself.
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 1, in: table)))
+        XCTAssertFalse(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 1, in: table)))
         // The second click of a double-click is the list's primary action (Fit Active).
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, clickCount: 2)))
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, modifiers: .command)))
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, modifiers: .shift)))
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseEvent(.rightMouseDown, row: 0, in: table)))
+        XCTAssertFalse(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, clickCount: 2)))
+        XCTAssertFalse(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, modifiers: .command)))
+        XCTAssertFalse(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.leftMouseDown, row: 0, in: table, modifiers: .shift)))
+        XCTAssertFalse(sidebar.reselect.isClickOnSelectedRow(mouseEvent(.rightMouseDown, row: 0, in: table)))
+    }
+
+    func testFindFocusesTheSearchFieldAtOnceAndItsKeysMoveToTheList() throws {
+        let folder = try makeFolder()
+        try binaryPCD(count: 3).write(to: folder.appendingPathComponent("b.pcd"))
+        try binaryPCD(count: 5).write(to: folder.appendingPathComponent("fr_a.pcd"))
+        let model = openFolder(folder)
+        defer { model.shutdown() }
+        let sidebar = try showSidebar(model)
+        defer { sidebar.reselect.uninstall() }
+        let window = sidebar.window
+        let field = try XCTUnwrap(sidebar.searchField)
+
+        // ⌘F's menu action: the field is being edited as soon as focus() returns,
+        // before any further event (SPEC 9.4).
+        XCTAssertTrue(window.makeFirstResponder(sidebar.table))
+        XCTAssertTrue(sidebar.searchFocus.focus())
+        XCTAssertTrue(window.firstResponder is NSText)
+        type("fr", in: window)
+        XCTAssertEqual(field.stringValue, "fr")
+        XCTAssertTrue(spin { model.rows.map(\.name) == ["fr_a.pcd"] })
+
+        // ↓ moves the focus to the list and keeps the search.
+        press(keyCode: 125, characters: "\u{F701}", modifiers: [.numericPad, .function], in: window)
+        XCTAssertTrue(spin { window.firstResponder === sidebar.table })
+        XCTAssertEqual(field.stringValue, "fr")
+
+        // So does Return.
+        XCTAssertTrue(sidebar.searchFocus.focus())
+        press(keyCode: 36, characters: "\r", in: window)
+        XCTAssertTrue(spin { window.firstResponder === sidebar.table })
+
+        // Esc clears the search and moves the focus to the list.
+        XCTAssertTrue(sidebar.searchFocus.focus())
+        press(keyCode: 53, characters: "\u{1b}", in: window)
+        XCTAssertTrue(spin { window.firstResponder === sidebar.table && model.rows.count == 2 })
+        XCTAssertEqual(field.stringValue, "")
+
+        // The clear button empties the search as well.
+        XCTAssertTrue(sidebar.searchFocus.focus())
+        type("fr", in: window)
+        XCTAssertTrue(spin { model.rows.count == 1 })
+        (field.cell as? NSSearchFieldCell)?.cancelButtonCell?.performClick(field)
+        XCTAssertTrue(spin { model.rows.count == 2 })
+        XCTAssertEqual(field.stringValue, "")
     }
 
     // MARK: - Helpers
@@ -143,18 +191,55 @@ final class SidebarTests: XCTestCase {
         return model
     }
 
+    @MainActor
+    private struct Sidebar {
+        let reselect: ReselectMonitor
+        let searchFocus: SearchFocus
+        let window: NSWindow
+        let table: NSTableView
+
+        var searchField: NSSearchField? {
+            func find(_ view: NSView) -> NSSearchField? {
+                if let field = view as? NSSearchField { return field }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return window.contentView.flatMap(find)
+        }
+    }
+
     /// Shows the sidebar in a window and waits until its list is populated.
-    private func showSidebar(_ model: EngineModel) throws -> (ReselectMonitor, NSTableView) {
+    private func showSidebar(_ model: EngineModel) throws -> Sidebar {
         let reselect = ReselectMonitor(model: model)
         reselect.install()
+        let searchFocus = SearchFocus()
         let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 300, height: 420),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: SidebarView(model: model, reselect: reselect))
+        window.contentView = NSHostingView(
+            rootView: SidebarView(model: model, reselect: reselect, searchFocus: searchFocus))
         window.orderFrontRegardless()
         windows.append(window)
         XCTAssertTrue(spin { reselect.table != nil && reselect.table?.numberOfRows == model.rows.count })
-        return (reselect, try XCTUnwrap(reselect.table))
+        return Sidebar(reselect: reselect, searchFocus: searchFocus, window: window,
+                       table: try XCTUnwrap(reselect.table))
+    }
+
+    private func press(keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = [],
+                       in window: NSWindow) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, characters: characters,
+                                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+            window.sendEvent(event)
+        }
+    }
+
+    /// Types letters into whatever has the focus in `window`.
+    private func type(_ text: String, in window: NSWindow) {
+        for character in text {
+            press(keyCode: 0, characters: String(character), in: window)
+        }
     }
 
     private func mouseEvent(_ type: NSEvent.EventType, row: Int, in table: NSTableView, clickCount: Int = 1,

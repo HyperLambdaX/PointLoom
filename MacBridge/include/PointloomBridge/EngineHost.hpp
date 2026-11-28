@@ -56,6 +56,11 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   pointloom::UiSnapshot snapshot() const noexcept;
 
   // Diagnostics for tests.
+  /// The camera of the next frame as plain numbers, for tests that check that
+  /// the view did not move: the world-to-view rotation and the projection
+  /// (column-major 4x4 each), then the drawn cloud's origin relative to the eye
+  /// (left out when no cloud is drawn). Builds a render snapshot, as a frame does.
+  std::vector<float> debugCameraDigest() noexcept;
   static uint64_t liveInstanceCount() noexcept;
   /// Number of times the last reference was dropped off the main thread and
   /// destruction was moved to the main thread.
