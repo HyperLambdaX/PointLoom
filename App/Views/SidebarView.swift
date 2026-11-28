@@ -5,6 +5,7 @@ import SwiftUI
 /// navigation list. Selection always mirrors the core's active cloud.
 struct SidebarView: View {
     let model: EngineModel
+    let reselect: ReselectMonitor
     @State private var query = ""
     @FocusState private var focus: Field?
 
@@ -38,7 +39,9 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 List(selection: selection) {
                     ForEach(model.rows) { row in
-                        FileRowView(row: row).tag(row.id)
+                        FileRowView(row: row)
+                            .background(FileListAnchor(monitor: reselect))
+                            .tag(row.id)
                     }
                 }
                 .focused($focus, equals: .list)
@@ -76,6 +79,8 @@ struct SidebarView: View {
                 return id == 0 ? nil : id
             },
             set: { id in
+                // Only changes arrive here. A click on the row that is already
+                // selected is not reported by the List; ReselectMonitor handles it.
                 if let id, id != model.snapshot.hud.selected { model.selectFile(id, fitActive: false) }
             })
     }

@@ -4,11 +4,12 @@ import SwiftUI
 struct ContentView: View {
     let model: EngineModel
     let opener: WorkspaceOpener
+    let reselect: ReselectMonitor
     @State private var dropTargeted = false
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(model: model)
+            SidebarView(model: model, reselect: reselect)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 260, max: 320)
         } detail: {
             ZStack {
@@ -77,7 +78,7 @@ private func previewOpener(_ model: EngineModel) -> WorkspaceOpener {
 #Preview("Synthetic Cloud") {
     let model = EngineModel()
     model.loadSyntheticCloud(points: 100_000)
-    return ContentView(model: model, opener: previewOpener(model))
+    return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model))
         .frame(width: 1000, height: 640)
 }
 
@@ -106,13 +107,13 @@ private func previewSpin(_ model: EngineModel, until condition: () -> Bool) {
         model.selectFile(row.id, fitActive: false)
         previewSpin(model) { model.snapshot.hud.displayed == row.id && model.snapshot.hud.status == .Idle }
     }
-    return ContentView(model: model, opener: previewOpener(model))
+    return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model))
         .frame(width: 1000, height: 640)
 }
 
 #Preview("Empty State") {
     let model = EngineModel()
-    return ContentView(model: model, opener: previewOpener(model))
+    return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model))
         .frame(width: 1000, height: 640)
 }
 #endif
