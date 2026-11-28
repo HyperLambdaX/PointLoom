@@ -220,6 +220,47 @@ TEST_CASE("switching files: Smart frames a different area and keeps a nearby one
   }
 }
 
+// ---- Zoom at the lower limit ---------------------------------------------------------------
+
+TEST_CASE("at the closest distance each wheel notch creeps forward a little", "[engine][camera][zoom]") {
+  // SPEC 8.7: past the lower limit the camera and the pivot move forward
+  // together, so zooming on eventually passes the point zoomed at. That is
+  // intended, but it must take many notches: one notch moves at most 12 % of
+  // the limit (1 - e^-0.12 = 11.3 % now), so passing the point takes at least 9.
+  ShownCloud f;
+  auto distance = [&] { return length(f.cam().pivotWorld - f.cam().eyeWorld); };
+  // Zoom in one notch at a time until the distance stops shrinking: the limit
+  // (its formula is tested in test_camera.cpp).
+  double previous = distance();
+  for (int i = 0; i < 500; ++i) {
+    f.scroll(1.0f);
+    if (std::fabs(distance() - previous) <= 1e-9 * previous) break;
+    previous = distance();
+  }
+  const double limit = distance();
+  REQUIRE(limit < 0.05);  // centimetres for this 20 m cloud, not stuck far away
+
+  // The point the wheel zooms at is now exactly one limit ahead.
+  const Vec3d target = f.cam().pivotWorld;
+  const Vec3d dir = (target - f.cam().eyeWorld) / limit;
+  const Vec3d before = f.cam().eyeWorld;
+  f.scroll(1.0f);
+  const double step = dot(f.cam().eyeWorld - before, dir);
+  CHECK(step > 0.0);  // not stuck
+  CHECK(step <= 0.12 * limit);
+  CHECK(step == Approx(limit * (1.0 - std::exp(-0.12))));
+  CHECK(distance() == Approx(limit));
+  CHECK(f.cam().pivotSource == PivotSource::ScreenCenter);
+
+  int notches = 1;
+  while (dot(target - f.cam().eyeWorld, dir) > 0.0 && notches < 100) {
+    f.scroll(1.0f);
+    ++notches;
+  }
+  CHECK(notches >= 9);
+  CHECK(notches < 100);  // it does get through
+}
+
 // ---- ← / → -------------------------------------------------------------------------------
 
 TEST_CASE("← and → turn 5 degrees, then 90 degrees per second while held", "[engine][input][keys]") {
