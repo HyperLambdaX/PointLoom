@@ -26,18 +26,17 @@ final class PointloomMetalView: MTKView {
     }
 
     static func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
-        var bits: UInt32 = 0
-        if flags.contains(.shift) { bits |= pointloom.Modifier.Shift.rawValue }
-        if flags.contains(.option) { bits |= pointloom.Modifier.Alt.rawValue }
-        if flags.contains(.command) { bits |= pointloom.Modifier.Primary.rawValue }
-        return bits
+        KeyTranslation.modifiers(flags)
     }
 
     private func send(_ event: pointloom.PointerEvent) {
         MainActor.assumeIsolated { model?.handlePointer(event) }
     }
 
-    override func mouseDown(with event: NSEvent) { send(pointerEvent(.LeftDown, event)) }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)  // keys then report Focus.Viewport
+        send(pointerEvent(.LeftDown, event))
+    }
     override func mouseUp(with event: NSEvent) { send(pointerEvent(.LeftUp, event)) }
     override func rightMouseDown(with event: NSEvent) { send(pointerEvent(.RightDown, event)) }
     override func rightMouseUp(with event: NSEvent) { send(pointerEvent(.RightUp, event)) }

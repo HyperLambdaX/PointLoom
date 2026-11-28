@@ -523,6 +523,10 @@ ReadError readPcdHeader(const std::filesystem::path& path, PcdHeader& out) {
   ReadError error;
   const FileRevision revision = statRevision(path, error);
   if (!error.ok()) return error;
+  // Callers keep the revision of failed reads too (SPEC 8.3: retry a failed
+  // file only after it changed).
+  out = PcdHeader{};
+  out.revision = revision;
   ReadOnlyFile file;
   if (ReadError e = file.open(path); !e.ok()) return e;
 

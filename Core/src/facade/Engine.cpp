@@ -43,6 +43,30 @@ Engine::~Engine() { shutdown(); }
 
 Engine::Impl& engineImpl(Engine& engine) noexcept { return *engine.impl_; }
 
+OpenResult Engine::openFolder(const char* utf8Path) noexcept {
+  return guarded(*impl_, OpenResult::Failed, [&] { return impl_->openFolder(utf8Path); });
+}
+
+OpenResult Engine::openFile(const char* utf8Path) noexcept {
+  return guarded(*impl_, OpenResult::Failed, [&] { return impl_->openFile(utf8Path); });
+}
+
+void Engine::setQuery(const char* utf8) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setQuery(utf8 != nullptr ? utf8 : ""); });
+}
+
+void Engine::selectFile(FileId id, bool fitActive) noexcept {
+  guardedVoid(*impl_, [&] { impl_->selectFile(id, fitActive); });
+}
+
+std::vector<FileRow> Engine::fileRows() const noexcept {
+  try {
+    return impl_->fileRows();
+  } catch (...) {
+    return {};
+  }
+}
+
 void Engine::perform(Action action) noexcept {
   guardedVoid(*impl_, [&] { impl_->perform(action); });
 }

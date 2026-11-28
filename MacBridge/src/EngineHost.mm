@@ -89,6 +89,16 @@ bool EngineHost::hasMetal() const noexcept { return impl_ != nullptr && impl_->r
 // ---- Facade forwarding ----------------------------------------------------------
 // The Engine's methods are noexcept and catch everything themselves.
 
+OpenResult EngineHost::openFolder(const char* utf8Path) noexcept { return impl_->engine->openFolder(utf8Path); }
+
+OpenResult EngineHost::openFile(const char* utf8Path) noexcept { return impl_->engine->openFile(utf8Path); }
+
+void EngineHost::setQuery(const char* utf8) noexcept { impl_->engine->setQuery(utf8); }
+
+void EngineHost::selectFile(FileId id, bool fitActive) noexcept { impl_->engine->selectFile(id, fitActive); }
+
+std::vector<FileRow> EngineHost::fileRows() const noexcept { return impl_->engine->fileRows(); }
+
 void EngineHost::perform(Action action) noexcept { impl_->engine->perform(action); }
 
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {

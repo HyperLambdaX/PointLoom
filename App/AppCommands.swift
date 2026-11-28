@@ -2,23 +2,39 @@ import PointloomBridge
 import SwiftUI
 
 /// Menu bar. Per ADR-017 only Command-letter shortcuts are registered here;
-/// plain keys (arrows, letters, digits, +/-, Esc) go through the
-/// KeyboardRouter (M2) and are deliberately NOT menu shortcuts.
+/// plain keys (arrows and their combinations, letters, digits, +/-, Esc) go
+/// through the KeyboardRouter and are deliberately NOT menu shortcuts.
 struct AppCommands: Commands {
     let model: EngineModel
+    let opener: WorkspaceOpener
+    let recents: RecentItems
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Open Folder…") {}
+            Button("Open Folder…") { opener.showOpenFolderPanel() }
                 .keyboardShortcut("o", modifiers: .command)
-                .disabled(true)  // M2
-            Button("Open File…") {}
+            Button("Open File…") { opener.showOpenFilePanel() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-                .disabled(true)  // M2
+            Menu("Open Recent") {
+                ForEach(recents.items) { item in
+                    Button(item.displayName) { opener.openRecent(item) }
+                }
+                if !recents.items.isEmpty { Divider() }
+                Button("Clear Menu") { recents.clear() }
+                    .disabled(recents.items.isEmpty)
+            }
             Divider()
-            Button("Reload Folder") {}
+            // ⇧⌘↑ goes through the KeyboardRouter, so no shortcut is registered here.
+            Button("Browse Enclosing Folder") { model.perform(.BrowseEnclosingFolder) }
+                .disabled(!model.snapshot.canBrowseEnclosingFolder)
+            Button("Reload Folder") { model.perform(.ReloadFolder) }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(true)  // M2
+                .disabled(model.snapshot.workspaceKind == .None)
+        }
+
+        CommandGroup(replacing: .textEditing) {
+            Button("Find…") { model.requestSearchFocus() }
+                .keyboardShortcut("f", modifiers: .command)
         }
 
         CommandGroup(after: .toolbar) {
@@ -32,13 +48,23 @@ struct AppCommands: Commands {
             Divider()
             Button("Increase Point Size") { model.perform(.PointSizeUp) }
             Button("Decrease Point Size") { model.perform(.PointSizeDown) }
+            Divider()
+            Button(model.snapshot.hudVisible ? "Hide HUD" : "Show HUD") { model.perform(.ToggleHud) }
         }
 
         CommandMenu("Navigate") {
-            Button("Next File") {}
-                .disabled(true)  // M2
-            Button("Previous File") {}
-                .disabled(true)  // M2
+            let hasFiles = model.snapshot.matchingFiles > 0
+            Button("Next File") { model.perform(.Next) }
+                .disabled(!hasFiles)
+            Button("Previous File") { model.perform(.Previous) }
+                .disabled(!hasFiles)
+            Button("Next File, Keep View") { model.perform(.NextKeepView) }
+                .disabled(!hasFiles)
+            Button("Previous File, Keep View") { model.perform(.PreviousKeepView) }
+                .disabled(!hasFiles)
+            Divider()
+            Button("Cancel Loading") { model.perform(.CancelLoad) }
+                .disabled(model.snapshot.hud.status != .Loading)
         }
 
         CommandMenu("Debug") {

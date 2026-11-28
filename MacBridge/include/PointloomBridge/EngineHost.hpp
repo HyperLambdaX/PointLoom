@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include "pointloom/Facade.hpp"
 
@@ -36,6 +37,11 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   bool hasMetal() const noexcept;
 
   // ---- Facade (forwarded to pointloom::Engine, see Facade.hpp) -------------
+  pointloom::OpenResult openFolder(const char* utf8Path) noexcept;
+  pointloom::OpenResult openFile(const char* utf8Path) noexcept;
+  void setQuery(const char* utf8) noexcept;
+  void selectFile(pointloom::FileId id, bool fitActive) noexcept;
+  std::vector<pointloom::FileRow> fileRows() const noexcept;
   void perform(pointloom::Action action) noexcept;
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;

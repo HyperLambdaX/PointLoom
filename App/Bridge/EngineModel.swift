@@ -1,3 +1,4 @@
+import CxxStdlib
 import Dispatch
 import Foundation
 import Metal
@@ -10,6 +11,21 @@ import QuartzCore
 protocol ViewportRedrawing: AnyObject {
     func setNeedsRedraw()
     func setContinuousRedraw(_ continuous: Bool)
+}
+
+/// One row of the file list, converted from the core's FileRow once per
+/// rowsRevision so SwiftUI works with plain Swift values.
+struct FileItem: Identifiable, Equatable {
+    let id: UInt64
+    let name: String
+    let subfolder: String
+    let pointCount: UInt64
+    let fileBytes: UInt64
+    let matches: [Range<Int>]  // UTF-8 byte ranges of the search matches in `name`
+    let state: pointloom.RowState
+    let error: pointloom.FileError
+    let active: Bool
+    let precisionWarning: Bool
 }
 
 /// Receives engine events on any thread and forwards them to the model on the
@@ -28,6 +44,10 @@ final class EngineEventRelay: @unchecked Sendable {
 final class EngineModel {
     /// Latest structured state from the core. Views format it into text.
     private(set) var snapshot = pointloom.UiSnapshot()
+    /// The navigation list; refreshed only when the snapshot's rowsRevision changes.
+    private(set) var rows: [FileItem] = []
+    /// Bumped by Edit ▸ Find; the sidebar moves focus to the search field.
+    private(set) var searchFocusRequest = 0
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
 
@@ -71,6 +91,37 @@ final class EngineModel {
         engineAvailable = false
     }
 
+    // MARK: - Workspace
+
+    func openFolder(path: String) -> pointloom.OpenResult {
+        guard let engine else { return .Failed }
+        let result = path.withCString { engine.openFolder($0) }
+        afterEngineCall()
+        return result
+    }
+
+    func openFile(path: String) -> pointloom.OpenResult {
+        guard let engine else { return .Failed }
+        let result = path.withCString { engine.openFile($0) }
+        afterEngineCall()
+        return result
+    }
+
+    func setQuery(_ text: String) {
+        guard let engine else { return }
+        text.withCString { engine.setQuery($0) }
+        afterEngineCall()
+    }
+
+    func selectFile(_ id: UInt64, fitActive: Bool) {
+        engine?.selectFile(id, fitActive)
+        afterEngineCall()
+    }
+
+    func requestSearchFocus() {
+        searchFocusRequest += 1
+    }
+
     // MARK: - Commands
 
     func perform(_ action: pointloom.Action) {
@@ -88,6 +139,14 @@ final class EngineModel {
     func setViewport(widthPx: UInt32, heightPx: UInt32, backingScale: Float) {
         engine?.setViewport(widthPx, heightPx, backingScale)
         afterEngineCall()
+    }
+
+    /// Returns true when the core handled the key (the App swallows it).
+    func handleKey(_ event: pointloom.KeyEvent, focus: pointloom.Focus) -> Bool {
+        guard let engine else { return false }
+        let handled = engine.handleKey(event, focus)
+        afterEngineCall()
+        return handled
     }
 
     func handlePointer(_ event: pointloom.PointerEvent) {
@@ -163,8 +222,24 @@ final class EngineModel {
     private func refreshSnapshot() {
         guard let engine else { return }
         let latest = engine.snapshot()
-        if latest.revision != snapshot.revision {
+        let rowsChanged = latest.rowsRevision != snapshot.rowsRevision
+        if latest.revision != snapshot.revision || rowsChanged {
             snapshot = latest
+        }
+        if rowsChanged {
+            rows = engine.fileRows().map { row in
+                FileItem(
+                    id: row.id,
+                    name: String(row.name),
+                    subfolder: String(row.subfolder),
+                    pointCount: row.pointCount,
+                    fileBytes: row.fileBytes,
+                    matches: row.matches.map { Int($0.begin)..<Int($0.end) },
+                    state: row.state,
+                    error: row.error,
+                    active: row.active,
+                    precisionWarning: row.precisionWarning)
+            }
         }
     }
 

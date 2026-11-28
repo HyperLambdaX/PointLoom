@@ -14,6 +14,7 @@ namespace pointloom {
 
 enum class TimerKind : uint8_t {
   InteractionSettle,  // 150 ms after the last interaction: draw all points again
+  LoadDebounce,       // 80 ms without another file switch: start the pending load
   Count,
 };
 

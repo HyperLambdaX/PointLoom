@@ -93,7 +93,8 @@ struct HeaderParseResult {
 HeaderParseResult parsePcdHeader(const char* data, size_t length, uint64_t fileSize);
 
 /// Stats `path` and reads its header (plus, for binary_compressed, the two
-/// size words). Reads only the first few KB; never the point data.
+/// size words). Reads only the first few KB; never the point data. When the
+/// file could be stat'ed, out.revision is set even if the header is invalid.
 ReadError readPcdHeader(const std::filesystem::path& path, PcdHeader& out);
 
 }  // namespace pointloom::io

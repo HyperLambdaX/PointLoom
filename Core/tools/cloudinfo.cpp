@@ -3,12 +3,16 @@
 //
 //   cloudinfo [options] <file-or-folder>...
 //   cloudinfo --synthetic [pointCount]
+//   cloudinfo --scan <folder> [--next]   (the Engine's folder scan, as the App runs it)
 //
 // Folders are searched recursively for *.pcd (hidden entries are skipped) and
 // end with a summary (totals, p50 / p95 per-file time, throughput).
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
+#include <condition_variable>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +22,8 @@
 #include <vector>
 
 #include "data/SyntheticCloud.hpp"
+#include "pointloom/Facade.hpp"
+#include "pointloom/backend/EngineBackend.hpp"
 #include "io/PcdDecoder.hpp"
 #include "io/PcdHeader.hpp"
 #include "pointloom/Clock.hpp"
@@ -278,10 +284,87 @@ int runSynthetic(uint64_t count) {
   return 0;
 }
 
+/// Opens `folder` in an Engine (8 scan threads, as in the App) and reports
+/// when the listing, the headers and the first cloud were done. With
+/// `measureNext`, also switches to the second file and reports the load time.
+int runScan(const fs::path& folder, bool measureNext) {
+  struct Waiter {
+    std::mutex mutex;
+    std::condition_variable cv;
+    uint64_t signals = 0;
+    static void callback(void* ctx, EventKind) {
+      auto* w = static_cast<Waiter*>(ctx);
+      {
+        std::lock_guard<std::mutex> lock(w->mutex);
+        ++w->signals;
+      }
+      w->cv.notify_all();
+    }
+  } waiter;
+  HeapAllocator heap;
+  SteadyClock clock;
+  EngineConfig config;
+  config.allocator = &heap;
+  config.clock = &clock;
+  std::unique_ptr<Engine> engine = makeEngine(config);
+  engine->setEventCallback(&Waiter::callback, &waiter);
+  engine->setViewport(2880, 1800, 2.0f);
+
+  auto pumpUntil = [&](const auto& done) {
+    for (;;) {
+      uint64_t seen;
+      {
+        std::lock_guard<std::mutex> lock(waiter.mutex);
+        seen = waiter.signals;
+      }
+      engine->processPendingEvents();
+      if (done()) return;
+      std::unique_lock<std::mutex> lock(waiter.mutex);
+      waiter.cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return waiter.signals != seen; });
+    }
+  };
+
+  const double t0 = clock.nowSeconds();
+  if (engine->openFolder(folder.string().c_str()) != OpenResult::Opened) {
+    std::fprintf(stderr, "cloudinfo: cannot open %s\n", folder.string().c_str());
+    return 1;
+  }
+  double listedAt = 0.0, headersAt = 0.0, shownAt = 0.0;
+  pumpUntil([&] {
+    const UiSnapshot s = engine->snapshot();
+    const double t = clock.nowSeconds();
+    if (listedAt == 0.0 && s.hud.selected != 0) listedAt = t;  // the first file is selected once the listing is done
+    if (headersAt == 0.0 && !s.scanning) headersAt = t;
+    if (shownAt == 0.0 && s.hasData && s.hud.status == LoadStatus::Idle) shownAt = t;
+    return headersAt != 0.0 && shownAt != 0.0;
+  });
+  const UiSnapshot s = engine->snapshot();
+  std::printf("scan %s\n", folder.filename().string().c_str());
+  std::printf("  %-22s %u\n", "files", s.totalFiles);
+  std::printf("  %-22s %.1f ms\n", "listing done", (listedAt - t0) * 1000.0);
+  std::printf("  %-22s %.1f ms\n", "all headers read", (headersAt - t0) * 1000.0);
+  std::printf("  %-22s %.1f ms (%s points, decode %.1f ms)\n", "first cloud ready", (shownAt - t0) * 1000.0,
+              groupDigits(s.hud.loadedPointCount).c_str(), s.perf.lastDecodeMs);
+  if (measureNext && s.matchingFiles > 1) {
+    engine->perform(Action::Next);
+    pumpUntil([&] {
+      const UiSnapshot n = engine->snapshot();
+      return n.hud.displayed == n.hud.selected && n.hud.status == LoadStatus::Idle;
+    });
+    const UiSnapshot n = engine->snapshot();
+    std::printf("  %-22s %.1f ms (%s points, decode %.1f ms)\n", "next file ready", n.perf.lastLoadMs,
+                groupDigits(n.hud.loadedPointCount).c_str(), n.perf.lastDecodeMs);
+  }
+  engine->setEventCallback(nullptr, nullptr);
+  engine->shutdown();
+  return 0;
+}
+
 int usage() {
   std::fprintf(stderr,
                "usage: cloudinfo [options] <file-or-folder>...\n"
                "       cloudinfo --synthetic [pointCount]\n"
+               "       cloudinfo --scan <folder> [--next]\n"
                "options:\n"
                "  --brief           one line per file\n"
                "  --max-points N    load at most N points (whole random blocks)\n"
@@ -298,6 +381,10 @@ int main(int argc, char** argv) {
   if (std::strcmp(argv[1], "--synthetic") == 0) {
     const uint64_t count = argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 100000;
     return runSynthetic(count == 0 ? 1 : count);
+  }
+  if (std::strcmp(argv[1], "--scan") == 0) {
+    if (argc < 3) return usage();
+    return runScan(argv[2], argc >= 4 && std::strcmp(argv[3], "--next") == 0);
   }
 
   Options opt;
