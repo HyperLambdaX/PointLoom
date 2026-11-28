@@ -16,6 +16,9 @@ MetalAllocator::~MetalAllocator() {
 Allocation MetalAllocator::allocate(size_t bytes, AllocationKind /*kind*/) {
   const size_t length = std::max<size_t>(bytes, 16);
   if (length > device_->maxBufferLength()) throw std::bad_alloc();
+  // Default (cached) CPU mode, never write-combined: the decoder reads the
+  // buffers back while compacting and computing statistics (ADR-021), and
+  // CPU reads from write-combined memory are very slow.
   NS::SharedPtr<MTL::Buffer> buffer = NS::TransferPtr(
       device_->newBuffer(length, MTL::ResourceStorageModeShared | MTL::ResourceCPUCacheModeDefaultCache));
   if (!buffer) throw std::bad_alloc();

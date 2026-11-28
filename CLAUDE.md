@@ -8,7 +8,7 @@ Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcode
 
 ## 常用命令
 
-以下命令在 M0 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+以下命令在 M1 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
 
 ```sh
 # 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
@@ -19,8 +19,10 @@ scripts/test_check_core_purity.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
 ctest --test-dir build --output-on-failure
-build/Core/cloudinfo "$CLOUD_SAMPLE_DIR"        # M1 之前只提示"尚未实现"
+build/Core/cloudinfo "$CLOUD_SAMPLE_DIR"        # 文件或文件夹（递归找 .pcd）：文件头、统计量、各阶段耗时，文件夹末尾有汇总
+build/Core/cloudinfo --brief --repeat 3 <文件或文件夹>   # 每个文件一行；--max-points N 试加载子集，--no-shuffle 测打乱开销
 build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链，打印统计量和耗时
+build/Core/pcdgen /tmp/big.pcd 10000000 binary xyzi   # 生成大的合成 PCD 测性能（只在测试构建里有；文件不要提交）
 build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）
 
 # 只构建核心（不带 Metal）
@@ -32,6 +34,11 @@ ctest --test-dir build-core-only --output-on-failure
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPOINTLOOM_ASAN=ON
 cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
+
+# PCL / Open3D 样本：一次性工具，不进主 CMake 和 CI，只提交生成的文件（详见 Core/tests/fixtures/README.md）
+cmake -S Core/tests/fixtures/gen/pcl -B build-fixtures-pcl && cmake --build build-fixtures-pcl
+build-fixtures-pcl/gen_pcl_fixtures Core/tests/fixtures/pcl
+uv run Core/tests/fixtures/gen/open3d/gen_open3d_fixtures.py Core/tests/fixtures/open3d
 
 # App（修改 project.yml 或增删文件后都要重新生成工程）
 xcodegen generate

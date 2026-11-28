@@ -1,6 +1,6 @@
 # 架构决策记录（ADR）
 
-本目录记录 Pointloom 的架构决策。ADR-001 至 ADR-018 按 `SPEC.md` 第 6 节整理；ADR-019、ADR-020 是 M0 中确定的，内容以 SPEC v0.5 为准；`SPEC.md` 是需求和架构的唯一依据，两者不一致时以 SPEC 为准。
+本目录记录 Pointloom 的架构决策。ADR-001 至 ADR-018 按 `SPEC.md` 第 6 节整理；ADR-019、ADR-020 是 M0 中确定的，ADR-021 是 M1 中确定的，内容以 SPEC v0.5 为准；`SPEC.md` 是需求和架构的唯一依据，两者不一致时以 SPEC 为准。
 
 日期取该 ADR 在 `SPEC.md` 第 14 节变更记录中首次出现的日期；之后的修订写在各 ADR 的"备注"里，并以第 14 节为准。
 
@@ -28,6 +28,7 @@
 | ADR-018 | 核心通过注入的时钟读取时间，自己不创建平台定时器 | 已接受 | [ADR-018](ADR-018-injected-clock.md) |
 | ADR-019 | Swift 通过桥接层的 EngineHost（SWIFT_SHARED_REFERENCE）使用 Engine | 已接受 | [ADR-019](ADR-019-swift-import-engine.md) |
 | ADR-020 | App 链接原生库的方式：Xcode 调用 CMake 构建静态库；只支持 Apple Silicon | 已接受 | [ADR-020](ADR-020-native-libraries-linking.md) |
+| ADR-021 | 块级打乱在解码时完成，不用打乱临时区 | 已接受 | [ADR-021](ADR-021-in-decode-block-shuffle.md) |
 
 ## 如何新增 ADR
 

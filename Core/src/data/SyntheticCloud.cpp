@@ -77,7 +77,9 @@ std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec,
   auto cancelled = [cancel] { return cancel != nullptr && cancel->load(std::memory_order_relaxed); };
 
   CloudStats stats;
-  stats.pointCount = spec.pointCount;
+  stats.sourcePointCount = spec.pointCount;
+  stats.validPointCount = spec.pointCount;
+  stats.loadedPointCount = spec.pointCount;
 
   // 1. Origin from the first block (doubles, never a full double copy of the cloud).
   const uint64_t blockCount = std::min(spec.pointCount, kOriginBlockPoints);
@@ -97,13 +99,18 @@ std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec,
   for (uint64_t i = 0; i < spec.pointCount; ++i) {
     if (i % kCancelPollInterval == 0 && cancelled()) return std::nullopt;
     const Vec3d p = syntheticPoint(spec, i);
-    stats.bounds.extend(p);
+    stats.sourceBounds.extend(p);
     const Vec3d local = p - stats.origin;
     maxLocal = std::max({maxLocal, std::fabs(local.x), std::fabs(local.y), std::fabs(local.z)});
     out[i] = PackedPosition{static_cast<float>(local.x), static_cast<float>(local.y),
                             static_cast<float>(local.z)};
   }
-  stats.maxLocalMagnitude = static_cast<float>(maxLocal);
+  stats.loadedBounds = stats.sourceBounds;
+  stats.maxLocalMagnitude = maxLocal;
+  // Generated in double, like an F8 file.
+  const Bounds3d& b = stats.sourceBounds;
+  stats.sourceQuantization = float64Spacing(std::max({std::fabs(b.min.x), std::fabs(b.max.x), std::fabs(b.min.y),
+                                                      std::fabs(b.max.y), std::fabs(b.min.z), std::fabs(b.max.z)}));
 
   // 3. Robust statistics on a fixed-size deterministic sample.
   if (cancelled()) return std::nullopt;

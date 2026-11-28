@@ -1,75 +1,366 @@
-// cloudinfo: prints point cloud header information and per-stage timings
-// using plain memory (no GPU).
+// cloudinfo: prints PCD header information, statistics and per-stage timings,
+// decoding into plain memory (no GPU).
 //
-// M0 status: PCD parsing arrives in M1. For now the tool can run the synthetic
-// generator through the same coordinate chain the readers will use:
+//   cloudinfo [options] <file-or-folder>...
 //   cloudinfo --synthetic [pointCount]
+//
+// Folders are searched recursively for *.pcd (hidden entries are skipped) and
+// end with a summary (totals, p50 / p95 per-file time, throughput).
 
-#include <chrono>
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "data/SyntheticCloud.hpp"
+#include "io/PcdDecoder.hpp"
+#include "io/PcdHeader.hpp"
+#include "pointloom/Clock.hpp"
 #include "pointloom/data/Stats.hpp"
 
 namespace {
 
-void printVec(const char* label, pointloom::Vec3d v) {
-  std::printf("  %-22s (%.4f, %.4f, %.4f)\n", label, v.x, v.y, v.z);
+namespace fs = std::filesystem;
+using namespace pointloom;
+
+struct Options {
+  bool brief = false;
+  bool shuffle = true;
+  uint64_t maxPoints = UINT64_MAX;
+  size_t chunkBytes = io::kDefaultChunkBytes;
+  int repeat = 1;
+};
+
+std::string groupDigits(uint64_t v) {
+  std::string s = std::to_string(v);
+  for (int i = static_cast<int>(s.size()) - 3; i > 0; i -= 3) s.insert(static_cast<size_t>(i), ",");
+  return s;
+}
+
+const char* formatName(io::PcdDataFormat f) {
+  switch (f) {
+    case io::PcdDataFormat::Ascii: return "ascii";
+    case io::PcdDataFormat::Binary: return "binary";
+    case io::PcdDataFormat::BinaryCompressed: return "binary_compressed";
+  }
+  return "?";
+}
+
+const char* roleName(io::FieldRole r) {
+  switch (r) {
+    case io::FieldRole::None: return "";
+    case io::FieldRole::Padding: return "padding";
+    case io::FieldRole::X: return "x";
+    case io::FieldRole::Y: return "y";
+    case io::FieldRole::Z: return "z";
+    case io::FieldRole::Intensity: return "intensity";
+    case io::FieldRole::Rgba: return "rgba";
+    case io::FieldRole::Rgb: return "rgb";
+    case io::FieldRole::Red: return "red";
+    case io::FieldRole::Green: return "green";
+    case io::FieldRole::Blue: return "blue";
+    case io::FieldRole::Label: return "label";
+  }
+  return "";
+}
+
+void printVec(const char* label, Vec3d v) { std::printf("  %-20s (%.4f, %.4f, %.4f)\n", label, v.x, v.y, v.z); }
+
+void printBounds(const char* label, const Bounds3d& b) {
+  if (b.empty()) {
+    std::printf("  %-20s empty\n", label);
+    return;
+  }
+  const Vec3d s = b.size();
+  std::printf("  %-20s min (%.4f, %.4f, %.4f)  max (%.4f, %.4f, %.4f)  size %.3f x %.3f x %.3f\n", label, b.min.x,
+              b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, s.x, s.y, s.z);
+}
+
+void printError(const io::ReadError& e) {
+  std::printf("  error                %s", io::readErrorName(e.code));
+  if (!e.token.empty()) std::printf("  token \"%s\"", e.token.c_str());
+  if (e.line != 0) std::printf("  line %" PRIu64, e.line);
+  if (e.offset != 0) std::printf("  offset %" PRIu64, e.offset);
+  if (e.sysErrno != 0) std::printf("  errno %d (%s)", e.sysErrno, std::strerror(e.sysErrno));
+  std::printf("\n");
+}
+
+struct FileReport {
+  bool ok = false;
+  uint64_t bytes = 0;
+  uint64_t sourcePoints = 0;
+  uint64_t loadedPoints = 0;
+  double totalMs = 0.0;  // header + decode
+  double quantization = 0.0;
+  double maxLocal = 0.0;
+};
+
+/// Reusable plain-memory display buffers.
+struct Buffers {
+  std::vector<PackedPosition> positions;
+  std::vector<IntensityValue> intensity;
+  std::vector<Rgba8> rgba;
+  std::vector<LabelValue> label;
+
+  io::DecodeTarget target(const io::DecodePlan& plan) {
+    const auto n = static_cast<size_t>(plan.capacity);
+    if (positions.size() < n) positions.resize(n);
+    if (plan.intensity && intensity.size() < n) intensity.resize(n);
+    if (plan.rgba && rgba.size() < n) rgba.resize(n);
+    if (plan.label && label.size() < n) label.resize(n);
+    io::DecodeTarget t;
+    t.capacity = plan.capacity;
+    t.positions = positions.data();
+    t.intensity = plan.intensity ? intensity.data() : nullptr;
+    t.rgba = plan.rgba ? rgba.data() : nullptr;
+    t.label = plan.label ? label.data() : nullptr;
+    return t;
+  }
+};
+
+FileReport inspectFile(const fs::path& path, const Options& opt, Buffers& buffers) {
+  FileReport report;
+  SteadyClock clock;
+  if (!opt.brief) std::printf("%s\n", path.string().c_str());
+
+  io::PcdHeader header;
+  const double t0 = clock.nowSeconds();
+  const io::ReadError headerError = io::readPcdHeader(path, header);
+  const double headerMs = (clock.nowSeconds() - t0) * 1000.0;
+  if (!headerError.ok()) {
+    if (opt.brief) std::printf("%-60s  FAILED %s\n", path.string().c_str(), io::readErrorName(headerError.code));
+    else printError(headerError);
+    return report;
+  }
+  report.bytes = header.revision.size;
+
+  io::DecodeOptions options;
+  options.maxLoadedPoints = opt.maxPoints;
+  options.shuffleBlocks = opt.shuffle;
+  options.chunkBytes = opt.chunkBytes;
+  options.clock = &clock;
+  const io::DecodePlan plan = io::planDecode(header, opt.maxPoints);
+  const io::DecodeTarget target = buffers.target(plan);
+
+  io::DecodeResult result;
+  for (int i = 0; i < std::max(1, opt.repeat); ++i) {
+    io::DecodeResult r = io::decodePcd(path, header, target, options, nullptr);
+    if (i == 0 || r.timings.totalMs < result.timings.totalMs) result = std::move(r);
+    if (!result.ok()) break;
+  }
+  if (!result.ok()) {
+    if (opt.brief) std::printf("%-60s  FAILED %s\n", path.string().c_str(), io::readErrorName(result.error.code));
+    else printError(result.error);
+    return report;
+  }
+
+  const CloudStats& s = result.stats;
+  report.ok = true;
+  report.sourcePoints = s.sourcePointCount;
+  report.loadedPoints = s.loadedPointCount;
+  report.totalMs = headerMs + result.timings.totalMs;
+  report.quantization = s.sourceQuantization;
+  report.maxLocal = s.maxLocalMagnitude;
+
+  if (opt.brief) {
+    std::printf("%-60s  %-17s %12s pts  quant %.3g m  local %.1f m  %.2f ms\n", path.string().c_str(),
+                formatName(header.format), groupDigits(s.sourcePointCount).c_str(), s.sourceQuantization,
+                s.maxLocalMagnitude, report.totalMs);
+    return report;
+  }
+
+  std::printf("  %-20s %s (VERSION %s), %s bytes\n", "format", formatName(header.format),
+              header.version.empty() ? "-" : header.version.c_str(), groupDigits(header.revision.size).c_str());
+  std::printf("  %-20s", "fields");
+  for (const io::PcdField& f : header.fields) {
+    std::printf(" %s:%c%u", f.name.c_str(), f.typeChar, f.size);
+    if (f.count != 1) std::printf("x%u", f.count);
+    if (f.role != io::FieldRole::None && f.role != io::FieldRole::Padding) std::printf("(%s)", roleName(f.role));
+  }
+  std::printf("\n");
+  std::printf("  %-20s %" PRIu64 " x %" PRIu64 "\n", "width x height", header.width, header.height);
+  std::printf("  %-20s %s source, %s valid, %s loaded", "points", groupDigits(s.sourcePointCount).c_str(),
+              groupDigits(s.validPointCount).c_str(), groupDigits(s.loadedPointCount).c_str());
+  if (result.plan.subset && s.validPointCount > 0) {
+    std::printf(" (subset, %.0f%% of points)",
+                100.0 * static_cast<double>(s.loadedPointCount) / static_cast<double>(s.validPointCount));
+  }
+  std::printf("\n");
+  printVec("origin (world)", s.origin);
+  printBounds("source bounds", s.sourceBounds);
+  printBounds("robust bounds", s.robustBounds);
+  std::printf("  %-20s %.6g m%s\n", "source quantization", s.sourceQuantization,
+              s.coarseQuantization() ? "  [coarse: >= 1 cm]" : "");
+  std::printf("  %-20s %.3f m%s\n", "max local magnitude", s.maxLocalMagnitude,
+              s.largeLocalMagnitude() ? "  [large: > 50 km]" : "");
+  if (s.intensityLo && s.intensityHi) {
+    std::printf("  %-20s %.4g .. %.4g (2%% / 98%%)\n", "intensity range", *s.intensityLo, *s.intensityHi);
+  }
+  if (s.principalYaw) std::printf("  %-20s %.2f deg\n", "principal XY dir", radToDeg(*s.principalYaw));
+  else std::printf("  %-20s none\n", "principal XY dir");
+  std::printf("  %-20s %s bytes (%.3f per point)\n", "index map", groupDigits(result.indexMap.memoryBytes()).c_str(),
+              s.loadedPointCount > 0
+                  ? static_cast<double>(result.indexMap.memoryBytes()) / static_cast<double>(s.loadedPointCount)
+                  : 0.0);
+  std::printf("  %-20s %s bytes\n", "estimated peak", groupDigits(io::estimateDecodePeakBytes(header, plan)).c_str());
+  for (const io::PcdWarning& w : header.warnings) {
+    std::printf("  %-20s %s \"%s\"", "warning", io::pcdWarningName(w.code), w.token.c_str());
+    if (w.line != 0) std::printf(" (line %" PRIu64 ")", w.line);
+    std::printf("\n");
+  }
+  const io::DecodeTimings& t = result.timings;
+  std::printf("  %-20s header %.2f · read %.2f · lzf %.2f · decode %.2f · shuffle %.2f · stats %.2f · total %.2f ms\n",
+              "timings", headerMs, t.readMs, t.decompressMs, t.decodeMs, t.shuffleMs, t.statsMs, report.totalMs);
+  return report;
+}
+
+double percentile(std::vector<double> v, double q) {
+  if (v.empty()) return 0.0;
+  std::sort(v.begin(), v.end());
+  const auto k = static_cast<size_t>(q * static_cast<double>(v.size() - 1) + 0.5);
+  return v[std::min(k, v.size() - 1)];
+}
+
+bool hasPcdExtension(const fs::path& p) {
+  std::string ext = p.extension().string();
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return ext == ".pcd";
+}
+
+std::vector<fs::path> collect(const fs::path& root) {
+  std::vector<fs::path> out;
+  std::error_code ec;
+  if (!fs::is_directory(root, ec)) {
+    out.push_back(root);
+    return out;
+  }
+  for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+       it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    if (ec) break;
+    const fs::path& p = it->path();
+    if (p.filename().string().starts_with(".")) {
+      if (it->is_directory(ec)) it.disable_recursion_pending();
+      continue;
+    }
+    if (it->is_regular_file(ec) && hasPcdExtension(p)) out.push_back(p);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 int runSynthetic(uint64_t count) {
-  using namespace pointloom;
   SyntheticCloudSpec spec;
   spec.pointCount = count;
   std::vector<PackedPosition> positions(count);
-  const auto t0 = std::chrono::steady_clock::now();
+  SteadyClock clock;
+  const double t0 = clock.nowSeconds();
   const auto stats = generateSyntheticCloud(spec, positions.data(), nullptr);
-  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  const double ms = (clock.nowSeconds() - t0) * 1000.0;
   if (!stats) {
     std::fprintf(stderr, "generation failed\n");
     return 1;
   }
   std::printf("synthetic cloud\n");
-  std::printf("  %-22s %" PRIu64 "\n", "points", stats->pointCount);
+  std::printf("  %-20s %s\n", "points", groupDigits(stats->loadedPointCount).c_str());
   printVec("origin (world)", stats->origin);
-  printVec("bounds min", stats->bounds.min);
-  printVec("bounds max", stats->bounds.max);
-  printVec("robust min", stats->robustBounds.min);
-  printVec("robust max", stats->robustBounds.max);
-  std::printf("  %-22s %.3f m\n", "max local magnitude", static_cast<double>(stats->maxLocalMagnitude));
-  std::printf("  %-22s %.6f m\n", "float32 spacing @local", float32Spacing(stats->maxLocalMagnitude));
-  if (stats->principalYaw) {
-    std::printf("  %-22s %.2f deg\n", "principal XY direction", radToDeg(*stats->principalYaw));
-  } else {
-    std::printf("  %-22s none\n", "principal XY direction");
-  }
-  std::printf("  %-22s %.2f ms\n", "generate + stats", ms);
+  printBounds("source bounds", stats->sourceBounds);
+  printBounds("robust bounds", stats->robustBounds);
+  std::printf("  %-20s %.6g m\n", "source quantization", stats->sourceQuantization);
+  std::printf("  %-20s %.3f m\n", "max local magnitude", stats->maxLocalMagnitude);
+  if (stats->principalYaw) std::printf("  %-20s %.2f deg\n", "principal XY dir", radToDeg(*stats->principalYaw));
+  else std::printf("  %-20s none\n", "principal XY dir");
+  std::printf("  %-20s %.2f ms\n", "generate + stats", ms);
   return 0;
+}
+
+int usage() {
+  std::fprintf(stderr,
+               "usage: cloudinfo [options] <file-or-folder>...\n"
+               "       cloudinfo --synthetic [pointCount]\n"
+               "options:\n"
+               "  --brief           one line per file\n"
+               "  --max-points N    load at most N points (whole random blocks)\n"
+               "  --no-shuffle      keep the file order (to measure the shuffle)\n"
+               "  --chunk-bytes N   read chunk size (default 4 MiB)\n"
+               "  --repeat N        decode each file N times and report the fastest\n");
+  return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: cloudinfo <file-or-folder>...\n       cloudinfo --synthetic [pointCount]\n");
-    return 2;
-  }
+  if (argc < 2) return usage();
   if (std::strcmp(argv[1], "--synthetic") == 0) {
     const uint64_t count = argc >= 3 ? std::strtoull(argv[2], nullptr, 10) : 100000;
     return runSynthetic(count == 0 ? 1 : count);
   }
+
+  Options opt;
+  std::vector<fs::path> files;
   for (int i = 1; i < argc; ++i) {
-    std::error_code ec;
-    const std::filesystem::path path(argv[i]);
-    const bool exists = std::filesystem::exists(path, ec);
-    std::printf("%s: %s\n", argv[i],
-                !exists ? "not found" : "PCD header parsing is not implemented yet (milestone M1)");
+    const std::string arg = argv[i];
+    auto value = [&]() -> uint64_t {
+      if (i + 1 >= argc) {
+        usage();
+        std::exit(2);
+      }
+      return std::strtoull(argv[++i], nullptr, 10);
+    };
+    if (arg == "--brief") opt.brief = true;
+    else if (arg == "--no-shuffle") opt.shuffle = false;
+    else if (arg == "--max-points") opt.maxPoints = value();
+    else if (arg == "--chunk-bytes") opt.chunkBytes = static_cast<size_t>(std::max<uint64_t>(1, value()));
+    else if (arg == "--repeat") opt.repeat = static_cast<int>(std::max<uint64_t>(1, value()));
+    else if (arg.starts_with("--")) return usage();
+    else {
+      const std::vector<fs::path> found = collect(arg);
+      files.insert(files.end(), found.begin(), found.end());
+    }
   }
-  return 0;
+  if (files.empty()) {
+    std::fprintf(stderr, "cloudinfo: no .pcd files found\n");
+    return 1;
+  }
+
+  Buffers buffers;
+  std::vector<double> times;
+  uint64_t okCount = 0, bytes = 0, sourcePoints = 0, loadedPoints = 0, coarse = 0, large = 0;
+  double totalMs = 0.0, maxQuant = 0.0, maxLocal = 0.0;
+  for (const fs::path& f : files) {
+    const FileReport r = inspectFile(f, opt, buffers);
+    if (!r.ok) continue;
+    ++okCount;
+    bytes += r.bytes;
+    sourcePoints += r.sourcePoints;
+    loadedPoints += r.loadedPoints;
+    totalMs += r.totalMs;
+    times.push_back(r.totalMs);
+    maxQuant = std::max(maxQuant, r.quantization);
+    maxLocal = std::max(maxLocal, r.maxLocal);
+    if (r.quantization >= kCoarseQuantizationMetres) ++coarse;
+    if (r.maxLocal > kLargeLocalMagnitudeMetres) ++large;
+  }
+
+  if (files.size() > 1) {
+    std::printf("summary\n");
+    std::printf("  %-20s %zu (%" PRIu64 " ok, %" PRIu64 " failed)\n", "files", files.size(), okCount,
+                static_cast<uint64_t>(files.size()) - okCount);
+    std::printf("  %-20s %s source, %s loaded\n", "points", groupDigits(sourcePoints).c_str(),
+                groupDigits(loadedPoints).c_str());
+    std::printf("  %-20s %s (%.1f MB)\n", "bytes", groupDigits(bytes).c_str(), static_cast<double>(bytes) / 1e6);
+    std::printf("  %-20s total %.1f ms, per file p50 %.2f ms, p95 %.2f ms, max %.2f ms\n", "time (header+decode)",
+                totalMs, percentile(times, 0.5), percentile(times, 0.95), percentile(times, 1.0));
+    if (totalMs > 0.0) {
+      std::printf("  %-20s %.0f MB/s, %.1f M points/s\n", "throughput", static_cast<double>(bytes) / 1e3 / totalMs,
+                  static_cast<double>(sourcePoints) / 1e3 / totalMs);
+    }
+    std::printf("  %-20s max %.6g m (%" PRIu64 " files >= 1 cm)\n", "source quantization", maxQuant, coarse);
+    std::printf("  %-20s max %.3f m (%" PRIu64 " files > 50 km)\n", "max local magnitude", maxLocal, large);
+  }
+  return okCount == files.size() ? 0 : 1;
 }

@@ -14,10 +14,18 @@ find_package(Threads REQUIRED)
 add_library(PointloomCore STATIC
   src/backend/HeapAllocator.cpp
   src/camera/Camera.cpp
+  src/data/Dataset.cpp
+  src/data/IndexMap.cpp
   src/data/Stats.cpp
   src/data/SyntheticCloud.cpp
   src/facade/Engine.cpp
   src/facade/EngineImpl.cpp
+  src/io/FileAccess.cpp
+  src/io/Lzf.cpp
+  src/io/PcdDecoder.cpp
+  src/io/PcdHeader.cpp
+  src/io/ReadError.cpp
+  src/io/RecordReader.cpp
   src/runtime/TaskRunner.cpp
 )
 target_include_directories(PointloomCore
@@ -56,18 +64,47 @@ if(POINTLOOM_BUILD_TESTS)
     endif()
   endif()
 
+  # liblzf: the reference LZF compressor, used by tests only (SPEC 4).
+  add_library(PointloomLzfReference STATIC third_party/liblzf/lzf_c.c third_party/liblzf/lzf_d.c)
+  target_include_directories(PointloomLzfReference SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/liblzf)
+  target_compile_options(PointloomLzfReference PRIVATE -w)
+  if(POINTLOOM_ASAN)
+    target_compile_options(PointloomLzfReference PUBLIC -fsanitize=address -fno-omit-frame-pointer)
+    target_link_options(PointloomLzfReference PUBLIC -fsanitize=address)
+  endif()
+
+  # Test-only PCD writer and helpers.
+  add_library(PointloomTestSupport STATIC tests/support/PcdTestWriter.cpp)
+  target_include_directories(PointloomTestSupport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(PointloomTestSupport PUBLIC PointloomCoreInternal PointloomLzfReference)
+  pointloom_target_defaults(PointloomTestSupport)
+
   add_executable(PointloomCoreTests
     tests/test_camera.cpp
+    tests/test_dataset.cpp
     tests/test_engine.cpp
+    tests/test_lzf.cpp
+    tests/test_pcd_decode.cpp
+    tests/test_pcd_fixtures.cpp
+    tests/test_pcd_header.cpp
+    tests/test_pcd_precision.cpp
+    tests/test_pcd_robustness.cpp
     tests/test_render_snapshot.cpp
     tests/test_runtime.cpp
     tests/test_stats.cpp
     tests/test_synthetic.cpp
   )
-  target_link_libraries(PointloomCoreTests PRIVATE PointloomCoreInternal PointloomCatch2)
+  target_link_libraries(PointloomCoreTests PRIVATE PointloomCoreInternal PointloomTestSupport PointloomCatch2)
+  target_compile_definitions(PointloomCoreTests PRIVATE
+    POINTLOOM_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   pointloom_target_defaults(PointloomCoreTests)
 
   add_test(NAME core_unit_tests COMMAND PointloomCoreTests --order rand --warn NoAssertions)
+
+  # Writes large synthetic PCD files for performance measurements.
+  add_executable(pcdgen tests/tools/pcdgen.cpp)
+  target_link_libraries(pcdgen PRIVATE PointloomTestSupport)
+  pointloom_target_defaults(pcdgen)
 
   # The purity check is part of the test suite (SPEC 10).
   get_filename_component(POINTLOOM_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR} DIRECTORY)

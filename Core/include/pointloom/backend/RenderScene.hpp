@@ -5,35 +5,16 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 #include <vector>
 
 #include "pointloom/Facade.hpp"
 #include "pointloom/backend/GpuAllocator.hpp"
+#include "pointloom/data/PointLayout.hpp"
 #include "pointloom/math/Vec.hpp"
 
 namespace pointloom {
 
-// ---- GPU data layout (SPEC 7.4) -------------------------------------------
-// Positions: 3 x float32 per point, tightly packed, 12-byte stride
-// (read as packed_float3 in MSL). Intensity: float32. Colour: 4 x uint8 RGBA.
-// Label: uint32. One buffer per attribute; absent attributes are not allocated.
-
-struct PackedPosition {
-  float x, y, z;
-};
-static_assert(sizeof(PackedPosition) == 12, "positions must have a 12-byte stride");
-static_assert(alignof(PackedPosition) == 4);
-static_assert(std::is_trivially_copyable_v<PackedPosition>);
-
-struct Rgba8 {
-  uint8_t r, g, b, a;
-};
-static_assert(sizeof(Rgba8) == 4, "colours are 4 x uint8 (R, G, B, A)");
-
-using LabelValue = uint32_t;
-using IntensityValue = float;
-static_assert(sizeof(LabelValue) == 4 && sizeof(IntensityValue) == 4);
+// GPU data layout (SPEC 7.4): see pointloom/data/PointLayout.hpp.
 
 /// Column-major 4x4 float matrix: element (row r, column c) is m[c * 4 + r].
 struct Mat4f {

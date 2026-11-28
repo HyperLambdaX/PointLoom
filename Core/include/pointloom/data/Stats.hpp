@@ -20,6 +20,19 @@ Vec3d medianOrigin(const double* xyz, size_t pointCount);
 /// 2^(floor(log2|x|) - 23). Returns 0 for x == 0.
 double float32Spacing(double magnitude) noexcept;
 
+/// Spacing between adjacent float64 values at magnitude |x|:
+/// 2^(floor(log2|x|) - 52). Returns 0 for x == 0.
+double float64Spacing(double magnitude) noexcept;
+
+struct ValueRange {
+  double lo = 0.0;
+  double hi = 0.0;
+};
+
+/// Lower/upper quantiles of the finite entries of `values` (reordered in
+/// place). Empty when there is no finite value.
+std::optional<ValueRange> quantileRange(std::vector<double>& values, double lowQuantile, double highQuantile);
+
 /// Per-axis lower/upper quantiles over a sample (0.5% / 99.5% for robust bounds).
 Bounds3d quantileBounds(const std::vector<Vec3d>& sample, double lowQuantile = 0.005,
                         double highQuantile = 0.995);
