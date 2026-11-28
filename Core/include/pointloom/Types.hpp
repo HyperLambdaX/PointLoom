@@ -18,4 +18,11 @@ struct Vec3d {
   double z = 0.0;
 };
 
+/// An opaque colour with 8-bit sRGB-encoded channels (SPEC 7.4).
+struct Color8 {
+  uint8_t r = 0;
+  uint8_t g = 0;
+  uint8_t b = 0;
+};
+
 }  // namespace pointloom

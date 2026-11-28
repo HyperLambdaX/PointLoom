@@ -48,23 +48,25 @@ int main(int argc, char** argv) {
 
   SyntheticCloudSpec scene;
   scene.pointCount = points;
+  // Attributes follow the scene: ASPRS classes (ground, vegetation, towers,
+  // conductors, insulators), intensity and colour by class.
   uint64_t cachedIndex = ~uint64_t{0};
-  Vec3d cached;
+  SyntheticSample cached;
   const auto value = [&](uint64_t i, size_t f, uint32_t) -> double {
     if (i != cachedIndex) {
-      cached = syntheticPoint(scene, i);
+      cached = syntheticSample(scene, i);
       cachedIndex = i;
     }
     const std::string& name = spec.fields[f].name;
-    if (name == "x") return cached.x;
-    if (name == "y") return cached.y;
-    if (name == "z") return cached.z;
-    if (name == "intensity") return static_cast<double>((i * 2654435761u) % 4096) * 0.25;
+    if (name == "x") return cached.world.x;
+    if (name == "y") return cached.world.y;
+    if (name == "z") return cached.world.z;
+    if (name == "intensity") return static_cast<double>(cached.intensity);
     if (name == "rgb") {
-      const auto shade = static_cast<uint32_t>(std::fmod(cached.z - scene.center.z + 10.0, 50.0) * 5.0) & 0xFF;
-      return static_cast<double>(0xFF000000u | (shade << 16) | ((255 - shade) << 8) | 128u);
+      const Rgba8 c = cached.color;
+      return static_cast<double>(0xFF000000u | (uint32_t{c.r} << 16) | (uint32_t{c.g} << 8) | c.b);
     }
-    if (name == "label") return static_cast<double>(i % 7);
+    if (name == "label") return static_cast<double>(cached.label);
     return 0.0;
   };
   test::writePcd(out, spec, value);

@@ -26,8 +26,8 @@ OffscreenTarget::OffscreenTarget(MetalContext& context, uint32_t width, uint32_t
   if (!color_ || !depth_ || !readback_) throw std::runtime_error("cannot create offscreen targets");
 }
 
-double OffscreenTarget::render(const MetalRenderer& renderer, MetalAllocator& allocator,
-                               const RenderSceneSnapshot& snapshot, Image* out) {
+double OffscreenTarget::render(MetalRenderer& renderer, MetalAllocator& allocator,
+                               const RenderSceneSnapshot& snapshot, Image* out, std::vector<PickReadback>* picks) {
   NS::SharedPtr<NS::AutoreleasePool> pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
   MTL::CommandBuffer* cmd = context_.queue()->commandBuffer();
   NS::SharedPtr<MTL::RenderPassDescriptor> pass = NS::TransferPtr(MTL::RenderPassDescriptor::alloc()->init());
@@ -36,6 +36,8 @@ double OffscreenTarget::render(const MetalRenderer& renderer, MetalAllocator& al
 
   const uint64_t serial = allocator.beginFrame();
   renderer.encode(snapshot, allocator, cmd, pass.get());
+  std::vector<PickTicket> tickets;
+  if (picks != nullptr) tickets = renderer.encodePicks(snapshot, allocator, cmd);
 
   if (out != nullptr) {
     MTL::BlitCommandEncoder* blit = cmd->blitCommandEncoder();
@@ -56,6 +58,10 @@ double OffscreenTarget::render(const MetalRenderer& renderer, MetalAllocator& al
     out->bgra.resize(static_cast<size_t>(width_) * height_ * 4);
     std::memcpy(out->bgra.data(), readback_->contents(), out->bgra.size());
   }
+  if (picks != nullptr) {
+    picks->clear();
+    for (const PickTicket& t : tickets) picks->push_back(MetalRenderer::readPick(t));
+  }
   return (cmd->GPUEndTime() - cmd->GPUStartTime()) * 1000.0;
 }
 
@@ -66,6 +72,7 @@ RenderSceneSnapshot makeSnapshot(const CameraState& camera, const Viewport& view
   snap.viewRotation = toColumnMajor(camera::viewRotation(camera));
   snap.projection = toColumnMajor(camera::projection(camera, viewport));
   snap.pointSizePx = pointSizePx;
+  snap.roundPoints = pointSizePx > kRoundPointMinPx;
   return snap;
 }
 
@@ -74,6 +81,8 @@ DrawCloud makeCloud(AllocationId positions, uint64_t count, Vec3d origin, const 
   DrawCloud cloud;
   cloud.positions = positions;
   cloud.pointCount = count;
+  cloud.pickPointCount = count;
+  cloud.colorMode = ColorMode::Height;
   const Vec3d offset = origin - camera.eyeWorld;  // double, then float
   cloud.originRel[0] = static_cast<float>(offset.x);
   cloud.originRel[1] = static_cast<float>(offset.y);
@@ -83,16 +92,18 @@ DrawCloud makeCloud(AllocationId positions, uint64_t count, Vec3d origin, const 
   return cloud;
 }
 
-size_t countForeground(const Image& image, const BackgroundColor& background) {
-  const int bb = static_cast<int>(std::lround(background.b * 255.0));
-  const int bg = static_cast<int>(std::lround(background.g * 255.0));
-  const int br = static_cast<int>(std::lround(background.r * 255.0));
+bool isForeground(const Image& image, uint32_t x, uint32_t y, const Background& background) {
+  const BackgroundColor c = background.at(y, image.height);
+  const auto px = image.at(x, y);  // B, G, R, A
+  return std::abs(px[0] - static_cast<int>(std::lround(c.b * 255.0))) > 2 ||
+         std::abs(px[1] - static_cast<int>(std::lround(c.g * 255.0))) > 2 ||
+         std::abs(px[2] - static_cast<int>(std::lround(c.r * 255.0))) > 2;
+}
+
+size_t countForeground(const Image& image, const Background& background) {
   size_t count = 0;
-  for (size_t i = 0; i + 3 < image.bgra.size(); i += 4) {
-    if (std::abs(image.bgra[i] - bb) > 2 || std::abs(image.bgra[i + 1] - bg) > 2 ||
-        std::abs(image.bgra[i + 2] - br) > 2) {
-      ++count;
-    }
+  for (uint32_t y = 0; y < image.height; ++y) {
+    for (uint32_t x = 0; x < image.width; ++x) count += isForeground(image, x, y, background) ? 1 : 0;
   }
   return count;
 }

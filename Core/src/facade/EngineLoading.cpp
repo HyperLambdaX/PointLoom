@@ -14,31 +14,31 @@
 
 namespace pointloom {
 
-void Engine::Impl::requestLoad(FileId file, bool fit, bool reload) {
+void Engine::Impl::requestLoad(FileId file, SwitchCamera camera, bool reload) {
   if (!reload && job_ && !job_->cancelled && job_->file == file && job_->epoch == workspaceEpoch_) {
-    job_->fitAfter = job_->fitAfter || fit;  // already loading this file
+    job_->camera = mergeSwitchCamera(job_->camera, camera);  // already loading this file
     return;
   }
   if (!reload && publishing_ && publishing_->file == file && publishing_->epoch == workspaceEpoch_) {
-    publishingFit_ = publishingFit_ || fit;
+    publishingCamera_ = mergeSwitchCamera(publishingCamera_, camera);
     return;
   }
   if (job_ || publishing_) {
     if (job_ && (job_->file != file || reload)) cancelJob();
-    next_ = NextLoad{file, fit, reload};  // starts when the current job has ended
+    next_ = NextLoad{file, camera, reload};  // starts when the current job has ended
     return;
   }
-  startLoad(file, fit, reload);
+  startLoad(file, camera, reload);
 }
 
-void Engine::Impl::startLoad(FileId file, bool fit, bool reload) {
+void Engine::Impl::startLoad(FileId file, SwitchCamera camera, bool reload) {
   workspace::FileEntry* entry = workspace_.find(file);
   if (entry == nullptr) return;
   LoadJob job;
   job.id = nextJobId_++;
   job.file = file;
   job.epoch = workspaceEpoch_;
-  job.fitAfter = fit;
+  job.camera = camera;
   job.cancel = std::make_shared<std::atomic<bool>>(false);
   // The header from the scan is enough unless the file is being reloaded,
   // failed before, or has not been read yet: then stat + read it first.
@@ -87,6 +87,7 @@ void Engine::Impl::startDecode() {
       const Allocation p = allocateTracked(plan.capacity * sizeof(PackedPosition), AllocationKind::Positions);
       job.positions = p.id;
       target.positions = static_cast<PackedPosition*>(p.cpuPtr);
+      job.positionData = target.positions;
       if (plan.intensity) {
         const Allocation a = allocateTracked(plan.capacity * sizeof(IntensityValue), AllocationKind::Intensity);
         job.intensity = a.id;
@@ -139,7 +140,7 @@ void Engine::Impl::startNext() {
   if (job_ || publishing_ || !next_) return;
   const NextLoad next = *next_;
   next_.reset();
-  if (next.file != 0 && next.file == requested_) startLoad(next.file, next.fit, next.reload);
+  if (next.file != 0 && next.file == requested_) startLoad(next.file, next.camera, next.reload);
 }
 
 void Engine::Impl::cancelJob() noexcept {
@@ -159,6 +160,7 @@ bool Engine::Impl::cancelLoad() {
   // Esc (SPEC 8.4): invalidate the request first, then cancel the job.
   if (requested_ == 0 && !job_ && debounceFile_ == 0) return false;
   ++viewRequestId_;
+  abandonPick();  // a pick of the old request must not touch the view
   dropLoadRequests();
   requested_ = 0;
   cancelledStatus_ = true;
@@ -257,7 +259,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
       retry.id = nextJobId_++;
       retry.file = job.file;
       retry.epoch = workspaceEpoch_;
-      retry.fitAfter = job.fitAfter;
+      retry.camera = job.camera;
       retry.retriedStale = true;
       retry.cancel = std::make_shared<std::atomic<bool>>(false);
       startHeaderPhase(std::move(retry));
@@ -297,6 +299,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   cloud.intensity = job.intensity;
   cloud.rgba = job.rgba;
   cloud.label = job.label;
+  cloud.positionData = job.positionData;
   cloud.pointCount = r.stats.loadedPointCount;
   cloud.stats = r.stats;
   cloud.indexMap = std::move(r.indexMap);
@@ -305,7 +308,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   cloud.state = DisplayCloud::State::Publishing;
   lastDecodeMs_ = r.timings.totalMs;
   publishing_ = std::move(cloud);
-  publishingFit_ = job.fitAfter;
+  publishingCamera_ = job.camera;
   const std::vector<AllocationId> ids = publishing_->allocations();
   unpublished_ = std::unordered_set<AllocationId>(ids.begin(), ids.end());
   if (unpublished_.empty()) {
@@ -319,8 +322,8 @@ void Engine::Impl::finishPublish() {
   DisplayCloud cloud = std::move(*publishing_);
   publishing_.reset();
   unpublished_.clear();
-  const bool fit = publishingFit_;
-  publishingFit_ = false;
+  const SwitchCamera camera = publishingCamera_;
+  publishingCamera_ = SwitchCamera::Policy;
   const bool current = cloud.file == 0
                            ? syntheticLoading_ && cloud.epoch == workspaceEpoch_
                            : cloud.epoch == workspaceEpoch_ && cloud.file == selected_ && cloud.file == requested_;
@@ -330,6 +333,10 @@ void Engine::Impl::finishPublish() {
     startNext();
     return;
   }
+  // The cloud on screen until now decides the Smart policy (SPEC 8.7).
+  const FileId previousFile = displayed_ ? displayed_->file : 0;
+  const Bounds3d previousBounds = displayed_ ? displayed_->stats.robustBounds : Bounds3d{};
+  const bool hadPrevious = displayed_.has_value();
   if (displayed_) releaseCloud(*displayed_);
   cloud.state = DisplayCloud::State::Ready;
   displayed_ = std::move(cloud);
@@ -339,20 +346,9 @@ void Engine::Impl::finishPublish() {
     requested_ = 0;
     lastLoadMs_ = (now() - switchedAt_) * 1000.0;
   }
-  // Camera (SPEC 8.7): the first cloud of a workspace gets Reset View, a
-  // double-click frames the cloud, otherwise the view stays and only the
-  // pivot moves to the new cloud. Smart switching arrives in M3. An empty
-  // cloud leaves the camera alone.
-  if (!displayed_->stats.robustBounds.empty()) {
-    if (firstInWorkspace_) {
-      resetView();
-      firstInWorkspace_ = false;
-    } else if (fit) {
-      fitActive(false);
-    } else {
-      camera::setPivotKeepView(camera_, displayed_->stats.robustBounds.center(), PivotSource::ActiveCenter);
-    }
-  }
+  // The pending pick refers to the cloud that was replaced.
+  if (pick_ && pick_->submitted) abandonPick();
+  applySwitchCamera(camera, hadPrevious, previousFile, previousBounds);
   workspace_.touch();
   markUiChanged();
   requestRedraw();
@@ -410,12 +406,12 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     requested_ = e.file;
     switchedAt_ = now();
     raiseToast(ToastKind::FileReloaded);
-    requestLoad(e.file, false, true);
+    requestLoad(e.file, SwitchCamera::Policy, true);
     workspace_.touch();
     markUiChanged();
     requestRedraw();
   } else if (e.fromReload && failedFile_ == e.file) {
-    navigate(e.file, false, /*debounce=*/false);  // retried if it changed since it failed
+    navigate(e.file, SwitchCamera::Policy, /*debounce=*/false);  // retried if it changed since it failed
   }
 }
 

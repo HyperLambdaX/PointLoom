@@ -35,7 +35,7 @@ TEST_CASE("a synthetic cloud is generated off-thread, published and framed", "[e
   // UTM-scale data with a local origin.
   REQUIRE(s.inspector.origin.x > 499000.0);
   REQUIRE(s.inspector.maxLocalMagnitude < 1000.0f);
-  REQUIRE(f.heap.liveCount() == 1);
+  REQUIRE(f.heap.liveCount() == kSyntheticBuffers);
 }
 
 TEST_CASE("only the latest of several rapid requests is displayed", "[engine]") {
@@ -45,7 +45,7 @@ TEST_CASE("only the latest of several rapid requests is displayed", "[engine]") 
   f.engine->debugLoadSyntheticCloud(32000);
   REQUIRE(f.pumpUntil([&] {
     const UiSnapshot s = f.engine->snapshot();
-    return s.hasData && s.hud.status == LoadStatus::Idle && f.heap.liveCount() == 1;
+    return s.hasData && s.hud.status == LoadStatus::Idle && f.heap.liveCount() == kSyntheticBuffers;
   }));
   REQUIRE(f.engine->snapshot().hud.loadedPointCount == 32000);
 }
@@ -56,7 +56,7 @@ TEST_CASE("results for an older request are dropped and their memory returned", 
   f.engine->debugLoadSyntheticCloud(12000);
   f.engine->debugLoadSyntheticCloud(14000);
   REQUIRE(f.pumpUntil([&] {
-    return f.engine->snapshot().hud.loadedPointCount == 14000 && f.heap.liveCount() == 1;
+    return f.engine->snapshot().hud.loadedPointCount == 14000 && f.heap.liveCount() == kSyntheticBuffers;
   }));
 }
 
@@ -76,6 +76,7 @@ TEST_CASE("the old cloud is drawn dimmed while a new one loads", "[engine]") {
 TEST_CASE("interaction settles 150 ms after the last input via nextDeadline", "[engine][timers]") {
   EngineFixture f;
   REQUIRE(f.loadSynthetic(2000));
+  f.settleTimers();  // the pivot marker of the first frame fades out
   REQUIRE(f.engine->nextDeadline() < 0.0);
 
   PointerEvent down;
@@ -104,7 +105,10 @@ TEST_CASE("interaction settles 150 ms after the last input via nextDeadline", "[
   f.engine->processPendingEvents();
   REQUIRE_FALSE(f.impl().interacting());
   REQUIRE(f.events.redraws() == redrawsBefore + 1);  // full redraw requested
+  // Only the pivot marker's fade-out remains, then nothing.
+  f.settleTimers();
   REQUIRE(f.engine->nextDeadline() < 0.0);
+  REQUIRE_FALSE(f.engine->wantsContinuousRedraw());
 }
 
 TEST_CASE("releaseAllInputs ends an in-progress drag", "[engine][input]") {
@@ -226,7 +230,7 @@ TEST_CASE("work queued before a callback is installed is still signalled", "[eng
 TEST_CASE("shutdown with a large job in flight cancels quickly and frees everything", "[engine]") {
   auto f = std::make_unique<EngineFixture>(1);
   f->engine->debugLoadSyntheticCloud(20'000'000);
-  REQUIRE(f->heap.liveCount() == 1);
+  REQUIRE(f->heap.liveCount() == kSyntheticBuffers);
   const auto t0 = std::chrono::steady_clock::now();
   f->engine->setEventCallback(nullptr, nullptr);
   f->engine->shutdown();
@@ -268,7 +272,7 @@ TEST_CASE("memory accounting reports in-use bytes and the default budget", "[eng
   EngineFixture f;
   REQUIRE(f.loadSynthetic(10000));
   const UiSnapshot s = f.engine->snapshot();
-  REQUIRE(s.perf.memoryInUseBytes == 10000 * sizeof(PackedPosition));
+  REQUIRE(s.perf.memoryInUseBytes == 10000 * kSyntheticBytesPerPoint);
   REQUIRE(s.perf.memoryBudgetBytes == (16ull << 30) / 100 * 12);  // 12% of 16 GiB < 2 GiB
 
   ManualClock clock;

@@ -51,7 +51,8 @@ final class BridgeSmokeTests: XCTestCase {
         model.setViewport(widthPx: 1200, heightPx: 800, backingScale: 2)
         model.loadSyntheticCloud(points: 5_000)
         XCTAssertTrue(spin { model.snapshot.hasData })
-        XCTAssertFalse(model.hasScheduledDeadline)
+        // The first frame shows the pivot marker, which fades out after a second.
+        XCTAssertTrue(spin(until: { !model.hasScheduledDeadline }, timeout: 3), "the pivot marker never faded")
 
         var down = pointloom.PointerEvent()
         down.kind = .LeftDown
@@ -60,9 +61,10 @@ final class BridgeSmokeTests: XCTestCase {
         drag.kind = .LeftDrag
         drag.dx = 12
         model.handlePointer(drag)
-        // The core asked for a wake-up ~150 ms later; the App armed one timer.
+        // The core asked for a wake-up ~150 ms later (and for the marker's fade
+        // a second later); the App armed one timer at a time until none was left.
         XCTAssertTrue(model.hasScheduledDeadline)
-        XCTAssertTrue(spin(until: { !model.hasScheduledDeadline }, timeout: 2), "deadline timer never fired")
+        XCTAssertTrue(spin(until: { !model.hasScheduledDeadline }, timeout: 3), "deadline timer never fired")
         model.shutdown()
     }
 

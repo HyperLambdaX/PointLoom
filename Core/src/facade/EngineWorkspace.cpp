@@ -75,7 +75,7 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
   const fs::path folder = path.parent_path();
   beginWorkspace(WorkspaceKind::SingleFile, folder.empty() ? fs::path(".") : folder);
   const std::vector<FileId> ids = workspace_.addListed({listed});
-  if (!ids.empty()) navigate(ids.front(), false);
+  if (!ids.empty()) navigate(ids.front(), SwitchCamera::Policy);
   markUiChanged();
   return OpenResult::Opened;
 }
@@ -83,6 +83,8 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
 void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool keepDisplayed) {
   ++workspaceEpoch_;
   ++viewRequestId_;
+  abandonPick();
+  pickingPivot_ = false;
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   scanCancel_.reset();
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
@@ -193,7 +195,7 @@ void Engine::Impl::handleEvent(ScanListed& e) {
     walking_ = false;
     finishCarry();
     if (autoSelectAfterWalk_ && selected_ == 0 && !workspace_.navigation().empty()) {
-      navigate(workspace_.navigation().front(), false, /*debounce=*/false);
+      navigate(workspace_.navigation().front(), SwitchCamera::Policy, /*debounce=*/false);
     }
     autoSelectAfterWalk_ = false;
   }
@@ -244,7 +246,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
   if (selected_ != 0 && contains(r.removed, selected_)) {
     const FileId replacement = workspace_.replacementFor(selected_, oldNavigation, workspace_.navigation());
     if (replacement != 0) {
-      navigate(replacement, false, /*debounce=*/false);
+      navigate(replacement, SwitchCamera::Policy, /*debounce=*/false);
     } else {
       dropLoadRequests();
       selected_ = 0;
@@ -279,9 +281,9 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
       requested_ = selected_;
       switchedAt_ = now();
       raiseToast(ToastKind::FileReloaded);
-      requestLoad(selected_, false, true);
+      requestLoad(selected_, SwitchCamera::Policy, true);
     } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
-      navigate(selected_, false, /*debounce=*/false);
+      navigate(selected_, SwitchCamera::Policy, /*debounce=*/false);
     }
   }
   workspace_.touch();
@@ -312,7 +314,7 @@ void Engine::Impl::adoptCarry() {
   carry_.reset();
   autoSelectAfterWalk_ = false;
   if (!carry.cloud) {
-    navigate(id, false, /*debounce=*/false);
+    navigate(id, SwitchCamera::Policy, /*debounce=*/false);
     return;
   }
   // The file stays on screen: no reload, no camera change.
@@ -340,7 +342,7 @@ void Engine::Impl::setQuery(const char* utf8) {
   workspace_.setQuery(utf8);
   // Keep the current file if it still matches, else take the first result.
   if ((selected_ == 0 || workspace_.navigationIndex(selected_) < 0) && !workspace_.navigation().empty()) {
-    navigate(workspace_.navigation().front(), false);
+    navigate(workspace_.navigation().front(), SwitchCamera::Policy);
   }
   markUiChanged();
 }
@@ -349,17 +351,18 @@ void Engine::Impl::selectFile(FileId id, bool fitActive) {
   // Clicking the file that is already selected selects it again (SPEC 8.3): it
   // is checked on disk, or loaded at once when it is not on screen. That is not
   // a switch, so it neither waits for the debounce nor delays the next switch.
-  navigate(id, fitActive, /*debounce=*/id != selected_);
+  navigate(id, fitActive ? SwitchCamera::Fit : SwitchCamera::Policy, /*debounce=*/id != selected_);
 }
 
-void Engine::Impl::step(int direction) {
+void Engine::Impl::step(int direction, SwitchCamera camera) {
   const FileId target = workspace_.neighbor(selected_, direction);
-  if (target != 0 && target != selected_) navigate(target, false);
+  if (target != 0 && target != selected_) navigate(target, camera);
 }
 
-void Engine::Impl::navigate(FileId target, bool fitActive, bool debounce) {
+void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   if (workspace_.find(target) == nullptr) return;
   ++viewRequestId_;
+  abandonPick();  // a pick for the previous request must not change the new view (SPEC 7.3)
   selected_ = target;
   cancelledStatus_ = false;
   failedFile_ = 0;
@@ -369,7 +372,7 @@ void Engine::Impl::navigate(FileId target, bool fitActive, bool debounce) {
   const double t = now();
 
   if (displayed_ && displayed_->file == target && displayed_->state == DisplayCloud::State::Ready) {
-    if (fitActive) this->fitActive(false);
+    if (camera == SwitchCamera::Fit) fitActive(false);
     // Being reloaded because it changed on disk: let that load finish.
     if (requested_ == target) return;
     // Already on screen: nothing to load, but it may have changed (SPEC 8.3).
@@ -394,10 +397,10 @@ void Engine::Impl::navigate(FileId target, bool fitActive, bool debounce) {
   if (leadingEdge) {
     timers_.cancel(TimerKind::LoadDebounce);
     debounceFile_ = 0;
-    requestLoad(target, fitActive, false);
+    requestLoad(target, camera, false);
   } else {
     debounceFile_ = target;
-    debounceFit_ = fitActive;
+    debounceCamera_ = camera;
     timers_.schedule(TimerKind::LoadDebounce, t + kSwitchDebounceSeconds);
   }
 }

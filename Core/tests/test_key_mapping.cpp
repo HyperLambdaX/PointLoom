@@ -83,9 +83,31 @@ TEST_CASE("Modifier combinations that mean nothing are not handled", "[input][ke
   CHECK_FALSE(map(Key::Digit1, kShift));
   CHECK_FALSE(map(Key::Minus, kShift));
   CHECK_FALSE(map(Key::F, kAlt | kShift));
-  // ← / → drive press-and-hold rotation (M3), not an action.
+  // ← / → drive press-and-hold rotation, not an action.
   CHECK_FALSE(map(Key::Left));
   CHECK_FALSE(map(Key::Right));
+}
+
+TEST_CASE("Esc leaves the pick mode before it cancels a load", "[input][keys]") {
+  KeyContext picking;
+  picking.focus = Focus::Viewport;
+  picking.pickingPivot = true;
+  CHECK(mapKey(Key::Escape, 0, picking) == Action::PickPivot);
+  CHECK(mapKey(Key::P, 0, picking) == Action::PickPivot);  // P again leaves it too
+  picking.focus = Focus::TextField;
+  CHECK_FALSE(mapKey(Key::Escape, 0, picking).has_value());  // the search field keeps its Esc
+  CHECK(map(Key::Escape) == Action::CancelLoad);
+}
+
+TEST_CASE("← and → rotate without modifiers outside text fields", "[input][keys]") {
+  for (Key key : {Key::Left, Key::Right}) {
+    CHECK(isRotateKey(key, 0, Focus::Viewport));
+    CHECK(isRotateKey(key, 0, Focus::List));
+    CHECK_FALSE(isRotateKey(key, 0, Focus::TextField));
+    CHECK_FALSE(isRotateKey(key, 0, Focus::Modal));
+    for (uint32_t m : {kShift, kAlt, kCmd}) CHECK_FALSE(isRotateKey(key, m, Focus::Viewport));
+  }
+  CHECK_FALSE(isRotateKey(Key::Up, 0, Focus::Viewport));
 }
 
 TEST_CASE("Only browsing and point-size keys repeat while held", "[input][keys]") {

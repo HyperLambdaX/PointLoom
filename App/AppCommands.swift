@@ -41,18 +41,42 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(after: .toolbar) {
+            let s = model.snapshot
             Divider()
             Button("Fit Active") { model.perform(.FitActive) }
-                .disabled(!model.snapshot.hasData)
+                .disabled(!s.hasData)
             Button("Fit Active (Full Extent)") { model.perform(.FitActiveFullExtent) }
-                .disabled(!model.snapshot.hasData)
+                .disabled(!s.hasData)
             Button("Reset View") { model.perform(.ResetView) }
-                .disabled(!model.snapshot.hasData)
+                .disabled(!s.hasData)
             Divider()
+            // P / ⇧P go through the KeyboardRouter, so no shortcuts here (ADR-017).
+            Button(s.pickingPivot ? "Stop Picking Pivot" : "Pick Pivot") { model.perform(.PickPivot) }
+                .disabled(!s.hasData)
+            Button("Pivot at Screen Center") { model.perform(.PivotAtScreenCenter) }
+                .disabled(!s.hasData)
+            Picker("Camera on Switch", selection: switchPolicy) {
+                Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
+                Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
+                Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
+            }
+            Divider()
+            Menu("Color") {
+                colorToggle("Height", .Height, .ColorHeight, enabled: s.hasData)
+                colorToggle("Intensity", .Intensity, .ColorIntensity, enabled: s.hasIntensity)
+                colorToggle("RGB", .Rgb, .ColorRgb, enabled: s.hasColors)
+                colorToggle("Label", .Label, .ColorLabel, enabled: s.hasLabels)
+                colorToggle("By Cloud", .ByCloud, .ColorByCloud, enabled: s.hasData)
+                Divider()
+                Picker("Label Colors", selection: labelPalette) {
+                    Text("Categorical").tag(pointloom.LabelPalette.Categorical.rawValue)
+                    Text("ASPRS Classes").tag(pointloom.LabelPalette.Asprs.rawValue)
+                }
+            }
             Button("Increase Point Size") { model.perform(.PointSizeUp) }
             Button("Decrease Point Size") { model.perform(.PointSizeDown) }
             Divider()
-            Button(model.snapshot.hudVisible ? "Hide HUD" : "Show HUD") { model.perform(.ToggleHud) }
+            Button(s.hudVisible ? "Hide HUD" : "Show HUD") { model.perform(.ToggleHud) }
         }
 
         CommandMenu("Navigate") {
@@ -74,5 +98,27 @@ struct AppCommands: Commands {
             Button("Load Synthetic Cloud (100K Points)") { model.loadSyntheticCloud(points: 100_000) }
             Button("Load Synthetic Cloud (10M Points)") { model.loadSyntheticCloud(points: 10_000_000) }
         }
+    }
+
+    /// A colour mode with a checkmark when it is the active cloud's mode.
+    private func colorToggle(_ title: String, _ mode: pointloom.ColorMode, _ action: pointloom.Action,
+                             enabled: Bool) -> some View {
+        Toggle(title, isOn: Binding(get: { model.snapshot.hasData && model.snapshot.colorMode == mode },
+                                    set: { _ in model.perform(action) }))
+            .disabled(!enabled)
+    }
+
+    private var switchPolicy: Binding<UInt8> {
+        Binding(get: { model.snapshot.switchPolicy.rawValue },
+                set: { raw in
+                    if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
+                })
+    }
+
+    private var labelPalette: Binding<UInt8> {
+        Binding(get: { model.snapshot.labelPalette.rawValue },
+                set: { raw in
+                    if let palette = pointloom.LabelPalette(rawValue: raw) { model.setLabelPalette(palette) }
+                })
     }
 }

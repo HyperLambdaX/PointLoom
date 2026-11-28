@@ -70,7 +70,7 @@ struct Diff {
   size_t differing = 0;
 };
 
-Diff compareImages(const Image& a, const Image& b, const BackgroundColor& bg) {
+Diff compareImages(const Image& a, const Image& b, const Background& bg) {
   Diff d;
   d.foreground = std::max(countForeground(a, bg), countForeground(b, bg));
   for (size_t i = 0; i + 3 < a.bgra.size(); i += 4) {
@@ -85,7 +85,10 @@ Diff compareImages(const Image& a, const Image& b, const BackgroundColor& bg) {
 
 TEST_CASE("Metal uniform layout matches the documented GPU contract", "[metal][layout]") {
   STATIC_REQUIRE(sizeof(FrameUniforms) == 144);
-  STATIC_REQUIRE(sizeof(CloudUniforms) == 32);
+  STATIC_REQUIRE(sizeof(CloudUniforms) == 64);
+  STATIC_REQUIRE(sizeof(OverlayLineGpu) == 48);
+  STATIC_REQUIRE(sizeof(BackgroundUniforms) == 48);
+  STATIC_REQUIRE(kPaletteEntries == 832);
   STATIC_REQUIRE(sizeof(PackedPosition) == 12);
   STATIC_REQUIRE(sizeof(Rgba8) == 4);
 }
@@ -188,10 +191,7 @@ TEST_CASE("the engine's UTM-scale synthetic cloud renders through Metal", "[meta
   // Reset View frames the robust centre: points around the image centre.
   size_t centre = 0;
   for (uint32_t y = 120; y < 200; ++y)
-    for (uint32_t x = 180; x < 300; ++x) {
-      const auto px = image.at(x, y);
-      if (px[0] != image.at(0, 0)[0] || px[2] != image.at(0, 0)[2]) ++centre;
-    }
+    for (uint32_t x = 180; x < 300; ++x) centre += isForeground(image, x, y, renderer.background) ? 1 : 0;
   REQUIRE(centre > 100);
 
   engine->setEventCallback(nullptr, nullptr);
@@ -237,7 +237,7 @@ TEST_CASE("reverse-Z keeps the nearest point regardless of draw order", "[metal]
     target.render(renderer, allocator, snap, &image);
     const auto px = image.at(32, 32);  // B, G, R, A
     INFO("far drawn last: " << farLast << " pixel BGR " << int(px[0]) << "," << int(px[1]) << "," << int(px[2]));
-    REQUIRE(px[2] > 200);  // red: the near point wins
+    REQUIRE(px[2] > 150);  // the red end of the ramp: the near point wins
     REQUIRE(px[0] < 80);
   }
 }

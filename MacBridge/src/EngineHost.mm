@@ -69,7 +69,8 @@ EngineHost::~EngineHost() {
   if (impl_ == nullptr) return;
   if (pthread_main_np() == 0) gOffMainDestructions.fetch_add(1);
   // Teardown order (SPEC 7.1): stop event callbacks -> cancel background work
-  // -> wait for it and for the GPU to finish with every frame -> release.
+  // -> wait for it and for the GPU to finish with every frame (their
+  // completion handlers may still hand pick results to the engine) -> release.
   if (impl_->engine) {
     impl_->engine->setEventCallback(nullptr, nullptr);
     impl_->engine->shutdown();
@@ -100,6 +101,12 @@ void EngineHost::selectFile(FileId id, bool fitActive) noexcept { impl_->engine-
 std::vector<FileRow> EngineHost::fileRows() const noexcept { return impl_->engine->fileRows(); }
 
 void EngineHost::perform(Action action) noexcept { impl_->engine->perform(action); }
+
+void EngineHost::setPointSize(float pointSizePt) noexcept { impl_->engine->setPointSize(pointSizePt); }
+
+void EngineHost::setSwitchPolicy(SwitchPolicy policy) noexcept { impl_->engine->setSwitchPolicy(policy); }
+
+void EngineHost::setLabelPalette(LabelPalette palette) noexcept { impl_->engine->setLabelPalette(palette); }
 
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   impl_->engine->debugLoadSyntheticCloud(pointCount);

@@ -1,21 +1,40 @@
 #pragma once
 
-// Draws a RenderSceneSnapshot. The renderer reads nothing but the snapshot and
-// the allocator's buffers (SPEC 7.3).
+// Draws a RenderSceneSnapshot and renders its pick passes. The renderer reads
+// nothing but the snapshot and the allocator's buffers (SPEC 7.3).
 
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <vector>
 
+#include "pointloom/backend/EngineBackend.hpp"
 #include "pointloom/backend/RenderScene.hpp"
 #include "pointloom/metal/MetalAllocator.hpp"
 
 namespace pointloom::metal {
 
-/// Background colour (sRGB values written directly; SPEC 7.4).
+/// sRGB values written directly (SPEC 7.4).
 struct BackgroundColor {
-  double r = 0.086;
-  double g = 0.094;
-  double b = 0.114;
+  double r = 0.0;
+  double g = 0.0;
+  double b = 0.0;
+};
+
+/// The viewport background: a vertical gradient (SPEC 8.6).
+struct Background {
+  BackgroundColor top{0x1C / 255.0, 0x1F / 255.0, 0x26 / 255.0};
+  BackgroundColor bottom{0x0E / 255.0, 0x10 / 255.0, 0x14 / 255.0};
+
+  static Background solid(BackgroundColor color) { return Background{color, color}; }
+  /// The colour at pixel row `y` (its centre) of a viewport `height` pixels tall.
+  BackgroundColor at(double y, double height) const noexcept;
+};
+
+/// A pick pass encoded with a frame. Read it with readPick() once the command
+/// buffer has completed.
+struct PickTicket {
+  PickReadback header;  // everything but the ids
+  NS::SharedPtr<MTL::Buffer> buffer;  // width * height uint32, row-major
 };
 
 class MetalRenderer {
@@ -24,21 +43,44 @@ class MetalRenderer {
   MetalRenderer(MTL::Device* device, MTL::PixelFormat colorFormat = MTL::PixelFormatBGRA8Unorm,
                 MTL::PixelFormat depthFormat = MTL::PixelFormatDepth32Float);
 
-  /// Encodes one frame. The caller owns the pass attachments (colour + depth);
-  /// this sets their load/store actions and clear values (reverse-Z clears
-  /// depth to 0 and tests with "greater").
+  /// Encodes one frame: background, points, overlays. The caller owns the pass
+  /// attachments (colour + depth); this sets their load/store actions and
+  /// clear values (reverse-Z clears depth to 0 and tests with "greater").
   void encode(const RenderSceneSnapshot& snapshot, const MetalAllocator& allocator,
               MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass) const;
 
+  /// Encodes the snapshot's pick passes into `commandBuffer` (after the frame):
+  /// the ids of the N x N window around each target, with the frame's
+  /// transform, point size, round cut and reverse-Z depth test, every loaded
+  /// point (SPEC 7.3). Main thread.
+  std::vector<PickTicket> encodePicks(const RenderSceneSnapshot& snapshot, const MetalAllocator& allocator,
+                                      MTL::CommandBuffer* commandBuffer);
+
+  /// The ids of a completed pick pass. Any thread (a completion handler).
+  static PickReadback readPick(const PickTicket& ticket);
+
   MTL::PixelFormat colorFormat() const noexcept { return colorFormat_; }
   MTL::PixelFormat depthFormat() const noexcept { return depthFormat_; }
-  BackgroundColor background;
+  Background background;
 
  private:
+  bool ensurePickTargets(uint32_t width, uint32_t height);
+
+  NS::SharedPtr<MTL::Device> device_;
   MTL::PixelFormat colorFormat_;
   MTL::PixelFormat depthFormat_;
-  NS::SharedPtr<MTL::RenderPipelineState> pointPipeline_;
-  NS::SharedPtr<MTL::DepthStencilState> depthState_;
+  NS::SharedPtr<MTL::RenderPipelineState> pointSquare_;
+  NS::SharedPtr<MTL::RenderPipelineState> pointRound_;
+  NS::SharedPtr<MTL::RenderPipelineState> pickSquare_;
+  NS::SharedPtr<MTL::RenderPipelineState> pickRound_;
+  NS::SharedPtr<MTL::RenderPipelineState> backgroundPipeline_;
+  NS::SharedPtr<MTL::RenderPipelineState> overlayPipeline_;
+  NS::SharedPtr<MTL::DepthStencilState> depthTest_;    // greater, writes (reverse-Z)
+  NS::SharedPtr<MTL::DepthStencilState> depthIgnore_;  // always, no writes
+  NS::SharedPtr<MTL::Buffer> palette_;  // ramps and palettes from the core (ColorTables)
+  NS::SharedPtr<MTL::Buffer> empty_;    // bound in place of attributes a cloud lacks
+  NS::SharedPtr<MTL::Texture> pickIds_;
+  NS::SharedPtr<MTL::Texture> pickDepth_;
 };
 
 }  // namespace pointloom::metal

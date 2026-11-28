@@ -9,7 +9,18 @@ import SwiftUI
 final class PointloomMetalView: MTKView {
     weak var model: EngineModel?
 
+    /// P mode (SPEC 9.3): the cursor becomes a crosshair.
+    var pickingPivot = false {
+        didSet {
+            if pickingPivot != oldValue { window?.invalidateCursorRects(for: self) }
+        }
+    }
+
     override var acceptsFirstResponder: Bool { true }
+
+    override func resetCursorRects() {
+        if pickingPivot { addCursorRect(bounds, cursor: .crosshair) }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2.0 }
@@ -100,6 +111,7 @@ extension PointloomMetalView: ViewportRedrawing {
 /// Embeds the MTKView in SwiftUI.
 struct ViewportView: NSViewRepresentable {
     let model: EngineModel
+    var pickingPivot = false
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -122,7 +134,9 @@ struct ViewportView: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: PointloomMetalView, context: Context) {}
+    func updateNSView(_ nsView: PointloomMetalView, context: Context) {
+        nsView.pickingPivot = pickingPivot
+    }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         let model: EngineModel

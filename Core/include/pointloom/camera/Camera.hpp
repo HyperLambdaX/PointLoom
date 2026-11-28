@@ -113,5 +113,33 @@ void resetOrientation(CameraState& cam, std::optional<double> principalYaw,
 /// Lower limit for zoom distance: max(1 cm, radius / 1000).
 double minZoomDistance(double activeRadius) noexcept;
 
+/// Eye position that puts `pivot` at the screen centre, keeping the
+/// orientation and the camera-to-pivot distance (SPEC 8.7 "更换转动中心并居中").
+Vec3d centeredEye(const CameraState& cam, Vec3d pivot) noexcept;
+
+/// True when no part of `bounds` can lie inside the view frustum: all eight
+/// corners are outside one frustum plane. Conservative near the frustum's
+/// edges (a box just outside a corner counts as visible). Empty bounds are
+/// outside.
+bool boundsOutsideFrustum(const CameraState& cam, const Viewport& viewport, const Bounds3d& bounds) noexcept;
+
+/// Smart camera policy for a file switch (SPEC 8.7).
+enum class SwitchFraming : uint8_t {
+  KeepView,
+  DifferentArea,  // separation > threshold
+  OutOfView,      // the new cloud is entirely outside the view
+};
+
+/// separation = |c1 - c2| / max(r1 + r2, eps) over the robust bounds of the
+/// cloud last shown and the new one (r = half-diagonal). Frames when the
+/// separation exceeds `threshold` or the new cloud is entirely outside the
+/// view; keeps the view when the new cloud has no points. With nothing shown
+/// before, the new cloud is framed.
+SwitchFraming smartFraming(const CameraState& cam, const Viewport& viewport, const Bounds3d& shown,
+                           const Bounds3d& next, double threshold) noexcept;
+
+/// Smart policy threshold (empirical; adjustable in Settings from M7).
+inline constexpr double kDefaultSmartThreshold = 3.0;
+
 }  // namespace camera
 }  // namespace pointloom

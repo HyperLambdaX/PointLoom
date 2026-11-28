@@ -69,8 +69,12 @@ if(POINTLOOM_BUILD_TOOLS)
 endif()
 
 if(POINTLOOM_BUILD_TESTS)
-  add_executable(PointloomMetalTests tests/test_metal.cpp tests/MetalTestSupport.cpp)
-  target_link_libraries(PointloomMetalTests PRIVATE PointloomMetal PointloomCoreInternal PointloomCatch2)
+  add_executable(PointloomMetalTests
+    tests/test_metal.cpp
+    tests/test_metal_color.cpp
+    tests/test_metal_pick.cpp
+    tests/MetalTestSupport.cpp)
+  target_link_libraries(PointloomMetalTests PRIVATE PointloomMetal PointloomCoreInternal PointloomTestSupport PointloomCatch2)
   target_include_directories(PointloomMetalTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   pointloom_target_defaults(PointloomMetalTests)
   # Tests that need a GPU SKIP themselves when no Metal device exists.

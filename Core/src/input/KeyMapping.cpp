@@ -23,9 +23,11 @@ std::optional<Action> mapKey(Key key, uint32_t modifiers, const KeyContext& cont
     }
     case Key::Left:
     case Key::Right:
-      return std::nullopt;  // press-and-hold rotation (M3), not an Action
+      return std::nullopt;  // press-and-hold rotation, not an Action (isRotateKey)
     case Key::Escape:
-      return m == 0 ? std::optional<Action>(Action::CancelLoad) : std::nullopt;
+      // P mode first: Esc leaves it; elsewhere Esc cancels the load (SPEC 8.5).
+      if (m != 0) return std::nullopt;
+      return context.pickingPivot ? Action::PickPivot : Action::CancelLoad;
     case Key::F:
       if (m == 0) return Action::FitActive;
       if (m == kAlt) return Action::FitActiveFullExtent;
@@ -58,6 +60,12 @@ std::optional<Action> mapKey(Key key, uint32_t modifiers, const KeyContext& cont
       return m == 0 ? std::optional<Action>(Action::PointSizeDown) : std::nullopt;
   }
   return std::nullopt;
+}
+
+bool isRotateKey(Key key, uint32_t modifiers, Focus focus) noexcept {
+  if (focus == Focus::TextField || focus == Focus::Modal) return false;
+  if ((modifiers & (kShift | kAlt | kPrimary)) != 0) return false;
+  return key == Key::Left || key == Key::Right;
 }
 
 bool repeatsWhileHeld(Action action) noexcept {
