@@ -15,6 +15,11 @@
 
 namespace pointloom::test {
 
+/// The debug synthetic cloud has positions, intensity, colour and labels.
+inline constexpr size_t kSyntheticBuffers = 4;
+inline constexpr size_t kSyntheticBytesPerPoint =
+    sizeof(PackedPosition) + sizeof(IntensityValue) + sizeof(Rgba8) + sizeof(LabelValue);
+
 class EventRecorder {
  public:
   static void callback(void* ctx, EventKind kind) { static_cast<EventRecorder*>(ctx)->record(kind); }
@@ -83,6 +88,17 @@ struct EngineFixture {
       if (!events.waitForPending(seen + 1)) return false;
     }
     return false;
+  }
+
+  /// Lets every pending timer run (the pivot marker's fade-out and the like),
+  /// advancing the clock to each deadline in turn.
+  void settleTimers() {
+    for (int i = 0; i < 100; ++i) {
+      const double wait = engine->nextDeadline();
+      if (wait < 0.0) return;
+      clock.advance(wait + 1e-6);
+      engine->processPendingEvents();
+    }
   }
 
   /// Loads a synthetic cloud and waits until it is displayed and nothing is in flight.

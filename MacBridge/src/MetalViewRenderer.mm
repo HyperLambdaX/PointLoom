@@ -1,6 +1,8 @@
 #include "PointloomBridge/MetalViewRenderer.h"
 
 #include <exception>
+#include <utility>
+#include <vector>
 
 #include "EngineHostImpl.hpp"
 
@@ -32,11 +34,26 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
       auto* metalPass = static_cast<MTL::RenderPassDescriptor*>((__bridge void*)pass);
       auto* metalDrawable = static_cast<MTL::Drawable*>((__bridge void*)drawable);
       impl.renderer->encode(snapshot, *impl.allocator, commandBuffer, metalPass);
+      // Pick passes ride along with the frame (SPEC 7.3).
+      std::vector<metal::PickTicket> picks = impl.renderer->encodePicks(snapshot, *impl.allocator, commandBuffer);
       commandBuffer->presentDrawable(metalDrawable);
-      // Runs on a Metal thread: it only tells the allocator that buffers used
-      // by this frame may now be freed (ADR-013).
+      // Runs on a Metal thread (ADR-013): hands the pick windows to the core's
+      // event queue, then tells the allocator that buffers used by this frame
+      // may be freed. EngineHost waits for every frame before destroying the
+      // engine, so the engine outlives this handler.
       metal::MetalAllocator* allocator = impl.allocator.get();
-      const MTL::HandlerFunction onCompleted = [allocator, serial](MTL::CommandBuffer*) {
+      Engine* engine = impl.engine.get();
+      const MTL::HandlerFunction onCompleted = [allocator, serial, engine, picks](MTL::CommandBuffer* buffer) {
+        const bool ok = buffer->status() == MTL::CommandBufferStatusCompleted;
+        for (const metal::PickTicket& ticket : picks) {
+          try {
+            PickReadback readback = metal::MetalRenderer::readPick(ticket);
+            if (!ok) readback.failed = true;
+            deliverPickReadback(*engine, std::move(readback));
+          } catch (...) {
+            // Out of memory: the core gives the pick up after its timeout.
+          }
+        }
         allocator->frameCompleted(serial);
       };
       commandBuffer->addCompletedHandler(onCompleted);

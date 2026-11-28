@@ -42,19 +42,47 @@ inline Mat4f toColumnMajor(const Mat3d& m) noexcept {
 
 // ---- Snapshot ---------------------------------------------------------------
 
+/// Points at most this many pixels across are drawn square; larger ones are
+/// cut round in the fragment shader (SPEC 8.6: discard costs hidden-surface
+/// removal on Apple GPUs, so small points avoid it).
+inline constexpr float kRoundPointMinPx = 3.0f;
+
 struct DrawCloud {
   AllocationId positions = 0;
   AllocationId intensity = 0;  // 0 when absent
   AllocationId rgba = 0;
   AllocationId label = 0;
   uint64_t pointCount = 0;  // points to draw this frame (prefix of the buffer)
+  /// Points the pick pass draws: always every loaded point, whatever the
+  /// point budget draws (SPEC 7.3).
+  uint64_t pickPointCount = 0;
   /// float(cloud.originWorld - camera.eyeWorld), subtracted in double first.
   float originRel[3] = {0.0f, 0.0f, 0.0f};
-  /// Height colour range in this cloud's local coordinates (z - origin.z).
+  /// The mode this cloud is drawn with (each cloud resolves the preferred
+  /// mode against its own attributes, SPEC 8.6).
+  ColorMode colorMode = ColorMode::Height;
+  /// Height ramp ends in this cloud's local z (z - origin.z). The range in
+  /// world units is shared by every drawn cloud.
   float heightLowLocal = 0.0f;
   float heightHighLocal = 1.0f;
+  /// Intensity ramp ends (raw values), shared by every drawn cloud.
+  float intensityLow = 0.0f;
+  float intensityHigh = 1.0f;
+  Color8 solidColor;  // By Cloud
   bool dimmed = false;
   uint32_t pickIdBase = 1;  // first global pick id; 0 means "no hit"
+};
+
+/// A line segment drawn over the scene in screen space (pivot marker, axis
+/// gizmo). Pixels, origin at the top-left of the viewport (SPEC 7.4).
+struct OverlayLine {
+  float x0 = 0.0f;
+  float y0 = 0.0f;
+  float x1 = 0.0f;
+  float y1 = 0.0f;
+  float widthPx = 1.0f;
+  Color8 color;
+  float alpha = 1.0f;
 };
 
 struct PickRequest {
@@ -74,12 +102,15 @@ struct RenderSceneSnapshot {
   Mat4f viewRotation{};
   /// Reverse-Z, infinite far plane, depth range [0, 1].
   Mat4f projection{};
-  ColorMode colorMode = ColorMode::Height;
   float pointSizePx = 2.0f;
+  bool roundPoints = false;  // pointSizePx > kRoundPointMinPx
+  LabelPalette labelPalette = LabelPalette::Categorical;
   std::vector<DrawCloud> clouds;
   bool interacting = false;
-  bool showPivot = false;
-  float pivotRel[3] = {0.0f, 0.0f, 0.0f};
+  /// Drawn last, in order, without depth testing.
+  std::vector<OverlayLine> overlay;
+  /// Pick passes to render with this frame (SPEC 7.3). Same transform, point
+  /// size, round cut and depth rule as the frame itself.
   std::vector<PickRequest> picks;
 
   bool empty() const noexcept { return clouds.empty(); }

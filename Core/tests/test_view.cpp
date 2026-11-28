@@ -1,0 +1,345 @@
+// Camera and input in the engine (SPEC 8.5 / 8.7): ← / →, the click / drag
+// threshold, the Smart switch policy, centring, the pivot marker and the axis
+// gizmo. Time comes from a manual clock.
+
+#include <catch_amalgamated.hpp>
+
+#include <cmath>
+
+#include "render/Overlay.hpp"
+#include "support/ViewFixture.hpp"
+
+using namespace pointloom;
+using namespace pointloom::test;
+using Catch::Approx;
+
+namespace {
+
+constexpr Vec3d kHere{500000.0, 3500000.0, 40.0};
+
+/// A fixture with one 20 x 10 m cloud shown (Reset View done).
+struct ShownCloud : ViewFixture {
+  ShownCloud() {
+    writeTestCloud(file("a.pcd"), gridCloud(kHere, 21, 11, 1.0));
+    openFolder();
+    settleTimers();  // the first frame's pivot marker
+  }
+};
+
+void requireSameView(const CameraState& a, const CameraState& b) {
+  REQUIRE(a.eyeWorld.x == b.eyeWorld.x);
+  REQUIRE(a.eyeWorld.y == b.eyeWorld.y);
+  REQUIRE(a.eyeWorld.z == b.eyeWorld.z);
+  REQUIRE(a.yaw == b.yaw);
+  REQUIRE(a.pitch == b.pitch);
+}
+
+}  // namespace
+
+// ---- Pure camera helpers -------------------------------------------------------------
+
+TEST_CASE("centring keeps the orientation and the distance", "[camera]") {
+  CameraState cam;
+  cam.eyeWorld = {500000.0, 3500000.0, 120.0};
+  cam.yaw = degToRad(30.0);
+  cam.pitch = degToRad(-25.0);
+  Viewport vp;
+  vp.widthPx = 1600;
+  vp.heightPx = 1000;
+  const Vec3d pivot = cam.eyeWorld + camera::forward(cam) * 80.0 + camera::right(cam) * 25.0;
+  const double distance = length(pivot - cam.eyeWorld);
+  cam.eyeWorld = camera::centeredEye(cam, pivot);
+  REQUIRE(length(pivot - cam.eyeWorld) == Approx(distance));
+  const ScreenPoint s = camera::project(cam, vp, pivot);
+  REQUIRE(s.x == Approx(800.0).margin(1e-6));
+  REQUIRE(s.y == Approx(500.0).margin(1e-6));
+}
+
+TEST_CASE("bounds entirely outside the frustum are detected", "[camera]") {
+  CameraState cam;
+  cam.eyeWorld = {0.0, 0.0, 0.0};
+  cam.yaw = 0.0;  // looking along +X
+  cam.pitch = 0.0;
+  Viewport vp;
+  vp.widthPx = 1600;
+  vp.heightPx = 1000;
+  auto box = [](Vec3d c, double h) { return Bounds3d::fromMinMax(c - Vec3d{h, h, h}, c + Vec3d{h, h, h}); };
+  CHECK_FALSE(camera::boundsOutsideFrustum(cam, vp, box({50.0, 0.0, 0.0}, 1.0)));   // straight ahead
+  CHECK(camera::boundsOutsideFrustum(cam, vp, box({-50.0, 0.0, 0.0}, 1.0)));        // behind
+  CHECK(camera::boundsOutsideFrustum(cam, vp, box({10.0, 100.0, 0.0}, 1.0)));       // far to the left
+  CHECK(camera::boundsOutsideFrustum(cam, vp, box({10.0, 0.0, -100.0}, 1.0)));      // far below
+  CHECK_FALSE(camera::boundsOutsideFrustum(cam, vp, box({-5.0, 0.0, 0.0}, 10.0)));  // around the camera
+  CHECK(camera::boundsOutsideFrustum(cam, vp, Bounds3d{}));
+}
+
+TEST_CASE("Smart policy: the separation threshold and the frustum test", "[camera][smart]") {
+  CameraState cam;
+  cam.eyeWorld = {0.0, -100.0, 50.0};
+  cam.yaw = degToRad(90.0);
+  cam.pitch = degToRad(-25.0);
+  Viewport vp;
+  vp.widthPx = 1600;
+  vp.heightPx = 1000;
+  const Bounds3d a = Bounds3d::fromMinMax({-10.0, -10.0, 0.0}, {10.0, 10.0, 0.0});  // r = sqrt(200)
+  const double r = std::sqrt(200.0);
+  auto shifted = [&](double dx) {
+    return Bounds3d::fromMinMax({a.min.x + dx, a.min.y, a.min.z}, {a.max.x + dx, a.max.y, a.max.z});
+  };
+  // separation = |c1 - c2| / (r1 + r2) = dx / (2 r)
+  CHECK(camera::smartFraming(cam, vp, a, shifted(2.0 * r * 2.99), 3.0) != camera::SwitchFraming::DifferentArea);
+  CHECK(camera::smartFraming(cam, vp, a, shifted(2.0 * r * 3.01), 3.0) == camera::SwitchFraming::DifferentArea);
+  CHECK(camera::smartFraming(cam, vp, a, shifted(5.0), 3.0) == camera::SwitchFraming::KeepView);
+  // Close by but entirely outside the view (behind the camera).
+  const Bounds3d behind = Bounds3d::fromMinMax({-1.0, -130.0, 49.0}, {1.0, -128.0, 51.0});
+  const Bounds3d nearBehind = Bounds3d::fromMinMax({-1.0, -131.0, 49.0}, {1.0, -129.0, 51.0});
+  CHECK(camera::smartFraming(cam, vp, behind, nearBehind, 3.0) == camera::SwitchFraming::OutOfView);
+  // No points in the new cloud: keep; nothing shown before: frame.
+  CHECK(camera::smartFraming(cam, vp, a, Bounds3d{}, 3.0) == camera::SwitchFraming::KeepView);
+  CHECK(camera::smartFraming(cam, vp, Bounds3d{}, a, 3.0) == camera::SwitchFraming::DifferentArea);
+  // Deterministic: the same inputs give the same answer.
+  for (int i = 0; i < 10; ++i) {
+    CHECK(camera::smartFraming(cam, vp, a, shifted(2.0 * r * 3.01), 3.0) == camera::SwitchFraming::DifferentArea);
+  }
+}
+
+// ---- Switching files -------------------------------------------------------------------
+
+TEST_CASE("switching files: Smart frames a different area and keeps a nearby one", "[engine][smart]") {
+  ViewFixture f;
+  // 1, 2 and 3 overlap; 4 is far away.
+  writeTestCloud(f.file("1.pcd"), gridCloud(kHere, 11, 11, 1.0));
+  writeTestCloud(f.file("2.pcd"), gridCloud(kHere + Vec3d{4.0, 0.0, 0.0}, 11, 11, 1.0));
+  writeTestCloud(f.file("3.pcd"), gridCloud(kHere + Vec3d{8.0, 0.0, 0.0}, 11, 11, 1.0));
+  writeTestCloud(f.file("4.pcd"), gridCloud(kHere + Vec3d{3000.0, 0.0, 0.0}, 11, 11, 1.0));
+  f.openFolder();
+  REQUIRE(f.snap().switchPolicy == SwitchPolicy::Smart);
+
+  SECTION("↓ to a nearby cloud keeps the view, the pivot moves to it") {
+    const CameraState before = f.cam();
+    f.clock.advance(1.0);
+    REQUIRE(f.key(Key::Down, true, 0, Focus::List));
+    f.pump();
+    requireSameView(f.cam(), before);
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    CHECK(f.cam().pivotWorld.x == Approx(kHere.x + 4.0));
+    CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
+  }
+  SECTION("a click on a row behaves like ↓: a far cloud is framed") {
+    f.select("4.pcd");
+    CHECK(f.snap().hud.toast.kind == ToastKind::FramedDifferentArea);
+    CHECK(std::fabs(f.cam().pivotWorld.x - (kHere.x + 3000.0)) < 1e-6);
+    CHECK(camera::isInFrustum(f.cam(), f.impl().viewport(), kHere + Vec3d{3000.0, 0.0, 0.0}));
+  }
+  SECTION("⌘↓ always keeps the view") {
+    f.select("3.pcd");
+    f.clock.advance(1.0);
+    const CameraState before = f.cam();
+    REQUIRE(f.key(Key::Down, true, static_cast<uint32_t>(Modifier::Primary), Focus::List));  // to 4: far
+    f.pump();
+    REQUIRE(f.snap().hud.displayed == f.idOf("4.pcd"));
+    requireSameView(f.cam(), before);
+    CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
+  }
+  SECTION("only the cloud actually shown counts, not files skipped in between") {
+    f.select("4.pcd");  // far area framed
+    // From 4, ↑↑ quickly to 2: 3 is skipped and never shown. Compared with 4,
+    // the cloud on screen, 2 is a different area; compared with the skipped 3
+    // it would merely be out of view.
+    f.clock.advance(1.0);
+    REQUIRE(f.key(Key::Up, true, 0, Focus::List));  // 3: loads at once
+    f.clock.advance(0.02);
+    REQUIRE(f.key(Key::Up, true, 0, Focus::List));  // 2: debounced
+    f.clock.advance(0.1);
+    f.pump();
+    REQUIRE(f.snap().hud.displayed == f.idOf("2.pcd"));
+    CHECK(f.snap().hud.toast.kind == ToastKind::FramedDifferentArea);
+    CHECK(camera::isInFrustum(f.cam(), f.impl().viewport(), kHere + Vec3d{4.0, 0.0, 0.0}));
+  }
+  SECTION("a nearby cloud outside the view is framed too") {
+    // Turn away from the clouds, then switch to the overlapping neighbour.
+    f.impl().mutableCamera().yaw += kPi;
+    f.clock.advance(1.0);
+    REQUIRE(f.key(Key::Down, true, 0, Focus::List));
+    f.pump();
+    CHECK(f.snap().hud.toast.kind == ToastKind::FramedOutOfView);
+  }
+  SECTION("the threshold is a parameter") {
+    f.impl().setSmartThreshold(1e9);
+    f.select("4.pcd");  // still framed: it was outside the view
+    CHECK(f.snap().hud.toast.kind == ToastKind::FramedOutOfView);
+  }
+  SECTION("Always Frame and Keep View") {
+    f.engine->setSwitchPolicy(SwitchPolicy::AlwaysFrame);
+    f.select("2.pcd");
+    CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+    f.engine->setSwitchPolicy(SwitchPolicy::KeepView);
+    const CameraState before = f.cam();
+    f.select("4.pcd");
+    requireSameView(f.cam(), before);
+    CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
+  }
+  SECTION("a double-click on a row always frames") {
+    f.select("2.pcd", /*doubleClick=*/true);
+    CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+  }
+}
+
+// ---- ← / → -------------------------------------------------------------------------------
+
+TEST_CASE("← and → turn 5 degrees, then 90 degrees per second while held", "[engine][input][keys]") {
+  ShownCloud f;
+  const double yaw0 = f.cam().yaw;
+  const Vec3d pivot = f.cam().pivotWorld;
+  const ScreenPoint pivotOnScreen = f.project(pivot);
+
+  REQUIRE(f.key(Key::Right));
+  CHECK(std::remainder(f.cam().yaw - yaw0, 2.0 * kPi) == Approx(degToRad(-5.0)));  // like dragging right
+  CHECK_FALSE(f.engine->wantsContinuousRedraw());
+  CHECK(f.key(Key::Right, true, 0, Focus::Viewport, /*repeat=*/true));  // swallowed, ignored
+  CHECK(std::remainder(f.cam().yaw - yaw0, 2.0 * kPi) == Approx(degToRad(-5.0)));
+
+  // After 200 ms the rotation goes on by itself, driven by the frames.
+  f.clock.advance(0.2);
+  f.engine->processPendingEvents();
+  CHECK(f.engine->wantsContinuousRedraw());
+  f.frame();
+  const double start = f.cam().yaw;
+  for (int i = 0; i < 30; ++i) {
+    f.clock.advance(1.0 / 60.0);
+    f.frame();
+  }
+  CHECK(std::remainder(f.cam().yaw - start, 2.0 * kPi) == Approx(degToRad(-45.0)).margin(1e-9));  // 0.5 s
+  // The pivot stays where it is on screen.
+  const ScreenPoint after = f.project(pivot);
+  CHECK(after.x == Approx(pivotOnScreen.x).margin(1e-6));
+  CHECK(after.y == Approx(pivotOnScreen.y).margin(1e-6));
+
+  // Releasing stops at once, even with the focus somewhere else by now.
+  CHECK(f.key(Key::Right, false, 0, Focus::TextField));
+  CHECK_FALSE(f.engine->wantsContinuousRedraw());
+  const double stopped = f.cam().yaw;
+  f.clock.advance(0.5);
+  f.frame();
+  CHECK(f.cam().yaw == stopped);
+
+  // ← turns the other way; a quick tap is 5 degrees only.
+  REQUIRE(f.key(Key::Left));
+  f.clock.advance(0.1);
+  REQUIRE(f.key(Key::Left, false));
+  f.settleTimers();
+  f.frame();
+  CHECK(std::remainder(f.cam().yaw - stopped, 2.0 * kPi) == Approx(degToRad(5.0)));
+}
+
+TEST_CASE("← / → are ignored in text fields and with modifiers; releaseAllInputs stops them", "[engine][input][keys]") {
+  ShownCloud f;
+  const double yaw0 = f.cam().yaw;
+  CHECK_FALSE(f.key(Key::Left, true, 0, Focus::TextField));
+  CHECK_FALSE(f.key(Key::Left, true, 0, Focus::Modal));
+  CHECK_FALSE(f.key(Key::Left, true, static_cast<uint32_t>(Modifier::Primary)));
+  CHECK_FALSE(f.key(Key::Left, true, static_cast<uint32_t>(Modifier::Shift)));
+  CHECK(f.cam().yaw == yaw0);
+  CHECK(f.key(Key::Left, true, 0, Focus::List));  // the list rotates the view too
+  f.clock.advance(0.3);
+  f.engine->processPendingEvents();
+  REQUIRE(f.engine->wantsContinuousRedraw());
+  f.engine->releaseAllInputs();  // the window lost focus
+  CHECK_FALSE(f.engine->wantsContinuousRedraw());
+  const double yaw = f.cam().yaw;
+  f.clock.advance(0.5);
+  f.frame();
+  CHECK(f.cam().yaw == yaw);
+}
+
+// ---- Pointer ------------------------------------------------------------------------------
+
+TEST_CASE("a press that moves at most 3 px is a click, not a drag", "[engine][input]") {
+  ShownCloud f;
+  const CameraState before = f.cam();
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.pointer(PointerKind::LeftDrag, 801, 501, 1.0f, 1.0f);
+  f.pointer(PointerKind::LeftDrag, 802, 502, 1.0f, 1.0f);  // 2.8 px so far
+  requireSameView(f.cam(), before);
+  f.pointer(PointerKind::LeftDrag, 803, 503, 1.0f, 1.0f);  // past 3 px: everything so far applies
+  const double turned = std::remainder(f.cam().yaw - before.yaw, 2.0 * kPi);
+  CHECK(turned == Approx(-3.0 * degToRad(0.3) / 2.0));  // 3 px at 0.3 degrees per point, 2x
+  f.pointer(PointerKind::LeftUp, 803, 503);
+
+  // Right drag pans the same way.
+  const CameraState beforePan = f.cam();
+  f.pointer(PointerKind::RightDown, 800, 500);
+  f.pointer(PointerKind::RightDrag, 802, 500, 2.0f, 0.0f);
+  requireSameView(f.cam(), beforePan);
+  f.pointer(PointerKind::RightDrag, 806, 500, 4.0f, 0.0f);
+  CHECK(f.cam().eyeWorld.x != beforePan.eyeWorld.x);
+  CHECK(f.cam().pivotWorld.x == beforePan.pivotWorld.x);  // panning never moves the pivot
+}
+
+// ---- Overlays --------------------------------------------------------------------------
+
+TEST_CASE("the pivot marker shows when the pivot changes and fades after a second", "[engine][overlay]") {
+  ShownCloud f;
+  CHECK_FALSE(f.engine->wantsContinuousRedraw());
+  const size_t gizmoLines = f.frame().overlay.size();  // the axis gizmo only
+  CHECK(gizmoLines > 3);
+
+  f.engine->perform(Action::FitActive);  // the pivot is set again
+  RenderSceneSnapshot s = f.frame();
+  REQUIRE(s.overlay.size() > gizmoLines);
+  // The marker is centred on the pivot's projection.
+  const ScreenPoint p = f.project(f.cam().pivotWorld);
+  float minX = 1e9f, maxX = -1e9f;
+  for (size_t i = 0; i + gizmoLines < s.overlay.size(); ++i) {
+    minX = std::min({minX, s.overlay[i].x0, s.overlay[i].x1});
+    maxX = std::max({maxX, s.overlay[i].x0, s.overlay[i].x1});
+  }
+  CHECK((minX + maxX) / 2.0f == Approx(p.x).margin(0.01));
+  CHECK(s.overlay.front().alpha == 1.0f);
+
+  f.clock.advance(1.0);
+  f.engine->processPendingEvents();
+  CHECK(f.engine->wantsContinuousRedraw());  // fading: every frame
+  f.clock.advance(0.15);
+  s = f.frame();
+  CHECK(s.overlay.front().alpha == Approx(0.5f).margin(0.01f));
+  f.clock.advance(0.2);
+  f.engine->processPendingEvents();
+  CHECK_FALSE(f.engine->wantsContinuousRedraw());
+  CHECK(f.frame().overlay.size() == gizmoLines);  // gone
+
+  // Rotating shows it again.
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.pointer(PointerKind::LeftDrag, 840, 500, 40.0f, 0.0f);
+  CHECK(f.frame().overlay.size() > gizmoLines);
+}
+
+TEST_CASE("the axis gizmo turns with the view", "[overlay]") {
+  CameraState cam;
+  Viewport vp;
+  vp.widthPx = 1600;
+  vp.heightPx = 1000;
+  vp.backingScale = 2.0;
+  cam.yaw = degToRad(90.0);  // looking along +Y: X points right, Z up
+  cam.pitch = 0.0;
+  std::vector<OverlayLine> lines;
+  render::appendAxisGizmo(lines, cam, vp);
+  const double cx = vp.widthPx - (render::kAxisGizmoMarginPt + render::kAxisGizmoRadiusPt) * 2.0;
+  const double cy = vp.heightPx - (render::kAxisGizmoMarginPt + render::kAxisGizmoRadiusPt) * 2.0;
+  auto axis = [&](Color8 color) -> const OverlayLine* {
+    for (const OverlayLine& l : lines) {
+      if (l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.x0 == static_cast<float>(cx) &&
+          l.y0 == static_cast<float>(cy)) {
+        return &l;
+      }
+    }
+    return nullptr;
+  };
+  const OverlayLine* x = axis({236, 84, 84});
+  const OverlayLine* z = axis({92, 152, 255});
+  REQUIRE(x != nullptr);
+  REQUIRE(z != nullptr);
+  CHECK(x->x1 > x->x0 + 40.0f);                  // X to the right
+  CHECK(x->y1 == Approx(x->y0).margin(1e-3));
+  CHECK(z->y1 < z->y0 - 40.0f);                  // Z up (screen y grows downward)
+  CHECK(z->x1 == Approx(z->x0).margin(1e-3));
+}

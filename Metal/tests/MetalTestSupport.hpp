@@ -31,9 +31,10 @@ class OffscreenTarget {
  public:
   OffscreenTarget(MetalContext& context, uint32_t width, uint32_t height);
 
-  /// Renders the snapshot and waits for the GPU. Returns the GPU time in ms.
-  double render(const MetalRenderer& renderer, MetalAllocator& allocator, const RenderSceneSnapshot& snapshot,
-                Image* out);
+  /// Renders the snapshot (and its pick passes, when `picks` is given) and
+  /// waits for the GPU. Returns the GPU time in ms.
+  double render(MetalRenderer& renderer, MetalAllocator& allocator, const RenderSceneSnapshot& snapshot, Image* out,
+                std::vector<PickReadback>* picks = nullptr);
 
   uint32_t width() const noexcept { return width_; }
   uint32_t height() const noexcept { return height_; }
@@ -47,14 +48,19 @@ class OffscreenTarget {
   NS::SharedPtr<MTL::Buffer> readback_;
 };
 
-/// Fills viewport and camera matrices of a snapshot (no clouds).
+/// Fills viewport and camera matrices of a snapshot (no clouds). Points
+/// larger than 3 px are round, as the core decides.
 RenderSceneSnapshot makeSnapshot(const CameraState& camera, const Viewport& viewport, float pointSizePx);
 
-/// Adds a cloud drawn with the camera-relative transform (origin - eye in double).
+/// Adds a cloud drawn with the camera-relative transform (origin - eye in
+/// double), coloured by height.
 DrawCloud makeCloud(AllocationId positions, uint64_t count, Vec3d origin, const CameraState& camera,
                     float heightLowLocal, float heightHighLocal);
 
-/// Counts pixels that differ from the background colour.
-size_t countForeground(const Image& image, const BackgroundColor& background);
+/// True when the pixel differs from the background gradient at its row.
+bool isForeground(const Image& image, uint32_t x, uint32_t y, const Background& background);
+
+/// Counts pixels that differ from the background.
+size_t countForeground(const Image& image, const Background& background);
 
 }  // namespace pointloom::metal::test

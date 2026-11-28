@@ -1,0 +1,459 @@
+// Engine: camera commands, colour modes, the switch policy, animations and the
+// UI / render snapshots (SPEC 8.6 / 8.7).
+
+#include <algorithm>
+#include <cmath>
+
+#include "facade/EngineImpl.hpp"
+#include "pointloom/render/ColorTables.hpp"
+#include "render/Overlay.hpp"
+
+namespace pointloom {
+namespace {
+
+constexpr float kMinPointSizePt = 1.0f;
+constexpr float kMaxPointSizePt = 8.0f;
+constexpr double kCenterAnimationSeconds = 0.200;     // SPEC 8.7: ~200 ms ease
+constexpr double kPivotMarkerHoldSeconds = 1.0;       // SPEC 8.7: shown for 1 s, then fades
+constexpr double kHoldRotationRadiansPerSecond = degToRad(90.0);  // SPEC 8.5
+constexpr double kMaxAnimationStepSeconds = 0.100;    // a stalled frame does not jump
+constexpr size_t kLegendRampSamples = 32;
+
+double easeInOut(double u) noexcept {
+  u = std::clamp(u, 0.0, 1.0);
+  return u < 0.5 ? 4.0 * u * u * u : 1.0 - std::pow(-2.0 * u + 2.0, 3.0) / 2.0;
+}
+
+bool hasAttributeFor(ColorMode mode, const DisplayCloud& cloud) noexcept {
+  switch (mode) {
+    case ColorMode::Intensity: return cloud.intensity != 0;
+    case ColorMode::Rgb: return cloud.rgba != 0;
+    case ColorMode::Label: return cloud.label != 0;
+    case ColorMode::Height:
+    case ColorMode::ByCloud: return true;
+  }
+  return false;
+}
+
+/// The range the colour ramp spans, shared by every drawn cloud (SPEC 8.6).
+struct SharedRanges {
+  Bounds3d heights;  // only z is used: the union of the robust z ranges
+  double intensityLo = 0.0;
+  double intensityHi = 0.0;
+  bool intensityKnown = false;
+};
+
+SharedRanges sharedRanges(const std::vector<const DisplayCloud*>& clouds) {
+  SharedRanges r;
+  for (const DisplayCloud* c : clouds) {
+    r.heights.merge(c->stats.robustBounds);
+    if (c->intensity != 0 && c->stats.intensityLo && c->stats.intensityHi) {
+      if (!r.intensityKnown) {
+        r.intensityLo = *c->stats.intensityLo;
+        r.intensityHi = *c->stats.intensityHi;
+        r.intensityKnown = true;
+      } else {
+        r.intensityLo = std::min(r.intensityLo, *c->stats.intensityLo);
+        r.intensityHi = std::max(r.intensityHi, *c->stats.intensityHi);
+      }
+    }
+  }
+  return r;
+}
+
+}  // namespace
+
+// ---- Colour modes ---------------------------------------------------------------
+
+ColorMode Engine::Impl::colorModeFor(const DisplayCloud& cloud) const noexcept {
+  // SPEC 8.6: the preferred mode when the cloud has the attribute, else RGB
+  // when it has colours, else Height.
+  if (hasAttributeFor(preferredColorMode_, cloud)) return preferredColorMode_;
+  if (cloud.rgba != 0) return ColorMode::Rgb;
+  return ColorMode::Height;
+}
+
+void Engine::Impl::choosePreferredColorMode(ColorMode mode) {
+  preferredColorMode_ = mode;  // remembered even when this file lacks the attribute
+  if (displayed_ && !hasAttributeFor(mode, *displayed_)) {
+    switch (mode) {
+      case ColorMode::Intensity: raiseToast(ToastKind::NoIntensity); break;
+      case ColorMode::Rgb: raiseToast(ToastKind::NoColors); break;
+      case ColorMode::Label: raiseToast(ToastKind::NoLabels); break;
+      default: break;
+    }
+  }
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::setPointSize(float pointSizePt) {
+  if (!std::isfinite(pointSizePt)) return;
+  const float size = std::clamp(pointSizePt, kMinPointSizePt, kMaxPointSizePt);
+  if (size == pointSizePt_) return;
+  pointSizePt_ = size;
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::setSwitchPolicy(SwitchPolicy policy) {
+  if (policy == switchPolicy_) return;
+  switchPolicy_ = policy;
+  markUiChanged();
+}
+
+void Engine::Impl::setLabelPalette(LabelPalette palette) {
+  if (palette == labelPalette_) return;
+  labelPalette_ = palette;
+  markUiChanged();
+  requestRedraw();
+}
+
+std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
+  std::vector<const DisplayCloud*> clouds;
+  if (displayed_ && displayed_->state == DisplayCloud::State::Ready && displayed_->pointCount > 0) {
+    clouds.push_back(&*displayed_);
+  }
+  return clouds;
+}
+
+bool Engine::Impl::hasDrawnPoints() const noexcept {
+  return displayed_ && displayed_->state == DisplayCloud::State::Ready && displayed_->pointCount > 0;
+}
+
+// ---- Camera commands ---------------------------------------------------------------
+
+double Engine::Impl::activeRadius() const noexcept {
+  if (!displayed_) return 0.0;
+  return displayed_->stats.robustBounds.halfDiagonal();
+}
+
+double Engine::Impl::panFallbackDepth() const noexcept {
+  // SPEC 8.7: use the depth of the visible cloud's robust centre when the pivot
+  // is behind the camera. Single mode has one visible cloud.
+  if (displayed_ && !displayed_->stats.robustBounds.empty()) {
+    const double depth = dot(displayed_->stats.robustBounds.center() - camera_.eyeWorld, camera::forward(camera_));
+    if (depth > camera::kNearPlane) return depth;
+  }
+  return 10.0;
+}
+
+void Engine::Impl::fitActive(bool fullExtent) {
+  if (!displayed_) return;
+  settleCamera();
+  const Bounds3d& bounds = fullExtent ? displayed_->stats.sourceBounds : displayed_->stats.robustBounds;
+  if (!camera::fitBounds(camera_, viewport_, bounds, PivotSource::ActiveCenter)) {
+    raiseToast(ToastKind::NoPoints);
+    return;
+  }
+  showPivotMarker();
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::resetView() {
+  if (!displayed_) return;
+  settleCamera();
+  camera::resetOrientation(camera_, displayed_->stats.principalYaw, displayed_->stats.robustBounds);
+  fitActive(false);
+}
+
+void Engine::Impl::setPivot(Vec3d pivot, PivotSource source) {
+  camera::setPivotKeepView(camera_, pivot, source);  // the image does not move (SPEC 8.7)
+  showPivotMarker();
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::applySwitchCamera(SwitchCamera camera, bool hadPrevious, FileId previousFile,
+                                     const Bounds3d& previousBounds) {
+  const Bounds3d& next = displayed_->stats.robustBounds;
+  if (next.empty()) return;  // no valid points: camera and pivot stay
+  settleCamera();
+  if (firstInWorkspace_) {
+    resetView();
+    firstInWorkspace_ = false;
+    return;
+  }
+  if (hadPrevious && previousFile == displayed_->file) {
+    // The same file again (reloaded after it changed on disk): the view stays;
+    // a pivot the user chose stays too.
+    if (camera_.pivotSource == PivotSource::ActiveCenter || camera_.pivotSource == PivotSource::None) {
+      setPivot(next.center(), PivotSource::ActiveCenter);
+    }
+    return;
+  }
+
+  bool frame = false;
+  ToastKind toast = ToastKind::KeptView;
+  switch (camera) {
+    case SwitchCamera::Fit:
+      frame = true;
+      toast = ToastKind::Framed;
+      break;
+    case SwitchCamera::KeepView:
+      break;
+    case SwitchCamera::Policy:
+      switch (switchPolicy_) {
+        case SwitchPolicy::AlwaysFrame:
+          frame = true;
+          toast = ToastKind::Framed;
+          break;
+        case SwitchPolicy::KeepView:
+          break;
+        case SwitchPolicy::Smart: {
+          // Only the cloud that was actually on screen counts; files skipped
+          // while switching quickly were never shown (SPEC 8.7).
+          const Bounds3d shown = hadPrevious ? previousBounds : Bounds3d{};
+          switch (camera::smartFraming(camera_, viewport_, shown, next, smartThreshold_)) {
+            case camera::SwitchFraming::DifferentArea:
+              frame = true;
+              toast = ToastKind::FramedDifferentArea;
+              break;
+            case camera::SwitchFraming::OutOfView:
+              frame = true;
+              toast = ToastKind::FramedOutOfView;
+              break;
+            case camera::SwitchFraming::KeepView:
+              break;
+          }
+          break;
+        }
+      }
+      break;
+  }
+  if (frame) {
+    fitActive(false);
+  } else {
+    // Keeping the view: the pose stays, the pivot moves to the new cloud (SPEC 8.7).
+    setPivot(next.center(), PivotSource::ActiveCenter);
+  }
+  raiseToast(toast);
+}
+
+// ---- Animations and the pivot marker -------------------------------------------------
+
+void Engine::Impl::startCenterAnimation() {
+  centering_ = CenterAnimation{camera_.eyeWorld, camera::centeredEye(camera_, camera_.pivotWorld), now()};
+  requestRedraw();
+}
+
+void Engine::Impl::settleCamera() {
+  if (centering_) {
+    camera_.eyeWorld = centering_->to;
+    centering_.reset();
+  }
+}
+
+void Engine::Impl::advanceAnimations(double t) {
+  if (centering_) {
+    const double u = (t - centering_->startAt) / kCenterAnimationSeconds;
+    if (u >= 1.0) {
+      camera_.eyeWorld = centering_->to;
+      centering_.reset();
+    } else {
+      const double e = easeInOut(u);
+      camera_.eyeWorld = centering_->from + (centering_->to - centering_->from) * e;
+    }
+  }
+  if (hold_ && hold_->continuous && !deferred_) {
+    const double dt = std::clamp(t - hold_->lastAdvanceAt, 0.0, kMaxAnimationStepSeconds);
+    hold_->lastAdvanceAt = t;
+    const double direction = hold_->key == Key::Right ? -1.0 : 1.0;  // like dragging right / left
+    if (dt > 0.0) applyRotation(direction * kHoldRotationRadiansPerSecond * dt, 0.0);
+  }
+}
+
+void Engine::Impl::showPivotMarker() {
+  markerHoldUntil_ = now() + kPivotMarkerHoldSeconds;
+  markerFading_ = false;
+  timers_.schedule(TimerKind::PivotMarkerFade, markerHoldUntil_);
+  requestRedraw();
+}
+
+float Engine::Impl::pivotMarkerAlpha(double t) const noexcept {
+  if (t <= markerHoldUntil_) return 1.0f;
+  const double u = (t - markerHoldUntil_) / kPivotMarkerFadeSeconds;
+  return u >= 1.0 ? 0.0f : static_cast<float>(1.0 - u);
+}
+
+// ---- UI snapshot ----------------------------------------------------------------------
+
+UiSnapshot Engine::Impl::snapshot() const {
+  UiSnapshot s;
+  s.revision = uiRevision_;
+  s.rowsRevision = workspace_.revision();
+  s.workspaceKind = workspace_.kind();
+  if (workspace_.kind() == WorkspaceKind::Folder) {
+    s.workspaceName = workspace_.root().filename().string();
+    if (s.workspaceName.empty()) s.workspaceName = workspace_.root().string();
+  } else if (workspace_.kind() == WorkspaceKind::SingleFile && !workspace_.navigation().empty()) {
+    if (const workspace::FileEntry* e = workspace_.find(workspace_.navigation().front())) s.workspaceName = e->name;
+  }
+  s.totalFiles = static_cast<uint32_t>(workspace_.fileCount());
+  s.matchingFiles = static_cast<uint32_t>(workspace_.navigation().size());
+  s.scanning = walking_ || pendingHeaderReads_ > 0;
+  s.pointSizePt = pointSizePt_;
+  s.lastError = lastError_;
+  s.errorSerial = errorSerial_;
+  s.hasData = displayed_.has_value();
+  s.hudVisible = hudVisible_;
+  s.canBrowseEnclosingFolder = workspace_.kind() == WorkspaceKind::SingleFile;
+  s.switchPolicy = switchPolicy_;
+  s.labelPalette = labelPalette_;
+  s.pickingPivot = pickingPivot_;
+
+  HudInfo& hud = s.hud;
+  hud.selected = selected_;
+  hud.requested = requested_;
+  hud.displayed = displayed_ ? displayed_->file : 0;
+  if (const workspace::FileEntry* e = workspace_.find(hud.selected)) hud.selectedName = e->name;
+  if (const workspace::FileEntry* e = workspace_.find(hud.displayed)) hud.displayedName = e->name;
+  hud.index = workspace_.navigationIndex(selected_) + 1;
+  hud.total = static_cast<int32_t>(workspace_.navigation().size());
+  if (requested_ != 0 || syntheticLoading_) {
+    hud.status = LoadStatus::Loading;
+  } else if (selected_ != 0 && failedFile_ == selected_) {
+    hud.status = LoadStatus::Failed;
+    hud.failure = failure_;
+  } else if (cancelledStatus_) {
+    hud.status = LoadStatus::Cancelled;
+  } else if (displayed_ && displayed_->pointCount == 0) {
+    hud.status = LoadStatus::NoPoints;
+  }
+  hud.toast = toast_;
+  hud.pivotWorld = camera_.pivotWorld;
+  hud.pivotSource = camera_.pivotSource;
+
+  s.colorMode = preferredColorMode_;
+  if (displayed_) {
+    const DisplayCloud& cloud = *displayed_;
+    const CloudStats& st = cloud.stats;
+    hud.sourcePointCount = st.sourcePointCount;
+    hud.loadedPointCount = cloud.pointCount;
+    hud.extent = st.robustBounds.size();
+    hud.sourceQuantization = static_cast<float>(st.sourceQuantization);
+
+    s.colorMode = colorModeFor(cloud);
+    s.hasIntensity = cloud.intensity != 0;
+    s.hasColors = cloud.rgba != 0;
+    s.hasLabels = cloud.label != 0;
+
+    // Legend: the active cloud's mode over the range shared by every drawn cloud.
+    LegendInfo& legend = s.legend;
+    legend.mode = s.colorMode;
+    std::vector<const DisplayCloud*> drawn = drawnClouds();
+    if (drawn.empty()) drawn.push_back(&cloud);
+    const SharedRanges ranges = sharedRanges(drawn);
+    if (legend.mode == ColorMode::Height && !ranges.heights.empty()) {
+      legend.available = true;
+      legend.low = ranges.heights.min.z;
+      legend.high = ranges.heights.max.z;
+      legend.ramp = color::rampSamples(color::heightRamp(), kLegendRampSamples);
+    } else if (legend.mode == ColorMode::Intensity && ranges.intensityKnown) {
+      legend.available = true;
+      legend.low = ranges.intensityLo;
+      legend.high = ranges.intensityHi;
+      legend.ramp = color::rampSamples(color::intensityRamp(), kLegendRampSamples);
+    } else if (legend.mode == ColorMode::Label) {
+      legend.classes.reserve(st.labelCounts.size());
+      for (const LabelCount& c : st.labelCounts) {
+        legend.classes.push_back(LegendClass{c.value, c.points, color::labelColor(labelPalette_, c.value)});
+      }
+      legend.untrackedLabelPoints = st.untrackedLabelPoints;
+    }
+
+    s.inspector.origin = st.origin;
+    s.inspector.sourceBoundsMin = st.sourceBounds.min;
+    s.inspector.sourceBoundsMax = st.sourceBounds.max;
+    s.inspector.robustBoundsMin = st.robustBounds.min;
+    s.inspector.robustBoundsMax = st.robustBounds.max;
+    s.inspector.maxLocalMagnitude = static_cast<float>(st.maxLocalMagnitude);
+    s.inspector.generateMs = cloud.generateMs;
+  }
+  uint64_t inUse = 0;
+  for (const auto& [id, bytes] : liveAllocations_) inUse += bytes;
+  for (const auto& [id, bytes] : releasingAllocations_) inUse += bytes;
+  s.perf.memoryInUseBytes = inUse;
+  s.perf.memoryBudgetBytes = memoryBudgetBytes_;
+  s.perf.lastFramePoints = lastFramePoints_;
+  s.perf.lastLoadMs = lastLoadMs_;
+  s.perf.lastDecodeMs = lastDecodeMs_;
+  return s;
+}
+
+// ---- Render snapshot -------------------------------------------------------------------
+
+RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
+  const double t = now();
+  advanceAnimations(t);
+
+  RenderSceneSnapshot snap;
+  snap.frameId = ++frameId_;
+  snap.viewportWidthPx = static_cast<uint32_t>(viewport_.widthPx);
+  snap.viewportHeightPx = static_cast<uint32_t>(viewport_.heightPx);
+  snap.backingScale = static_cast<float>(viewport_.backingScale);
+  snap.pointSizePx = static_cast<float>(pointSizePt_ * viewport_.backingScale);
+  snap.roundPoints = snap.pointSizePx > kRoundPointMinPx;
+  snap.labelPalette = labelPalette_;
+  snap.interacting = interacting_;
+  snap.viewRotation = toColumnMajor(camera::viewRotation(camera_));
+  snap.projection = toColumnMajor(camera::projection(camera_, viewport_));
+  lastFramePoints_ = 0;
+  if (!viewport_.valid()) return snap;
+
+  const std::vector<const DisplayCloud*> drawn = drawnClouds();
+  const SharedRanges ranges = sharedRanges(drawn);
+  const bool dimmed = requested_ != 0 || syntheticLoading_;  // ADR-010: the old cloud stays, dimmed
+  uint64_t nextPickId = 1;
+  for (const DisplayCloud* c : drawn) {
+    const CloudStats& st = c->stats;
+    DrawCloud cloud;
+    cloud.positions = c->positions;
+    cloud.intensity = c->intensity;
+    cloud.rgba = c->rgba;
+    cloud.label = c->label;
+    cloud.pointCount = c->pointCount;  // the point budget (M4) will draw a prefix while interacting
+    cloud.pickPointCount = c->pointCount;
+    // Camera-relative transform (SPEC 8.6): subtract in double, then convert.
+    const Vec3d offset = st.origin - camera_.eyeWorld;
+    cloud.originRel[0] = static_cast<float>(offset.x);
+    cloud.originRel[1] = static_cast<float>(offset.y);
+    cloud.originRel[2] = static_cast<float>(offset.z);
+    cloud.colorMode = colorModeFor(*c);
+    if (!ranges.heights.empty()) {
+      cloud.heightLowLocal = static_cast<float>(ranges.heights.min.z - st.origin.z);
+      cloud.heightHighLocal = static_cast<float>(ranges.heights.max.z - st.origin.z);
+    }
+    if (!(cloud.heightHighLocal > cloud.heightLowLocal)) cloud.heightHighLocal = cloud.heightLowLocal + 1.0f;
+    if (ranges.intensityKnown) {
+      cloud.intensityLow = static_cast<float>(ranges.intensityLo);
+      cloud.intensityHigh = static_cast<float>(ranges.intensityHi);
+    }
+    if (!(cloud.intensityHigh > cloud.intensityLow)) cloud.intensityHigh = cloud.intensityLow + 1.0f;
+    cloud.solidColor = color::cloudColor(c->file);
+    cloud.dimmed = dimmed;
+    // Global pick ids: one contiguous range per cloud, 0 means "no hit" (SPEC 7.3).
+    if (nextPickId + cloud.pickPointCount > uint64_t{0xFFFFFFFFu}) {
+      cloud.pickPointCount = 0;  // out of ids: this cloud cannot be picked
+    }
+    cloud.pickIdBase = static_cast<uint32_t>(nextPickId);
+    nextPickId += cloud.pickPointCount;
+    snap.clouds.push_back(cloud);
+    lastFramePoints_ += cloud.pointCount;
+  }
+
+  // Overlays: the pivot marker (SPEC 8.7) and the axis gizmo (SPEC 8.6).
+  if (!snap.clouds.empty()) {
+    const float alpha = pivotMarkerAlpha(t);
+    if (alpha > 0.0f && camera::isInFrustum(camera_, viewport_, camera_.pivotWorld)) {
+      const ScreenPoint p = camera::project(camera_, viewport_, camera_.pivotWorld);
+      render::appendPivotMarker(snap.overlay, p.x, p.y, viewport_.backingScale, alpha);
+    }
+    render::appendAxisGizmo(snap.overlay, camera_, viewport_);
+  }
+  submitPick(snap);
+  return snap;
+}
+
+}  // namespace pointloom

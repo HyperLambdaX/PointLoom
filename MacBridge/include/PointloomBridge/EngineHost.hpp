@@ -43,6 +43,9 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   void selectFile(pointloom::FileId id, bool fitActive) noexcept;
   std::vector<pointloom::FileRow> fileRows() const noexcept;
   void perform(pointloom::Action action) noexcept;
+  void setPointSize(float pointSizePt) noexcept;
+  void setSwitchPolicy(pointloom::SwitchPolicy policy) noexcept;
+  void setLabelPalette(pointloom::LabelPalette palette) noexcept;
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;
   bool handleKey(const pointloom::KeyEvent& event, pointloom::Focus focus) noexcept;

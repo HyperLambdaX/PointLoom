@@ -128,6 +128,8 @@ struct PointerEvent {
 
 enum class DisplayMode : uint8_t { Single, Overlay };
 enum class ColorMode : uint8_t { Height, Intensity, Rgb, Label, ByCloud };
+/// Colours for ColorMode::Label: a fixed categorical palette, or the ASPRS classes.
+enum class LabelPalette : uint8_t { Categorical, Asprs };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
 enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
 enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
@@ -159,11 +161,17 @@ enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPo
 
 enum class ToastKind : uint8_t {
   None,
-  KeptView,
-  Framed,
-  NoPointHere,
+  KeptView,             // a file switch kept the view
+  Framed,               // a file switch framed the new cloud (Always Frame, double-click)
+  FramedDifferentArea,  // Smart: the new cloud is in a different area
+  FramedOutOfView,      // Smart: the new cloud was outside the view
+  NoPointHere,          // a pick found no point
+  PivotSet,             // a pick set the pivot; HudInfo::pivotWorld holds the point
   FileReloaded,
   NoPoints,
+  NoIntensity,          // the chosen colour mode needs an attribute this file lacks
+  NoColors,
+  NoLabels,
 };
 
 /// A short-lived notice. `serial` changes every time a toast is raised, so the
@@ -206,16 +214,33 @@ struct HudInfo {
   LoadStatus status = LoadStatus::Idle;
   FileError failure = FileError::None;  // why `selected` failed (status == Failed)
   Toast toast;
-  bool showPivot = false;
-  Vec3d pivotWorld;
+  Vec3d pivotWorld;  // display-reconstructed coordinates (origin + local), metres
   PivotSource pivotSource = PivotSource::None;
 };
 
+/// One label value of the active cloud and how many of its points carry it.
+struct LegendClass {
+  uint32_t value = 0;
+  uint64_t points = 0;
+  Color8 color;
+};
+
+/// Colour legend data (SPEC 8.6 / 9.4). The App draws it; the ramp and the
+/// palettes are defined only in the core.
 struct LegendInfo {
-  ColorMode mode = ColorMode::Height;
+  ColorMode mode = ColorMode::Height;  // the active cloud's mode
+  /// Height / Intensity: a colour bar with `ramp` from `low` to `high`. The
+  /// range is shared by every cloud drawn (SPEC 8.6), so one bar fits all.
   bool available = false;
-  double low = 0.0;  // value at the low end of the color ramp (world units)
-  double high = 0.0;
+  double low = 0.0;   // Height: robust z in metres; Intensity: the 2% quantile
+  double high = 0.0;  // Height: robust z in metres; Intensity: the 98% quantile
+  std::vector<Color8> ramp;  // evenly spaced samples, low to high
+  /// Label: every label value of the active cloud with its point count,
+  /// ascending (counted over all points while decoding).
+  std::vector<LegendClass> classes;
+  /// Points whose label value was not counted individually (too many
+  /// distinct values); they are not part of `classes`.
+  uint64_t untrackedLabelPoints = 0;
 };
 
 struct InspectorInfo {
@@ -245,7 +270,15 @@ struct UiSnapshot {
   uint32_t matchingFiles = 0; // files matching the search (the navigation list)
   bool scanning = false;      // listing or header reads still running
   DisplayMode mode = DisplayMode::Single;
+  /// The colour mode the active cloud is drawn with (SPEC 8.6: the preferred
+  /// mode when the cloud has the attribute, else RGB when it has colours,
+  /// else Height).
   ColorMode colorMode = ColorMode::Height;
+  /// Attributes of the active cloud; modes that need a missing one are greyed out.
+  bool hasIntensity = false;
+  bool hasColors = false;
+  bool hasLabels = false;
+  LabelPalette labelPalette = LabelPalette::Categorical;
   SwitchPolicy switchPolicy = SwitchPolicy::Smart;
   HudInfo hud;
   LegendInfo legend;
@@ -289,6 +322,11 @@ class Engine {
 
   // Commands
   void perform(Action action) noexcept;
+  /// Point size in points, clamped to 1-8 (the toolbar's size menu).
+  void setPointSize(float pointSizePt) noexcept;
+  /// Camera policy for file switches in single mode (SPEC 8.7, ADR-008).
+  void setSwitchPolicy(SwitchPolicy policy) noexcept;
+  void setLabelPalette(LabelPalette palette) noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;

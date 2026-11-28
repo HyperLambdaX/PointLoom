@@ -10,7 +10,7 @@ Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcode
 
 ## 常用命令
 
-以下命令在 M2 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+以下命令在 M3 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
 
 ```sh
 # 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
@@ -27,6 +27,7 @@ build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链
 build/Core/cloudinfo --scan "$CLOUD_SAMPLE_DIR" --next   # 用 Engine 打开文件夹：扫描文件头、第一个和下一个文件就绪的耗时
 build/Core/pcdgen /tmp/big.pcd 10000000 binary xyzi   # 生成大的合成 PCD 测性能（只在测试构建里有；文件不要提交）
 build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）
+build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时
 
 # 只构建核心（不带 Metal）
 cmake -S Core -B build-core-only
@@ -97,3 +98,5 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 - `third_party/` 中 fast_float、Catch2、liblzf、metal-cpp 的版本：fast_float v8.3.3、Catch2 v3.16.1（amalgamated）、liblzf 3.6、metal-cpp `release/metal-cpp_macOS26.4_iOS26.4`（详见 `Core/third_party/README.md`、`Metal/third_party/README.md`）。
 - 打开文件对话框由谁发起：App 直接弹出 `NSOpenPanel`。菜单、Open Recent、拖放和 Dock 都由 App 拿到路径后调用 `openFolder` / `openFile`；核心返回 `OpenResult`，打开成功（Opened）后 App 才加入 Open Recent。Browse Enclosing Folder 和 Reload Folder 是核心的 Action（ADR-022）。
 - 实测性能数据记录在 `docs/perf.md`。
+- SwiftUI 视图的存储属性里不要放核心的 C++ 结构体（`UiSnapshot`、`LegendInfo` 等含 `std::string` / `std::vector` 的类型）：SwiftUI 比较视图输入时会遍历它们的内存布局，M3 时 Xcode 预览因此崩溃。视图里存 `EngineModel` 引用（在 `body` 里读 `model.snapshot`），或者先转换成 Swift 值（比如 `LegendView.Data`、`ColorModeControl.State`）。
+- 色带和调色板只在核心的 `pointloom/render/ColorTables.hpp` 里定义；Height 用的 Turbo 色表在 `Core/third_party/turbo/`（Apache-2.0）。

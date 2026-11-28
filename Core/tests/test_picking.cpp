@@ -1,0 +1,387 @@
+// Picking the pivot (SPEC 7.3 / 8.7, SPEC 10 "拾取转动中心"). The GPU's ID
+// pass is played by the CPU reference picker, so the whole protocol runs:
+// request in the frame, readback through deliverPickReadback(), validation on
+// the main thread.
+
+#include <catch_amalgamated.hpp>
+
+#include <cmath>
+
+#include "render/PickSelection.hpp"
+#include "support/ViewFixture.hpp"
+
+using namespace pointloom;
+using namespace pointloom::test;
+using Catch::Approx;
+
+namespace {
+
+constexpr Vec3d kHere{500000.0, 3500000.0, 40.0};
+constexpr uint32_t kAlt = static_cast<uint32_t>(Modifier::Alt);
+
+/// 21 x 11 points, 1 m apart, shown with Reset View.
+struct PickFixture : ViewFixture {
+  std::vector<TestPoint> points;
+  explicit PickFixture(Vec3d center = kHere, double spacing = 1.0, int columns = 21, int rows = 11) {
+    points = gridCloud(center, columns, rows, spacing);
+    writeTestCloud(file("a.pcd"), points);
+    writeTestCloud(file("b.pcd"), gridCloud(center + Vec3d{2.0, 0.0, 0.0}, columns, rows, spacing));
+    openFolder();
+    settleTimers();
+  }
+  Vec3d point(int column, int row) const { return points[static_cast<size_t>(row * 21 + column)].xyz; }
+};
+
+void requireSameView(const RenderSceneSnapshot& a, const RenderSceneSnapshot& b) {
+  for (int i = 0; i < 16; ++i) {
+    REQUIRE(a.viewRotation.m[i] == b.viewRotation.m[i]);
+    REQUIRE(a.projection.m[i] == b.projection.m[i]);
+  }
+  REQUIRE(a.clouds.size() == b.clouds.size());
+  for (size_t c = 0; c < a.clouds.size(); ++c) {
+    for (int k = 0; k < 3; ++k) REQUIRE(a.clouds[c].originRel[k] == b.clouds[c].originRel[k]);
+  }
+}
+
+void requireNear(Vec3d a, Vec3d b, double eps) {
+  REQUIRE(a.x == Approx(b.x).margin(eps));
+  REQUIRE(a.y == Approx(b.y).margin(eps));
+  REQUIRE(a.z == Approx(b.z).margin(eps));
+}
+
+}  // namespace
+
+// ---- The selection rule ------------------------------------------------------------------
+
+TEST_CASE("the hit nearest to the target wins; ties go to the nearer point", "[pick]") {
+  // 5 x 5 window at (10, 20); target (12, 22) is its centre.
+  std::vector<uint32_t> ids(25, 0);
+  auto at = [&](int x, int y) -> uint32_t& { return ids[static_cast<size_t>((y - 20) * 5 + (x - 10))]; };
+  auto depth = [](uint32_t id) { return id == 7 ? 5.0 : 9.0; };  // id 7 is nearer the camera
+  CHECK_FALSE(render::selectPickHit(ids, 10, 20, 5, 5, 12, 22, depth).has_value());
+
+  at(10, 20) = 3;  // a corner: distance^2 8
+  auto hit = render::selectPickHit(ids, 10, 20, 5, 5, 12, 22, depth);
+  REQUIRE(hit);
+  CHECK(hit->id == 3);
+  at(13, 22) = 4;  // distance^2 1
+  hit = render::selectPickHit(ids, 10, 20, 5, 5, 12, 22, depth);
+  CHECK(hit->id == 4);
+  at(12, 21) = 7;  // also distance^2 1, but nearer to the camera
+  hit = render::selectPickHit(ids, 10, 20, 5, 5, 12, 22, depth);
+  CHECK(hit->id == 7);
+  CHECK(hit->xPx == 12);
+  CHECK(hit->yPx == 21);
+  at(12, 22) = 9;  // the target pixel itself
+  CHECK(render::selectPickHit(ids, 10, 20, 5, 5, 12, 22, depth)->id == 9);
+}
+
+// ---- P mode ------------------------------------------------------------------------------------
+
+TEST_CASE("P, then a click on a point: the pivot moves there and the view does not jump", "[pick][engine]") {
+  PickFixture f;
+  CHECK(f.key(Key::P));
+  CHECK(f.snap().pickingPivot);  // the App shows a crosshair
+  const RenderSceneSnapshot before = f.frame();
+  const FileId active = f.snap().hud.selected;
+
+  const Vec3d target = f.point(15, 7);
+  const ScreenPoint s = f.project(target);
+  f.click(s.x, s.y);
+  CHECK(f.impl().pickPending());
+  CHECK(f.cam().pivotWorld.x != target.x);  // nothing changes before the GPU answers
+
+  f.frame();  // the pick is rendered with this frame and answered
+  CHECK(f.picksAnswered == 1);
+  requireNear(f.cam().pivotWorld, target, 1e-4);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+  CHECK_FALSE(f.snap().pickingPivot);  // leaves the mode
+  CHECK(f.snap().hud.toast.kind == ToastKind::PivotSet);
+  requireNear(f.snap().hud.pivotWorld, target, 1e-4);
+  CHECK(f.snap().hud.selected == active);  // picking never changes the active cloud
+  requireSameView(before, f.frame());      // acceptance: the image does not move
+}
+
+TEST_CASE("a click on empty space says so and stays in P mode; P again or Esc leaves", "[pick][engine]") {
+  PickFixture f;
+  const Vec3d pivot = f.cam().pivotWorld;
+  CHECK(f.key(Key::P));
+  f.click(5, 5);  // the top-left corner shows no point
+  f.frame();
+  CHECK(f.snap().hud.toast.kind == ToastKind::NoPointHere);
+  CHECK(f.snap().pickingPivot);
+  CHECK(f.cam().pivotWorld.x == pivot.x);
+
+  // A drag still rotates, and the mode stays on.
+  const double yaw = f.cam().yaw;
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.pointer(PointerKind::LeftDrag, 830, 500, 30.0f, 0.0f);
+  f.pointer(PointerKind::LeftUp, 830, 500);
+  CHECK(f.cam().yaw != yaw);
+  CHECK(f.snap().pickingPivot);
+  CHECK_FALSE(f.impl().pickPending());
+
+  CHECK(f.key(Key::P));
+  CHECK_FALSE(f.snap().pickingPivot);
+  CHECK(f.key(Key::P));
+  CHECK(f.key(Key::Escape));
+  CHECK_FALSE(f.snap().pickingPivot);
+  CHECK_FALSE(f.key(Key::Escape));  // nothing left to cancel: the key passes through
+}
+
+TEST_CASE("⌥-click centres the picked point over 200 ms, keeping distance and angle", "[pick][engine]") {
+  PickFixture f;
+  CHECK(f.key(Key::P));
+  const Vec3d target = f.point(18, 2);
+  const ScreenPoint s = f.project(target);
+  const double distance = length(target - f.cam().eyeWorld);
+  const double yaw = f.cam().yaw, pitch = f.cam().pitch;
+  f.click(s.x, s.y, kAlt);
+  f.frame();
+  requireNear(f.cam().pivotWorld, target, 1e-4);
+  CHECK(f.engine->wantsContinuousRedraw());  // animating
+  f.clock.advance(0.1);
+  f.frame();
+  const ScreenPoint halfway = f.project(target);
+  CHECK(std::fabs(halfway.x - 800.0) < std::fabs(s.x - 800.0));
+  f.clock.advance(0.15);
+  f.frame();
+  const ScreenPoint done = f.project(target);
+  CHECK(done.x == Approx(800.0).margin(1e-6));
+  CHECK(done.y == Approx(500.0).margin(1e-6));
+  CHECK(length(target - f.cam().eyeWorld) == Approx(distance));
+  CHECK(f.cam().yaw == yaw);
+  CHECK(f.cam().pitch == pitch);
+}
+
+TEST_CASE("⇧P takes the point at the screen centre; a double-click picks like P + click", "[pick][engine]") {
+  PickFixture f;
+  // Reset View put the cloud centre, a grid point, at the screen centre.
+  CHECK(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Shift)));
+  const RenderSceneSnapshot before = f.frame();
+  requireNear(f.cam().pivotWorld, f.point(10, 5), 1e-4);
+  CHECK(f.cam().pivotSource == PivotSource::ScreenCenter);
+  CHECK(f.snap().hud.toast.kind == ToastKind::PivotSet);
+  requireSameView(before, f.frame());
+
+  const Vec3d target = f.point(3, 8);
+  const ScreenPoint s = f.project(target);
+  f.click(s.x, s.y, 0, 1);
+  f.click(s.x, s.y, 0, 2);
+  f.frame();
+  requireNear(f.cam().pivotWorld, target, 1e-4);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+  CHECK_FALSE(f.snap().pickingPivot);
+
+  // ⌥ + double-click centres too.
+  const Vec3d other = f.point(19, 1);
+  const ScreenPoint o = f.project(other);
+  f.click(o.x, o.y, kAlt, 1);
+  f.click(o.x, o.y, kAlt, 2);
+  f.frame();
+  f.clock.advance(0.3);
+  f.frame();
+  CHECK(f.project(other).x == Approx(800.0).margin(1e-6));
+}
+
+TEST_CASE("after a pan the picked point is still the pivot (SPEC 11 M3)", "[pick][engine]") {
+  PickFixture f;
+  CHECK(f.key(Key::P));
+  const Vec3d target = f.point(16, 3);
+  const ScreenPoint s = f.project(target);
+  f.click(s.x, s.y);
+  f.frame();
+  requireNear(f.cam().pivotWorld, target, 1e-4);
+  const Vec3d picked = f.cam().pivotWorld;
+
+  f.pointer(PointerKind::RightDown, 800, 500);
+  f.pointer(PointerKind::RightDrag, 900, 450, 100.0f, -50.0f);
+  f.pointer(PointerKind::RightUp, 900, 450);
+  CHECK(f.cam().pivotWorld.x == picked.x);
+  CHECK(f.cam().pivotWorld.y == picked.y);
+  CHECK(f.cam().pivotWorld.z == picked.z);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+
+  // Rotating turns around it: its screen position stays.
+  const ScreenPoint onScreen = f.project(picked);
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.pointer(PointerKind::LeftDrag, 860, 520, 60.0f, 20.0f);
+  f.pointer(PointerKind::LeftUp, 860, 520);
+  CHECK(f.cam().pivotWorld.x == picked.x);
+  const ScreenPoint after = f.project(picked);
+  CHECK(after.x == Approx(onScreen.x).margin(1e-6));
+  CHECK(after.y == Approx(onScreen.y).margin(1e-6));
+}
+
+TEST_CASE("an old pick never changes a newer view", "[pick][engine]") {
+  PickFixture f;
+  const Vec3d target = f.point(15, 7);
+
+  SECTION("switching files after the pick was sent") {
+    CHECK(f.key(Key::P));
+    const ScreenPoint s = f.project(target);
+    f.click(s.x, s.y);
+    const RenderSceneSnapshot sent = f.frame(/*answerPicks=*/false);
+    REQUIRE(sent.picks.size() == 1);
+    f.clock.advance(1.0);
+    REQUIRE(f.key(Key::Down, true, 0, Focus::List));  // to b.pcd
+    f.pump();
+    const Vec3d pivot = f.cam().pivotWorld;
+    deliverPickReadback(*f.engine, renderPickWindow(sent, sent.picks[0], [&](AllocationId id) {
+                          return static_cast<const PackedPosition*>(f.heap.data(id));
+                        }));
+    f.engine->processPendingEvents();
+    CHECK(f.cam().pivotWorld.x == pivot.x);
+    CHECK(f.snap().hud.toast.kind != ToastKind::PivotSet);
+  }
+  SECTION("a result for another request") {
+    CHECK(f.key(Key::P));
+    const ScreenPoint s = f.project(target);
+    f.click(s.x, s.y);
+    const RenderSceneSnapshot sent = f.frame(false);
+    PickReadback wrong = renderPickWindow(sent, sent.picks[0], [&](AllocationId id) {
+      return static_cast<const PackedPosition*>(f.heap.data(id));
+    });
+    ++wrong.pickRequestId;
+    deliverPickReadback(*f.engine, wrong);
+    f.engine->processPendingEvents();
+    CHECK(f.impl().pickPending());  // still waiting for its own answer
+    CHECK(f.cam().pivotSource != PivotSource::Picked);
+  }
+  SECTION("Esc cancels a load: a pick of that view is dropped") {
+    CHECK(f.key(Key::P));
+    const ScreenPoint s = f.project(target);
+    f.click(s.x, s.y);
+    const RenderSceneSnapshot sent = f.frame(false);
+    f.clock.advance(1.0);
+    REQUIRE(f.key(Key::Down, true, 0, Focus::List));  // b starts loading
+    CHECK_FALSE(f.impl().pickPending());              // the switch dropped the pick
+  }
+  SECTION("no answer at all: the pick is given up, P mode stays") {
+    CHECK(f.key(Key::P));
+    const ScreenPoint s = f.project(target);
+    f.click(s.x, s.y);
+    f.frame(false);
+    f.clock.advance(1.01);
+    f.engine->processPendingEvents();
+    CHECK_FALSE(f.impl().pickPending());
+    CHECK(f.snap().pickingPivot);
+  }
+}
+
+TEST_CASE("the pick pass draws every loaded point with the frame's point size", "[pick][engine]") {
+  PickFixture f;
+  CHECK(f.key(Key::P));
+  f.click(800, 500);
+  const RenderSceneSnapshot s = f.frame(false);
+  REQUIRE(s.picks.size() == 1);
+  CHECK(s.picks[0].windowPx == 15);
+  REQUIRE(s.clouds.size() == 1);
+  CHECK(s.clouds[0].pickPointCount == f.impl().displayedCloud()->pointCount);
+  CHECK(s.clouds[0].pickIdBase == 1);
+  CHECK(s.picks[0].viewRequestId == f.impl().viewRequestId());
+}
+
+TEST_CASE("picking at 1e7 restores the point's coordinates in double", "[pick][engine][precision]") {
+  PickFixture f(Vec3d{1e7, 1e7, 50.0});
+  CHECK(f.key(Key::P));
+  const Vec3d target = f.point(14, 9);
+  const ScreenPoint s = f.project(target);
+  f.click(s.x, s.y);
+  f.frame();
+  requireNear(f.cam().pivotWorld, target, 1e-5);  // origin (double) + local (float, |local| < 11 m)
+}
+
+// ---- Automatic pick when the pivot is off screen -------------------------------------------
+
+TEST_CASE("a rotation that starts with the pivot off screen picks the screen centre first", "[pick][engine][auto]") {
+  PickFixture f;
+  const Vec3d centrePoint = f.point(10, 5);  // at the screen centre after Reset View
+  // Put the pivot behind the camera (as a long pan could).
+  CameraState& cam = f.impl().mutableCamera();
+  cam.pivotWorld = cam.eyeWorld - camera::forward(cam) * 30.0;
+  const CameraState before = f.cam();
+
+  SECTION("mouse drag: the motion waits for the pick, then turns around the new pivot") {
+    f.pointer(PointerKind::LeftDown, 800, 500);
+    CHECK(f.impl().awaitingAutoPick());
+    f.pointer(PointerKind::LeftDrag, 840, 500, 40.0f, 0.0f);
+    CHECK(f.cam().yaw == before.yaw);  // held back
+    f.frame();
+    CHECK_FALSE(f.impl().awaitingAutoPick());
+    requireNear(f.cam().pivotWorld, centrePoint, 1e-4);
+    CHECK(f.cam().pivotSource == PivotSource::ScreenCenter);
+    CHECK(f.cam().yaw != before.yaw);  // the drag was applied after the pick
+    const ScreenPoint p = f.project(centrePoint);
+    CHECK(p.x == Approx(800.0).margin(1.0));
+    CHECK(p.y == Approx(500.0).margin(1.0));
+  }
+  SECTION("wheel zoom: one pick per gesture, zoom towards the picked point") {
+    f.scroll(1.0f);  // zoom in one line
+    CHECK(f.impl().awaitingAutoPick());
+    f.scroll(1.0f);
+    f.frame();
+    requireNear(f.cam().pivotWorld, centrePoint, 1e-4);
+    const double d = length(centrePoint - f.cam().eyeWorld);
+    CHECK(d == Approx(length(centrePoint - before.eyeWorld) * std::exp(-2.0 * 0.12)).epsilon(1e-9));
+    // The next scroll within 150 ms continues the gesture without a new pick.
+    f.clock.advance(0.1);
+    f.scroll(1.0f);
+    CHECK_FALSE(f.impl().pickPending());
+  }
+  SECTION("← too") {
+    CHECK(f.key(Key::Left));
+    CHECK(f.impl().awaitingAutoPick());
+    f.frame();
+    requireNear(f.cam().pivotWorld, centrePoint, 1e-4);
+    CHECK(std::remainder(f.cam().yaw - before.yaw, 2.0 * kPi) == Approx(degToRad(5.0)));
+    CHECK(f.key(Key::Left, false));
+  }
+  SECTION("panning does not pick") {
+    f.pointer(PointerKind::RightDown, 800, 500);
+    f.pointer(PointerKind::RightDrag, 850, 500, 50.0f, 0.0f);
+    CHECK_FALSE(f.impl().pickPending());
+  }
+  SECTION("no answer within 250 ms: fall back and go on") {
+    f.pointer(PointerKind::LeftDown, 800, 500);
+    f.pointer(PointerKind::LeftDrag, 840, 500, 40.0f, 0.0f);
+    f.clock.advance(0.26);
+    f.engine->processPendingEvents();
+    CHECK_FALSE(f.impl().awaitingAutoPick());
+    CHECK(f.cam().yaw != before.yaw);
+  }
+}
+
+TEST_CASE("with the pivot on screen nothing is picked", "[pick][engine][auto]") {
+  PickFixture f;
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.scroll(-1.0f);
+  CHECK(f.key(Key::Right));
+  CHECK_FALSE(f.impl().pickPending());
+  CHECK_FALSE(f.impl().awaitingAutoPick());
+}
+
+TEST_CASE("no point at the screen centre: the fallback distance (SPEC 8.7 levels 3-4)", "[pick][engine][auto]") {
+  // 10 x 10 points 10 m apart: nothing at the centre of the screen.
+  PickFixture f(kHere, 10.0, 10, 10);
+  const Vec3d centre = f.impl().displayedCloud()->stats.robustBounds.center();
+
+  SECTION("level 3: the visible cloud's robust centre sets the distance") {
+    CameraState& cam = f.impl().mutableCamera();
+    cam.pivotWorld = cam.eyeWorld - camera::forward(cam) * 1.0e6;  // far behind: not a usable distance
+    f.pointer(PointerKind::LeftDown, 800, 500);
+    f.frame();
+    const double expected = length(centre - f.cam().eyeWorld);
+    CHECK(length(f.cam().pivotWorld - f.cam().eyeWorld) == Approx(expected));
+    const ScreenPoint p = f.project(f.cam().pivotWorld);
+    CHECK(p.x == Approx(800.0).margin(1e-6));
+  }
+  SECTION("level 4: no cloud in view, the old pivot's distance") {
+    CameraState& cam = f.impl().mutableCamera();
+    cam.yaw += kPi;  // look away from the cloud; the pivot (its centre) is now behind
+    const double oldDistance = length(cam.pivotWorld - cam.eyeWorld);
+    f.pointer(PointerKind::LeftDown, 800, 500);
+    f.frame();
+    CHECK(length(f.cam().pivotWorld - f.cam().eyeWorld) == Approx(oldDistance));
+  }
+}

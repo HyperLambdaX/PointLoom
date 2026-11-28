@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "pointloom/data/Bounds.hpp"
 
@@ -15,6 +16,12 @@ namespace pointloom {
 inline constexpr double kLargeLocalMagnitudeMetres = 50000.0;
 /// From this source quantization on, the Inspector and HUD show a hint.
 inline constexpr double kCoarseQuantizationMetres = 0.01;
+
+/// Points carrying one label value (see LabelHistogram).
+struct LabelCount {
+  uint32_t value = 0;
+  uint64_t points = 0;
+};
 
 struct CloudStats {
   Vec3d origin;             // world coordinates of local (0, 0, 0)
@@ -33,6 +40,11 @@ struct CloudStats {
   uint64_t sourcePointCount = 0;  // records in the source
   uint64_t validPointCount = 0;   // records with finite x, y, z
   uint64_t loadedPointCount = 0;  // points in the display buffers
+  /// Label values of the valid points with exact counts over every point
+  /// (not a sample), ascending; empty without a label field.
+  std::vector<LabelCount> labelCounts;
+  /// Valid points whose label value was not tracked (too many distinct values).
+  uint64_t untrackedLabelPoints = 0;
 
   bool coarseQuantization() const noexcept { return sourceQuantization >= kCoarseQuantizationMetres; }
   bool largeLocalMagnitude() const noexcept { return maxLocalMagnitude > kLargeLocalMagnitudeMetres; }

@@ -18,7 +18,7 @@ struct ContentView: View {
                 // background under the toolbar made the title unreadable in the
                 // light appearance and let the toolbar cover the HUD.
                 if model.hasMetal {
-                    ViewportView(model: model)
+                    ViewportView(model: model, pickingPivot: model.snapshot.pickingPivot)
                 } else {
                     Color(red: 0.086, green: 0.094, blue: 0.114)
                     Text(model.engineAvailable ? "Metal is not available on this Mac" : "The engine could not be started")
@@ -29,7 +29,7 @@ struct ContentView: View {
                 } else if !model.snapshot.hasData && model.snapshot.scanning {
                     CenteredHint(text: "Scanning…")
                 }
-                HudView(snapshot: model.snapshot)
+                HudView(model: model)
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: 3)
@@ -39,6 +39,7 @@ struct ContentView: View {
             }
         }
         .navigationTitle(windowTitle)
+        .toolbar { ViewToolbar(model: model) }
         .frame(minWidth: 800, minHeight: 500)
         // A folder opens as a folder, a .pcd file (any letter case) as a single file.
         .dropDestination(for: URL.self) { urls, _ in
@@ -109,6 +110,29 @@ private func previewSpin(_ model: EngineModel, until condition: () -> Bool) {
         model.selectFile(row.id, fitActive: false)
         previewSpin(model) { model.snapshot.hud.displayed == row.id && model.snapshot.hud.status == .Idle }
     }
+    return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model),
+                       searchFocus: SearchFocus())
+        .frame(width: 1000, height: 640)
+}
+
+#Preview("Height Legend") {
+    let model = EngineModel()
+    model.setViewport(widthPx: 1220, heightPx: 1120, backingScale: 2)
+    model.loadSyntheticCloud(points: 100_000)
+    previewSpin(model) { model.snapshot.hasData && model.snapshot.hud.status == .Idle }
+    model.perform(.ColorHeight)
+    return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model),
+                       searchFocus: SearchFocus())
+        .frame(width: 1000, height: 640)
+}
+
+#Preview("Label Legend (ASPRS)") {
+    let model = EngineModel()
+    model.setViewport(widthPx: 1220, heightPx: 1120, backingScale: 2)
+    model.loadSyntheticCloud(points: 100_000)
+    previewSpin(model) { model.snapshot.hasData && model.snapshot.hud.status == .Idle }
+    model.perform(.ColorLabel)
+    model.setLabelPalette(.Asprs)
     return ContentView(model: model, opener: previewOpener(model), reselect: ReselectMonitor(model: model),
                        searchFocus: SearchFocus())
         .frame(width: 1000, height: 640)

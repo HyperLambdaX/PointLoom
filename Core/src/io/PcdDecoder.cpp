@@ -4,10 +4,12 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <numeric>
 #include <utility>
 
+#include "data/LabelHistogram.hpp"
 #include "data/Random.hpp"
 #include "pointloom/data/Stats.hpp"
 
@@ -64,7 +66,10 @@ class DisplayDecoder {
     writeColor_ = t_.rgba != nullptr && header.hasColor();
     writeLabel_ = t_.label != nullptr && header.hasLabel();
     if (writeIntensity_) it_ = view(header.intensity);
-    if (writeLabel_) lt_ = view(header.label);
+    if (writeLabel_) {
+      lt_ = view(header.label);
+      labels_ = std::make_unique<LabelHistogram>();
+    }
     pending_.reserve(static_cast<size_t>(std::min<uint64_t>(n, kOriginSampleSize)));
   }
 
@@ -115,6 +120,10 @@ class DisplayDecoder {
     s.validPointCount = valid_;
     s.loadedPointCount = loaded;
     s.sourceQuantization = sourceQuantization(h_, sourceBounds_);
+    if (labels_) {
+      s.labelCounts = labels_->counts();
+      s.untrackedLabelPoints = labels_->untracked();
+    }
 
     // The display prefix is a block-random sample of the cloud.
     const auto sampleSize = static_cast<size_t>(std::min<uint64_t>(loaded, kStatsSampleSize));
@@ -165,6 +174,12 @@ class DisplayDecoder {
         masks_[rank] |= 1u << offset;
         writeAttributes(slot, b, k);
       }
+      if (writeLabel_) {
+        // Counted for every valid point, loaded or not (the legend's counts).
+        const LabelValue label = loadAsLabel(b.at(h_.label, k), lt_);
+        labels_->add(label);
+        if (slot != kNoSlot) t_.label[slot] = label;
+      }
       if (!originKnown_) {
         pending_.push_back(Pending{slot, x, y, z});
         if (pending_.size() >= kOriginSampleSize) resolveOrigin();
@@ -190,7 +205,6 @@ class DisplayDecoder {
         case ColorSource::None: break;
       }
     }
-    if (writeLabel_) t_.label[slot] = loadAsLabel(b.at(h_.label, k), lt_);
   }
 
   void writePosition(uint64_t slot, double x, double y, double z) {
@@ -269,6 +283,7 @@ class DisplayDecoder {
   ScalarType it_ = ScalarType::Float32, lt_ = ScalarType::UInt32;
   bool writeIntensity_ = false, writeColor_ = false, writeLabel_ = false;
 
+  std::unique_ptr<LabelHistogram> labels_;  // when labels are decoded
   std::vector<Pending> pending_;
   bool originKnown_ = false;
   Vec3d origin_;
@@ -337,6 +352,9 @@ uint64_t estimateDecodePeakBytes(const PcdHeader& header, const DecodePlan& plan
   bytes += std::min(plan.sourcePointCount, kOriginSampleSize) * 56;          // origin sample + median copy
   const uint64_t sample = std::min(plan.capacity, kStatsSampleSize);
   bytes += sample * (sizeof(Vec3d) + 2 * sizeof(double));                    // statistics sample
+  if (plan.label) {                                                          // label counts
+    bytes += LabelHistogram::kDirectValues * sizeof(uint32_t) + LabelHistogram::kMaxSparseValues * 64;
+  }
   switch (header.format) {
     case PcdDataFormat::Binary: bytes += std::max<uint64_t>(chunkBytes, header.recordBytes); break;
     case PcdDataFormat::Ascii: bytes += 2 * std::max<uint64_t>(chunkBytes, header.recordBytes); break;

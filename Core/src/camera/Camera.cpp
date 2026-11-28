@@ -170,4 +170,46 @@ double minZoomDistance(double activeRadius) noexcept {
   return std::max(kMinZoomDistance, activeRadius / 1000.0);
 }
 
+Vec3d centeredEye(const CameraState& cam, Vec3d pivot) noexcept {
+  const double distance = length(pivot - cam.eyeWorld);
+  return pivot - forward(cam) * distance;
+}
+
+bool boundsOutsideFrustum(const CameraState& cam, const Viewport& viewport, const Bounds3d& bounds) noexcept {
+  if (bounds.empty()) return true;
+  const Mat3d r = viewRotation(cam);
+  const double tanY = std::tan(cam.fovY * 0.5);
+  const double tanX = tanY * viewport.aspect();
+  Vec3d corners[8];
+  for (int i = 0; i < 8; ++i) {
+    const Vec3d c{(i & 1) ? bounds.max.x : bounds.min.x, (i & 2) ? bounds.max.y : bounds.min.y,
+                  (i & 4) ? bounds.max.z : bounds.min.z};
+    corners[i] = r * (c - cam.eyeWorld);  // view space: looking down -z
+  }
+  // Inward plane functions in view space; a point is inside when all are >= 0.
+  auto allOutside = [&](auto&& plane) {
+    for (const Vec3d& v : corners) {
+      if (plane(v) >= 0.0) return false;
+    }
+    return true;
+  };
+  return allOutside([&](const Vec3d& v) { return -v.z - kNearPlane; }) ||  // near
+         allOutside([&](const Vec3d& v) { return v.x - v.z * tanX; }) ||   // left:  x >= -d tanX
+         allOutside([&](const Vec3d& v) { return -v.x - v.z * tanX; }) ||  // right: x <=  d tanX
+         allOutside([&](const Vec3d& v) { return v.y - v.z * tanY; }) ||   // bottom
+         allOutside([&](const Vec3d& v) { return -v.y - v.z * tanY; });    // top
+}
+
+SwitchFraming smartFraming(const CameraState& cam, const Viewport& viewport, const Bounds3d& shown,
+                           const Bounds3d& next, double threshold) noexcept {
+  if (next.empty()) return SwitchFraming::KeepView;
+  if (shown.empty()) return SwitchFraming::DifferentArea;
+  constexpr double kEpsilon = 1e-9;
+  const double separation =
+      length(next.center() - shown.center()) / std::max(shown.halfDiagonal() + next.halfDiagonal(), kEpsilon);
+  if (separation > threshold) return SwitchFraming::DifferentArea;
+  if (boundsOutsideFrustum(cam, viewport, next)) return SwitchFraming::OutOfView;
+  return SwitchFraming::KeepView;
+}
+
 }  // namespace pointloom::camera

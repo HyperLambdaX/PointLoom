@@ -15,6 +15,9 @@ namespace pointloom {
 enum class TimerKind : uint8_t {
   InteractionSettle,  // 150 ms after the last interaction: draw all points again
   LoadDebounce,       // 80 ms without another file switch: start the pending load
+  RotateHold,         // ← / → held for 200 ms: start rotating continuously
+  PickTimeout,        // a pick got no answer from the GPU
+  PivotMarkerFade,    // the pivot marker starts / finishes fading out
   Count,
 };
 

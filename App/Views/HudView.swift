@@ -4,7 +4,12 @@ import SwiftUI
 /// Viewport HUD (SPEC 9.4). Formats the core's structured HudInfo into text
 /// (SPEC 3.2: the core never produces sentences).
 struct HudView: View {
-    let snapshot: pointloom.UiSnapshot
+    /// The model, not its snapshot: a view stores only Swift values or
+    /// references, never the C++ snapshot itself (SwiftUI compares stored view
+    /// properties field by field, and C++ structs holding strings and vectors
+    /// crashed that comparison in Xcode previews).
+    let model: EngineModel
+    private var snapshot: pointloom.UiSnapshot { model.snapshot }
     @State private var toastText: String?
     @State private var toastSerial: UInt64 = 0
     @State private var hintsVisible = true
@@ -19,16 +24,21 @@ struct HudView: View {
                         Spacer()
                     }
                     Spacer()
-                    HStack {
+                    HStack(alignment: .bottom) {
+                        if snapshot.hasData {
+                            LegendView(legend: LegendView.Data(snapshot))
+                        }
                         Spacer()
                         if hintsVisible && snapshot.workspaceKind != .None {
-                            Text("↑↓ Switch · F Fit · R Reset · H Hide HUD")
+                            Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · H Hide HUD")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
                                 .transition(.opacity)
+                                // Leave the bottom-right corner to the axis gizmo drawn by the GPU.
+                                .padding(.trailing, 84)
                         }
                     }
                 }
@@ -77,7 +87,7 @@ struct HudView: View {
     }
 
     private func showToast(serial: UInt64) {
-        guard let text = Formatting.toast(snapshot.hud.toast.kind) else { return }
+        guard let text = Formatting.toast(snapshot.hud.toast.kind, hud: snapshot.hud) else { return }
         toastSerial = serial
         withAnimation(.easeOut(duration: 0.15)) { toastText = text }
         Task { @MainActor in
@@ -141,6 +151,9 @@ enum Formatting {
         if s.workspaceKind != .None && !s.hasData && hud.status == .Idle && !s.scanning && s.totalFiles == 0 {
             lines.append("No PCD files")
         }
+        if s.pickingPivot {
+            lines.append("Click a point to set the pivot · Esc to cancel")
+        }
         return lines
     }
 
@@ -149,12 +162,61 @@ enum Formatting {
                     : "\((metres * 100).formatted(.number.precision(.significantDigits(2)))) cm"
     }
 
-    static func toast(_ kind: pointloom.ToastKind) -> String? {
+    static func toast(_ kind: pointloom.ToastKind, hud: pointloom.HudInfo) -> String? {
         switch kind {
         case .FileReloaded: return "File changed · reloading"
         case .NoPoints: return "No points"
         case .KeptView: return "Kept view"
-        case .Framed: return "Framed · different area"
+        case .Framed: return "Framed"
+        case .FramedDifferentArea: return "Framed · different area"
+        case .FramedOutOfView: return "Framed · out of view"
+        case .NoPointHere: return "No point here"
+        case .PivotSet: return "Pivot · \(coordinates(hud.pivotWorld))"
+        case .NoIntensity: return "This file has no intensity"
+        case .NoColors: return "This file has no colors"
+        case .NoLabels: return "This file has no labels"
+        default: return nil
+        }
+    }
+
+    /// Display-reconstructed coordinates in metres, millimetre resolution,
+    /// without grouping (UTM values are read digit by digit).
+    static func coordinates(_ p: pointloom.Vec3d) -> String {
+        [p.x, p.y, p.z].map { String(format: "%.3f", $0) }.joined(separator: ", ")
+    }
+
+    /// Ends of the colour bar: metres for Height, raw values for Intensity.
+    static func legendValue(_ value: Double, mode: pointloom.ColorMode) -> String {
+        if mode == .Height { return "\(value.formatted(.number.precision(.fractionLength(1)))) m" }
+        return value.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    /// ASPRS standard class names (LAS 1.4 R15).
+    static func asprsClassName(_ value: UInt32) -> String? {
+        switch value {
+        case 0: return "Created, Never Classified"
+        case 1: return "Unclassified"
+        case 2: return "Ground"
+        case 3: return "Low Vegetation"
+        case 4: return "Medium Vegetation"
+        case 5: return "High Vegetation"
+        case 6: return "Building"
+        case 7: return "Low Point (Noise)"
+        case 8, 12, 23...63: return "Reserved"
+        case 9: return "Water"
+        case 10: return "Rail"
+        case 11: return "Road Surface"
+        case 13: return "Wire – Guard (Shield)"
+        case 14: return "Wire – Conductor (Phase)"
+        case 15: return "Transmission Tower"
+        case 16: return "Wire-Structure Connector (Insulator)"
+        case 17: return "Bridge Deck"
+        case 18: return "High Noise"
+        case 19: return "Overhead Structure"
+        case 20: return "Ignored Ground"
+        case 21: return "Snow"
+        case 22: return "Temporal Exclusion"
+        case 64...255: return "User Definable"
         default: return nil
         }
     }
@@ -201,5 +263,121 @@ enum Formatting {
             text[attributed].backgroundColor = Color.yellow.opacity(0.35)
         }
         return text
+    }
+}
+
+/// The colour legend (SPEC 9.4, bottom left): a colour bar with the real
+/// values at both ends for Height and Intensity, the classes present and their
+/// point counts for Label. The colours come from the core.
+struct LegendView: View {
+    /// Plain Swift values taken from the snapshot's LegendInfo.
+    struct Class: Equatable {
+        var value: UInt32
+        var points: UInt64
+        var color: Color
+    }
+
+    struct Data: Equatable {
+        var mode: pointloom.ColorMode = .Height
+        var available = false
+        var low = 0.0
+        var high = 0.0
+        var ramp: [Color] = []
+        var classes: [Class] = []
+        var untrackedLabelPoints: UInt64 = 0
+        var asprs = false
+
+        init() {}
+
+        init(_ s: pointloom.UiSnapshot) {
+            let legend = s.legend
+            mode = legend.mode
+            available = legend.available
+            low = legend.low
+            high = legend.high
+            ramp = legend.ramp.map(LegendView.color)
+            classes = legend.classes.map { Class(value: $0.value, points: $0.points, color: LegendView.color($0.color)) }
+            untrackedLabelPoints = legend.untrackedLabelPoints
+            asprs = s.labelPalette == .Asprs
+        }
+    }
+
+    let legend: Data
+
+    private static let maxClassRows = 12
+
+    var body: some View {
+        if legend.available && (legend.mode == .Height || legend.mode == .Intensity) {
+            colorBar
+        } else if legend.mode == .Label && (!legend.classes.isEmpty || legend.untrackedLabelPoints > 0) {
+            classList
+        }
+    }
+
+    private var colorBar: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(legend.mode == .Height ? "Height" : "Intensity")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LinearGradient(colors: legend.ramp, startPoint: .leading, endPoint: .trailing)
+                .frame(width: 168, height: 8)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+            HStack {
+                Text(Formatting.legendValue(legend.low, mode: legend.mode))
+                Spacer()
+                Text(Formatting.legendValue(legend.high, mode: legend.mode))
+            }
+            .font(.caption2)
+            .monospacedDigit()
+        }
+        .frame(width: 168)
+        .padding(8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var classList: some View {
+        let shown = Array(legend.classes.prefix(Self.maxClassRows))
+        let hidden = legend.classes.count - shown.count
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(legend.asprs ? "Label · ASPRS" : "Label")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(shown, id: \.value) { entry in
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(entry.color)
+                        .frame(width: 10, height: 10)
+                    Text(name(entry.value))
+                        .lineLimit(1)
+                    Spacer(minLength: 10)
+                    Text(entry.points.formatted(.number))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if hidden > 0 {
+                Text("\(hidden.formatted()) more labels")
+                    .foregroundStyle(.secondary)
+            }
+            if legend.untrackedLabelPoints > 0 {
+                Text("Other labels · \(legend.untrackedLabelPoints.formatted(.number)) pts")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption2)
+        .monospacedDigit()
+        .frame(minWidth: 168, maxWidth: 260, alignment: .leading)
+        .padding(8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func name(_ value: UInt32) -> String {
+        if legend.asprs, let standard = Formatting.asprsClassName(value) { return "\(value) \(standard)" }
+        return "\(value)"
+    }
+
+    static func color(_ c: pointloom.Color8) -> Color {
+        Color(.sRGB, red: Double(c.r) / 255.0, green: Double(c.g) / 255.0, blue: Double(c.b) / 255.0, opacity: 1.0)
     }
 }

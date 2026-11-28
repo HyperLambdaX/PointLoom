@@ -130,6 +130,21 @@ final class EngineModel {
         afterEngineCall()
     }
 
+    func setPointSize(_ pointSizePt: Float) {
+        engine?.setPointSize(pointSizePt)
+        afterEngineCall()
+    }
+
+    func setSwitchPolicy(_ policy: pointloom.SwitchPolicy) {
+        engine?.setSwitchPolicy(policy)
+        afterEngineCall()
+    }
+
+    func setLabelPalette(_ palette: pointloom.LabelPalette) {
+        engine?.setLabelPalette(palette)
+        afterEngineCall()
+    }
+
     func loadSyntheticCloud(points: UInt32) {
         engine?.debugLoadSyntheticCloud(points)
         afterEngineCall()
@@ -176,8 +191,10 @@ final class EngineModel {
     func draw(drawable: CAMetalDrawable?, pass: MTLRenderPassDescriptor?) -> Bool {
         guard let engine else { return false }
         let drawn = pointloom.mac.MetalViewRenderer.draw(engine, drawable, pass)
-        // Building the snapshot may advance clock-driven animations.
+        // Building the snapshot advances clock-driven animations, which may
+        // have just finished (centring) or need the next deadline.
         scheduleDeadline()
+        viewport?.setContinuousRedraw(engine.wantsContinuousRedraw())
         return drawn
     }
 

@@ -24,12 +24,43 @@ struct SyntheticCloudSpec {
   uint64_t seed = 0x506F696E746C6F6Full;
 };
 
-/// World position of point `index` (deterministic, independent of other points).
+/// ASPRS classes used by the synthetic scene.
+inline constexpr uint32_t kSyntheticGround = 2;
+inline constexpr uint32_t kSyntheticMediumVegetation = 4;
+inline constexpr uint32_t kSyntheticHighVegetation = 5;
+inline constexpr uint32_t kSyntheticConductor = 14;
+inline constexpr uint32_t kSyntheticTower = 15;
+inline constexpr uint32_t kSyntheticInsulator = 16;  // rare: the conductor ends at the towers
+
+/// One point of the scene with its attributes.
+struct SyntheticSample {
+  Vec3d world;
+  uint32_t label = 0;      // ASPRS class, see above
+  float intensity = 0.0f;  // 0-255, by class plus noise
+  Rgba8 color{0, 0, 0, 255};
+};
+
+/// Point `index` (deterministic, independent of other points).
+SyntheticSample syntheticSample(const SyntheticCloudSpec& spec, uint64_t index) noexcept;
+
+/// World position of point `index`.
 Vec3d syntheticPoint(const SyntheticCloudSpec& spec, uint64_t index) noexcept;
 
-/// Writes `spec.pointCount` local positions (world - origin, as float32) into
-/// `out`, which must hold at least that many entries. Polls `cancel` and
-/// returns std::nullopt if it was set.
+/// Where generateSyntheticCloud writes; each buffer holds spec.pointCount
+/// entries. Attribute pointers may be null.
+struct SyntheticTarget {
+  PackedPosition* positions = nullptr;
+  IntensityValue* intensity = nullptr;
+  Rgba8* rgba = nullptr;
+  LabelValue* label = nullptr;
+};
+
+/// Writes the local positions (world - origin, as float32) and the requested
+/// attributes. Polls `cancel` and returns std::nullopt if it was set.
+std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec, const SyntheticTarget& target,
+                                                 const std::atomic<bool>* cancel);
+
+/// Positions only.
 std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec, PackedPosition* out,
                                                  const std::atomic<bool>* cancel);
 

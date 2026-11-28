@@ -3,6 +3,7 @@
 // C++ exception can ever reach Swift (SPEC 7.1).
 
 #include <new>
+#include <utility>
 
 #include "facade/EngineImpl.hpp"
 
@@ -71,6 +72,18 @@ void Engine::perform(Action action) noexcept {
   guardedVoid(*impl_, [&] { impl_->perform(action); });
 }
 
+void Engine::setPointSize(float pointSizePt) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setPointSize(pointSizePt); });
+}
+
+void Engine::setSwitchPolicy(SwitchPolicy policy) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setSwitchPolicy(policy); });
+}
+
+void Engine::setLabelPalette(LabelPalette palette) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setLabelPalette(palette); });
+}
+
 void Engine::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   guardedVoid(*impl_, [&] { impl_->debugLoadSyntheticCloud(pointCount); });
 }
@@ -127,11 +140,19 @@ void Engine::shutdown() noexcept {
 std::unique_ptr<Engine> makeEngine(const EngineConfig& config) { return std::make_unique<Engine>(config); }
 
 RenderSceneSnapshot buildRenderSnapshot(Engine& engine) noexcept {
+  Engine::Impl& impl = engineImpl(engine);
+  RenderSceneSnapshot snap;
   try {
-    return engineImpl(engine).buildRenderSnapshot();
+    snap = impl.buildRenderSnapshot();
   } catch (...) {
-    return RenderSceneSnapshot{};
+    snap = RenderSceneSnapshot{};
   }
+  impl.afterCall();  // animations may have moved the pivot marker etc.
+  return snap;
+}
+
+void deliverPickReadback(Engine& engine, PickReadback readback) noexcept {
+  engineImpl(engine).pickReadbackDelivered(std::move(readback));
 }
 
 }  // namespace pointloom

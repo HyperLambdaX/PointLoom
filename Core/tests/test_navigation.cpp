@@ -173,6 +173,7 @@ TEST_CASE("Switching files: leading-edge debounce, ends stop, final display matc
   }
   SECTION("quick repeated switches load only the last file, 80 ms after the switching stops") {
     f.clock.advance(1.0);
+    f.engine->processPendingEvents();  // due timers (the pivot marker starts fading)
     REQUIRE(f.press(Key::Down));  // f2: loads at once (leading edge)
     f.clock.advance(0.03);
     REQUIRE(f.press(Key::Down));  // f3: within 80 ms, debounced; f2's job is cancelled
@@ -577,7 +578,9 @@ TEST_CASE("Keys: F and R work, text fields get nothing, later keys pass through"
   REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
   f.pump();
 
-  // The first file of the workspace gets Reset View; the next one keeps the view.
+  // The first file of the workspace gets Reset View; with Keep View the next
+  // one keeps the view (the Smart policy has its own tests).
+  f.engine->setSwitchPolicy(SwitchPolicy::KeepView);
   const CameraState before = f.impl().camera();
   f.clock.advance(1.0);
   f.engine->selectFile(f.idOf("zfar.pcd"), false);
@@ -603,11 +606,14 @@ TEST_CASE("Keys: F and R work, text fields get nothing, later keys pass through"
 
   // Typing in the search field never triggers anything.
   for (Key key : {Key::Down, Key::F, Key::R, Key::H, Key::Digit1, Key::Escape}) CHECK_FALSE(f.press(key, 0, Focus::TextField));
-  // Keys of later milestones are not swallowed.
-  CHECK_FALSE(f.press(Key::P));
-  CHECK_FALSE(f.press(Key::Digit2));
+  // M3's keys are handled; the overlay mode's O (M5) is not swallowed yet.
+  CHECK(f.press(Key::Digit2));
+  CHECK(f.press(Key::Left));
+  KeyEvent leftUp;
+  leftUp.key = Key::Left;
+  leftUp.down = false;
+  CHECK(f.engine->handleKey(leftUp, Focus::List));
   CHECK_FALSE(f.press(Key::O));
-  CHECK_FALSE(f.press(Key::Left));
   // H toggles the HUD.
   CHECK(f.press(Key::H));
   CHECK_FALSE(f.snap().hudVisible);

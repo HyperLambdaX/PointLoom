@@ -16,11 +16,15 @@ add_library(PointloomCore STATIC
   src/camera/Camera.cpp
   src/data/Dataset.cpp
   src/data/IndexMap.cpp
+  src/data/LabelHistogram.cpp
   src/data/Stats.cpp
   src/data/SyntheticCloud.cpp
   src/facade/Engine.cpp
   src/facade/EngineImpl.cpp
+  src/facade/EngineInput.cpp
   src/facade/EngineLoading.cpp
+  src/facade/EnginePicking.cpp
+  src/facade/EngineView.cpp
   src/facade/EngineWorkspace.cpp
   src/input/KeyMapping.cpp
   src/io/FileAccess.cpp
@@ -29,6 +33,8 @@ add_library(PointloomCore STATIC
   src/io/PcdHeader.cpp
   src/io/ReadError.cpp
   src/io/RecordReader.cpp
+  src/render/ColorTables.cpp
+  src/render/Overlay.cpp
   src/runtime/TaskRunner.cpp
   src/workspace/NaturalSort.cpp
   src/workspace/Scanner.cpp
@@ -39,7 +45,8 @@ target_include_directories(PointloomCore
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(PointloomCore SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fast_float/include)
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fast_float/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/turbo)
 target_link_libraries(PointloomCore PUBLIC Threads::Threads)
 pointloom_target_defaults(PointloomCore)
 
@@ -88,6 +95,7 @@ if(POINTLOOM_BUILD_TESTS)
 
   add_executable(PointloomCoreTests
     tests/test_camera.cpp
+    tests/test_color.cpp
     tests/test_dataset.cpp
     tests/test_engine.cpp
     tests/test_key_mapping.cpp
@@ -99,10 +107,12 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_pcd_pcl_differences.cpp
     tests/test_pcd_precision.cpp
     tests/test_pcd_robustness.cpp
+    tests/test_picking.cpp
     tests/test_render_snapshot.cpp
     tests/test_runtime.cpp
     tests/test_stats.cpp
     tests/test_synthetic.cpp
+    tests/test_view.cpp
     tests/test_workspace.cpp
   )
   target_link_libraries(PointloomCoreTests PRIVATE PointloomCoreInternal PointloomTestSupport PointloomCatch2)
