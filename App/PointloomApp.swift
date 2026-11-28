@@ -10,6 +10,7 @@ struct PointloomApp: App {
     @State private var opener: WorkspaceOpener
     @State private var keyboard: KeyboardRouter
     @State private var reselect: ReselectMonitor
+    @State private var searchFocus = SearchFocus()
 
     init() {
         let model = EngineModel()
@@ -39,10 +40,10 @@ struct PointloomApp: App {
     var body: some Scene {
         // A single main window; multi-window support is not part of v1.
         Window("Pointloom", id: "main") {
-            ContentView(model: model, opener: opener, reselect: reselect)
+            ContentView(model: model, opener: opener, reselect: reselect, searchFocus: searchFocus)
         }
         .commands {
-            AppCommands(model: model, opener: opener, recents: recents)
+            AppCommands(model: model, opener: opener, recents: recents, searchFocus: searchFocus)
         }
     }
 }

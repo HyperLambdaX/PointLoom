@@ -46,8 +46,6 @@ final class EngineModel {
     private(set) var snapshot = pointloom.UiSnapshot()
     /// The navigation list; refreshed only when the snapshot's rowsRevision changes.
     private(set) var rows: [FileItem] = []
-    /// Bumped by Edit ▸ Find; the sidebar moves focus to the search field.
-    private(set) var searchFocusRequest = 0
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
 
@@ -61,6 +59,13 @@ final class EngineModel {
 
     /// True while a deadline timer is armed (for tests).
     var hasScheduledDeadline: Bool { deadlineTimer != nil }
+
+    /// The camera of the next frame as plain numbers (for tests: a view that
+    /// must not move compares equal before and after). Empty without an engine.
+    func cameraDigest() -> [Float] {
+        guard let engine else { return [] }
+        return Array(engine.debugCameraDigest())
+    }
 
     init(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
         guard let engine = pointloom.mac.EngineHost.create(physicalMemory) else { return }
@@ -116,10 +121,6 @@ final class EngineModel {
     func selectFile(_ id: UInt64, fitActive: Bool) {
         engine?.selectFile(id, fitActive)
         afterEngineCall()
-    }
-
-    func requestSearchFocus() {
-        searchFocusRequest += 1
     }
 
     // MARK: - Commands

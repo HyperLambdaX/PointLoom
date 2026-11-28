@@ -123,6 +123,7 @@ targets:
     scheme:
       testTargets:
         - PointloomTests
+        - PointloomAppTests
       gatherCoverageData: false
 
   # Bridge smoke tests. A plain (non-hosted) test bundle that links the native
@@ -138,6 +139,7 @@ targets:
       - path: App/Platform/OpenTargets.swift
       - path: App/Platform/RecentItems.swift
       - path: App/Platform/ReselectMonitor.swift
+      - path: App/Views/SearchField.swift
       - path: App/Views/SidebarView.swift
       - path: App/Views/HudView.swift
     dependencies:
@@ -147,3 +149,22 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  # Regression tests that need the real App. They run inside Pointloom.app (its
+  # SwiftUI menus, KeyboardRouter, window and engine) and reach its code with
+  # @testable import. The native libraries come with the App, so this bundle
+  # does not link them a second time.
+  PointloomAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AppHostedTests
+    dependencies:
+      - target: Pointloom
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom.apptests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Pointloom.app/Contents/MacOS/Pointloom
+        BUNDLE_LOADER: $(TEST_HOST)
+        OTHER_LDFLAGS: ""
