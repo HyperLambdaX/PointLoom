@@ -28,6 +28,7 @@ const char* pcdWarningName(PcdWarningCode code) noexcept {
     case PcdWarningCode::UnknownKeyword: return "UnknownKeyword";
     case PcdWarningCode::DuplicateFieldName: return "DuplicateFieldName";
     case PcdWarningCode::FieldRoleIgnored: return "FieldRoleIgnored";
+    case PcdWarningCode::FieldDropped: return "FieldDropped";
   }
   return "Unknown";
 }

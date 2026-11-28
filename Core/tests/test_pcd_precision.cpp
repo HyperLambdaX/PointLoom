@@ -3,6 +3,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "data/SyntheticCloud.hpp"
@@ -131,6 +132,61 @@ TEST_CASE("Quantization of integer and mixed coordinate types", "[pcd][precision
                                           buffers);
     REQUIRE(r.ok());
     CHECK(r.stats.sourceQuantization == float32Spacing(70000.0));
+  }
+}
+
+TEST_CASE("The origin is the median of the first 65536 valid points", "[pcd][precision][origin]") {
+  TempDir dir;
+  SECTION("fewer valid points than that: every valid point is used") {
+    ReferenceCloud ref;
+    ref.invalidPoints = true;  // 30% of the records
+    ref.base = {1000.0, -2000.0, 30.0};
+    const PcdSpec spec = xyzSpec('F', 8, 1001);
+    const auto path = dir.file("few.pcd");
+    writePcd(path, spec, ref.valueFn(spec));
+    DisplayBuffers buffers;
+    const DecodeResult r = decodeFile(path, buffers);
+    REQUIRE(r.ok());
+    std::vector<double> valid;
+    for (uint64_t i = 0; i < 1001; ++i) {
+      if (!ref.valid(i)) continue;
+      const Vec3d p = ref.xyz(i);
+      valid.insert(valid.end(), {p.x, p.y, p.z});
+    }
+    const Vec3d expected = medianOrigin(valid.data(), valid.size() / 3);
+    CHECK(r.stats.validPointCount == valid.size() / 3);
+    CHECK(r.stats.origin.x == expected.x);
+    CHECK(r.stats.origin.y == expected.y);
+    CHECK(r.stats.origin.z == expected.z);
+  }
+  SECTION("more than that: only the first 65536 valid points, counted after the invalid ones") {
+    // 5000 invalid records, then 65536 valid points whose x grows with their
+    // index, then 20000 points 1000 km away.
+    constexpr uint64_t kInvalid = 5000, kSample = 65536, kFar = 20000;
+    const auto point = [](uint64_t i) -> Vec3d {
+      if (i < kInvalid) return {std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+      if (i < kInvalid + kSample) {
+        const uint64_t j = i - kInvalid;
+        return {0.25 * static_cast<double>(j), 0.5 * static_cast<double>(j % 100), 1.0};
+      }
+      return {1.0e6 + static_cast<double>(i), 1.0e6, 500.0};
+    };
+    DisplayBuffers buffers;
+    const DecodeResult r =
+        writeAndDecode(dir.file("many.pcd"), xyzSpec('F', 8, kInvalid + kSample + kFar), point, buffers);
+    REQUIRE(r.ok());
+    std::vector<double> sample;
+    for (uint64_t i = kInvalid; i < kInvalid + kSample; ++i) {
+      const Vec3d p = point(i);
+      sample.insert(sample.end(), {p.x, p.y, p.z});
+    }
+    const Vec3d expected = medianOrigin(sample.data(), kSample);
+    CHECK(r.stats.origin.x == expected.x);
+    CHECK(r.stats.origin.y == expected.y);
+    CHECK(r.stats.origin.z == expected.z);
+    // Counting records instead of valid points would give 0.25 * 30268.
+    CHECK(r.stats.origin.x == 0.25 * 32768.0);
+    CHECK(r.stats.validPointCount == kSample + kFar);
   }
 }
 

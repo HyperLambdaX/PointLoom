@@ -107,8 +107,9 @@ struct RawHeader {
   std::array<double, 7> viewpoint{0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0};
   PcdDataFormat format = PcdDataFormat::Ascii;
   uint64_t dataOffset = 0;
-  uint64_t lines = 0;
   uint64_t dataLine = 0;
+  // Line numbers, for errors and warnings.
+  uint64_t fieldsLine = 0, sizeLine = 0, typeLine = 0, countLine = 0;
 };
 
 ReadError fail(ReadErrorCode code, std::string_view token, uint64_t line = 0) {
@@ -139,21 +140,25 @@ ReadError applyLine(RawHeader& raw, const std::vector<std::string_view>& tok, ui
   if (kw == "FIELDS" || kw == "COLUMNS") {
     if (!once(raw.hasFields) || tok.size() < 2) return fail(ReadErrorCode::InvalidHeader, kw, line);
     raw.fields = values();
+    raw.fieldsLine = line;
     return {};
   }
   if (kw == "SIZE") {
     if (!once(raw.hasSize) || tok.size() < 2) return fail(ReadErrorCode::InvalidHeader, kw, line);
     raw.sizes = values();
+    raw.sizeLine = line;
     return {};
   }
   if (kw == "TYPE") {
     if (!once(raw.hasType) || tok.size() < 2) return fail(ReadErrorCode::InvalidHeader, kw, line);
     raw.types = values();
+    raw.typeLine = line;
     return {};
   }
   if (kw == "COUNT") {
     if (!once(raw.hasCount) || tok.size() < 2) return fail(ReadErrorCode::InvalidHeader, kw, line);
     raw.counts = values();
+    raw.countLine = line;
     return {};
   }
   if (kw == "WIDTH") return single(raw.hasWidth, raw.width);
@@ -280,40 +285,53 @@ ReadError buildFields(const RawHeader& raw, PcdHeader& h) {
   if (!raw.hasSize) return fail(ReadErrorCode::InvalidHeader, "SIZE");
   if (!raw.hasType) return fail(ReadErrorCode::InvalidHeader, "TYPE");
   const size_t n = raw.fields.size();
-  if (n > kMaxFields) return fail(ReadErrorCode::TooLarge, "FIELDS");
-  if (raw.sizes.size() != n) return fail(ReadErrorCode::InvalidHeader, "SIZE");
-  if (raw.types.size() != n) return fail(ReadErrorCode::InvalidHeader, "TYPE");
-  if (raw.hasCount && raw.counts.size() != n) return fail(ReadErrorCode::InvalidHeader, "COUNT");
+  if (n > kMaxFields) return fail(ReadErrorCode::TooLarge, "FIELDS", raw.fieldsLine);
+  if (raw.sizes.size() != n) return fail(ReadErrorCode::InvalidHeader, "SIZE", raw.sizeLine);
+  if (raw.types.size() != n) return fail(ReadErrorCode::InvalidHeader, "TYPE", raw.typeLine);
+  if (raw.hasCount && raw.counts.size() != n) return fail(ReadErrorCode::InvalidHeader, "COUNT", raw.countLine);
 
-  h.fields.resize(n);
+  h.fields.clear();
+  h.fields.reserve(n);
   uint64_t offset = 0;
   uint64_t packed = 0;
   for (size_t i = 0; i < n; ++i) {
-    PcdField& field = h.fields[i];
+    PcdField field;
     field.name = std::string(raw.fields[i]);
     uint64_t size = 0;
-    if (!parseU64(raw.sizes[i], size)) return fail(ReadErrorCode::InvalidHeader, "SIZE");
-    if (raw.types[i].size() != 1) return fail(ReadErrorCode::InvalidHeader, "TYPE");
+    if (!parseU64(raw.sizes[i], size)) return fail(ReadErrorCode::InvalidHeader, "SIZE", raw.sizeLine);
+    if (raw.types[i].size() != 1) return fail(ReadErrorCode::InvalidHeader, "TYPE", raw.typeLine);
+    uint64_t count = 1;
+    if (raw.hasCount && !parseU64(raw.counts[i], count)) {
+      return fail(ReadErrorCode::InvalidHeader, "COUNT", raw.countLine);
+    }
+    if (count == 0) {
+      // As in PCL: a field with COUNT 0 holds no data and is dropped. Without
+      // x, y or z the cloud cannot be displayed.
+      if (equalsIgnoreCase(field.name, "x") || equalsIgnoreCase(field.name, "y") || equalsIgnoreCase(field.name, "z")) {
+        return fail(ReadErrorCode::MissingCoordinates, field.name, raw.countLine);
+      }
+      h.warnings.push_back(PcdWarning{PcdWarningCode::FieldDropped, raw.countLine, field.name});
+      continue;
+    }
     const char typeChar = raw.types[i][0];
-    if (!scalarTypeFor(typeChar, size, field.type)) return fail(ReadErrorCode::UnsupportedFieldType, field.name);
+    if (!scalarTypeFor(typeChar, size, field.type)) {
+      return fail(ReadErrorCode::UnsupportedFieldType, field.name, raw.typeLine);
+    }
     field.typeChar = typeChar;
     field.size = static_cast<uint32_t>(size);
-    uint64_t count = 1;
-    if (raw.hasCount && (!parseU64(raw.counts[i], count) || count == 0)) {
-      return fail(ReadErrorCode::InvalidHeader, "COUNT");
-    }
-    if (count > kMaxRecordBytes) return fail(ReadErrorCode::TooLarge, field.name);
+    if (count > kMaxRecordBytes) return fail(ReadErrorCode::TooLarge, field.name, raw.countLine);
     field.count = static_cast<uint32_t>(count);
     field.recordOffset = offset;
     offset += field.elementBytes();  // bounded: count <= 2^20, size <= 8, n <= 4096
     if (offset > kMaxRecordBytes) return fail(ReadErrorCode::TooLarge, field.name);
     if (!field.isPadding()) packed += field.elementBytes();
+    h.fields.push_back(std::move(field));
   }
   h.recordBytes = offset;
   h.packedBytes = packed;
 
   // Duplicate names (padding excluded): roles and lookups use the first one.
-  for (size_t i = 0; i < n; ++i) {
+  for (size_t i = 0; i < h.fields.size(); ++i) {
     if (h.fields[i].isPadding()) continue;
     for (size_t j = 0; j < i; ++j) {
       if (h.fields[j].name == h.fields[i].name) {

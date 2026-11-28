@@ -87,6 +87,7 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_pcd_decode.cpp
     tests/test_pcd_fixtures.cpp
     tests/test_pcd_header.cpp
+    tests/test_pcd_pcl_differences.cpp
     tests/test_pcd_precision.cpp
     tests/test_pcd_robustness.cpp
     tests/test_render_snapshot.cpp

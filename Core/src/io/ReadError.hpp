@@ -51,6 +51,7 @@ enum class PcdWarningCode : uint8_t {
   UnknownKeyword,      // header keyword this reader does not know; the line was skipped
   DuplicateFieldName,  // the first field with this name is used
   FieldRoleIgnored,    // e.g. intensity with COUNT 2: kept in the field list, not displayed
+  FieldDropped,        // COUNT 0: the field holds no data and was removed (as in PCL)
 };
 
 struct PcdWarning {

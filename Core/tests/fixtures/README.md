@@ -5,9 +5,10 @@ only checked against Pointloom's own test writer (which shares the reader's
 assumptions). `Core/tests/test_pcd_fixtures.cpp` decodes every file and
 compares it with the formulas below.
 
-PCL and Open3D are one-off generators, **not** Pointloom dependencies: the
-generator sources live in `gen/`, are not part of the main CMake build and do
-not run in CI. Only their output is committed.
+PCL and Open3D are optional, one-off generators, **not** Pointloom
+dependencies: a normal build and the tests do not need them. The generator
+sources live in `gen/`, are not part of the main CMake build and do not run in
+CI. Only their output is committed.
 
 | Directory | Written by | Version | Files |
 |---|---|---|---|
@@ -80,7 +81,10 @@ What these files show about PCL 1.15:
 - `writeASCII` leaves `_` fields out as well, and writes a float `rgb` field
   as `TYPE U` with its uint32 bit pattern.
 - `writeBinary` and `writeBinaryCompressed` extend the file to the page size
-  (16 KB on Apple Silicon), so there are zero bytes after the data.
+  (16 KB on Apple Silicon), so there are zero bytes after the data. Page sizes
+  differ between systems, so the reader accepts any number of bytes after the
+  data without a warning; `test_pcd_decode.cpp` also checks lengths that are
+  not multiples of 16 KB.
 
 Open3D (`open3d/<name>_{ascii,binary,binary_compressed}.pcd`, 40 points):
 
