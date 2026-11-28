@@ -134,8 +134,14 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(points), width, height, static_cast<double>(pointSize),
               round ? "round" : "square", mode.c_str(), frames);
   std::printf("synthetic generation + stats: %.1f ms\n", genMs);
-  std::printf("GPU frame time: p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", percentile(gpuMs, 0.5),
-              percentile(gpuMs, 0.95), *std::max_element(gpuMs.begin(), gpuMs.end()));
+  // The mean is what sustained interaction feels like: 1000 / mean is the
+  // frame rate of a continuous rotation (the angle changes every frame).
+  double sum = 0.0;
+  for (double ms : gpuMs) sum += ms;
+  const double mean = sum / static_cast<double>(gpuMs.size());
+  std::printf("GPU frame time: mean %.2f ms (%.1f fps)  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", mean,
+              1000.0 / mean, percentile(gpuMs, 0.5), percentile(gpuMs, 0.95),
+              *std::max_element(gpuMs.begin(), gpuMs.end()));
 
   if (pick) {
     // A 15 x 15 pick pass at the screen centre, alone in its command buffer.

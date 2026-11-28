@@ -182,6 +182,42 @@ TEST_CASE("switching files: Smart frames a different area and keeps a nearby one
     f.select("2.pcd", /*doubleClick=*/true);
     CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
   }
+  SECTION("a double-click frames even when its first click already showed the file") {
+    // The list reports the first click as a selection change; a small file is
+    // on screen before the second click calls the list's primary action.
+    f.select("2.pcd");
+    REQUIRE(f.snap().hud.displayed == f.idOf("2.pcd"));
+    REQUIRE(f.snap().hud.toast.kind == ToastKind::KeptView);
+    const uint64_t serial = f.snap().hud.toast.serial;
+    f.clock.advance(0.3);
+    f.engine->selectFile(f.idOf("2.pcd"), true);
+    f.pump();
+    CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+    CHECK(f.snap().hud.toast.serial > serial);
+    // Framed exactly as F frames it.
+    const CameraState framed = f.cam();
+    REQUIRE(f.key(Key::F));
+    requireSameView(f.cam(), framed);
+  }
+  SECTION("a double-click on the row already on screen frames it") {
+    const FileId shown = f.idOf("1.pcd");
+    REQUIRE(f.snap().hud.displayed == shown);
+    f.impl().mutableCamera().eyeWorld = f.cam().eyeWorld + Vec3d{40.0, -25.0, 10.0};
+    const CameraState away = f.cam();
+    // A click on the selected row selects it again (ReselectMonitor), then the
+    // second click arrives.
+    f.engine->selectFile(shown, false);
+    f.pump();
+    requireSameView(f.cam(), away);
+    f.engine->selectFile(shown, true);
+    f.pump();
+    CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+    CHECK(f.cam().eyeWorld.x != away.eyeWorld.x);
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    const CameraState framed = f.cam();
+    REQUIRE(f.key(Key::F));
+    requireSameView(f.cam(), framed);
+  }
 }
 
 // ---- ← / → -------------------------------------------------------------------------------

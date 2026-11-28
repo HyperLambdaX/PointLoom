@@ -27,6 +27,7 @@ struct HudView: View {
                     HStack(alignment: .bottom) {
                         if snapshot.hasData {
                             LegendView(legend: LegendView.Data(snapshot))
+                                .layoutPriority(1)  // the key hints give way first
                         }
                         Spacer()
                         if hintsVisible && snapshot.workspaceKind != .None {
@@ -366,7 +367,10 @@ struct LegendView: View {
         }
         .font(.caption2)
         .monospacedDigit()
-        .frame(minWidth: 168, maxWidth: 260, alignment: .leading)
+        // As wide as the longest name: ASPRS names such as
+        // "16 Wire-Structure Connector (Insulator)" must not be cut off.
+        .frame(minWidth: 168, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)

@@ -332,7 +332,8 @@ struct Engine::Impl final : BackendEventSink {
   bool canPerform(Action action) const noexcept;
 
   // View: camera commands, colour modes, snapshots (EngineView.cpp)
-  void fitActive(bool fullExtent);
+  /// Frames the active cloud (F / ⌥F). False when there is nothing to frame.
+  bool fitActive(bool fullExtent);
   void resetView();
   double activeRadius() const noexcept;
   double panFallbackDepth() const noexcept;

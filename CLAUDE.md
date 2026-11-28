@@ -26,7 +26,7 @@ build/Core/cloudinfo --brief --repeat 3 <文件或文件夹>   # 每个文件一
 build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链，打印统计量和耗时
 build/Core/cloudinfo --scan "$CLOUD_SAMPLE_DIR" --next   # 用 Engine 打开文件夹：扫描文件头、第一个和下一个文件就绪的耗时
 build/Core/pcdgen /tmp/big.pcd 10000000 binary xyzi   # 生成大的合成 PCD 测性能（只在测试构建里有；文件不要提交）
-build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）
+build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）：平均值和 p50 / p95，平均值对应连续旋转时的帧率
 build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时
 
 # 只构建核心（不带 Metal）
@@ -98,5 +98,6 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 - `third_party/` 中 fast_float、Catch2、liblzf、metal-cpp 的版本：fast_float v8.3.3、Catch2 v3.16.1（amalgamated）、liblzf 3.6、metal-cpp `release/metal-cpp_macOS26.4_iOS26.4`（详见 `Core/third_party/README.md`、`Metal/third_party/README.md`）。
 - 打开文件对话框由谁发起：App 直接弹出 `NSOpenPanel`。菜单、Open Recent、拖放和 Dock 都由 App 拿到路径后调用 `openFolder` / `openFile`；核心返回 `OpenResult`，打开成功（Opened）后 App 才加入 Open Recent。Browse Enclosing Folder 和 Reload Folder 是核心的 Action（ADR-022）。
 - 实测性能数据记录在 `docs/perf.md`。
+- 视口显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，由 `PointloomMetalView` 自己的 display link（`NSView.displayLink(target:selector:)`）在有重绘请求或核心要求连续绘制时调用 `draw()`。不要改回 `MTKView` 自带的调度：从 Finder 或 `open` 带着文件夹冷启动时它不再触发，视口一直空白（M3 验收，SPEC 9.3）。
 - SwiftUI 视图的存储属性里不要放核心的 C++ 结构体（`UiSnapshot`、`LegendInfo` 等含 `std::string` / `std::vector` 的类型）：SwiftUI 比较视图输入时会遍历它们的内存布局，M3 时 Xcode 预览因此崩溃。视图里存 `EngineModel` 引用（在 `body` 里读 `model.snapshot`），或者先转换成 Swift 值（比如 `LegendView.Data`、`ColorModeControl.State`）。
 - 色带和调色板只在核心的 `pointloom/render/ColorTables.hpp` 里定义；Height 用的 Turbo 色表在 `Core/third_party/turbo/`（Apache-2.0）。
