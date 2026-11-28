@@ -39,6 +39,54 @@ final class ViewportTests: XCTestCase {
         XCTAssertTrue(view.pickingPivot, "P mode reaches the view (crosshair cursor)")
     }
 
+    /// SPEC 9.3: MetalKit never draws on its own; every frame comes from the
+    /// view's display link, on request or continuously while the core animates.
+    /// (MetalKit's scheduling stopped for good when the App was launched by
+    /// opening a folder from Finder, leaving the viewport blank.)
+    func testTheViewDrawsFromItsOwnDisplayLink() throws {
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = show(ViewportView(model: model))
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first })
+        XCTAssertTrue(view.isPaused)
+        XCTAssertFalse(view.enableSetNeedsDisplay)
+        XCTAssertTrue(spin { view.framesDrawn >= 1 }, "the first frame in the window")
+        XCTAssertTrue(settle(view), "nothing draws while nothing changes")
+
+        // The view's own scheduling, with the engine out of the way (it would
+        // otherwise turn continuous drawing off after every frame).
+        model.viewport = nil
+        let idle = view.framesDrawn
+        view.setNeedsRedraw()
+        view.setNeedsRedraw()
+        XCTAssertTrue(spin { view.framesDrawn > idle })
+        run(for: 0.3)
+        XCTAssertEqual(view.framesDrawn, idle + 1, "requests within one screen refresh make one frame")
+        view.setContinuousRedraw(true)
+        let start = view.framesDrawn
+        XCTAssertTrue(spin(timeout: 5) { view.framesDrawn >= start + 6 })
+        view.setContinuousRedraw(false)
+        let stopped = view.framesDrawn
+        run(for: 0.3)
+        XCTAssertLessThanOrEqual(view.framesDrawn, stopped + 1, "one last frame at most")
+
+        // Through the engine: a held → animates the view until it is released.
+        model.viewport = view
+        model.loadSyntheticCloud(points: 2_000)
+        XCTAssertTrue(spin { model.snapshot.hasData && model.snapshot.hud.status == .Idle })
+        XCTAssertTrue(settle(view), "the first frame's pivot marker has faded")
+        var right = pointloom.KeyEvent()
+        right.key = .Right
+        right.down = true
+        XCTAssertTrue(model.handleKey(right, focus: .Viewport))
+        let held = view.framesDrawn
+        XCTAssertTrue(spin(timeout: 5) { view.framesDrawn >= held + 6 })
+        right.down = false
+        _ = model.handleKey(right, focus: .Viewport)
+        XCTAssertTrue(settle(view), "drawing stops once the rotation and the pivot marker are done")
+    }
+
     func testTheColorModeControlFollowsTheActiveCloudAndSwitchesModes() throws {
         let folder = try makeFolder()
         try Self.pcd(count: 20, intensity: true).write(to: folder.appendingPathComponent("a.pcd"))
@@ -93,6 +141,30 @@ final class ViewportTests: XCTestCase {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         return condition()
+    }
+
+    private func run(for seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// Waits until the view has drawn nothing for a while.
+    private func settle(_ view: PointloomMetalView, timeout: TimeInterval = 10) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = view.framesDrawn
+        var quietSince = Date()
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            if view.framesDrawn != last {
+                last = view.framesDrawn
+                quietSince = Date()
+            } else if Date().timeIntervalSince(quietSince) > 0.3 {
+                return true
+            }
+        }
+        return false
     }
 
     private func wait<T>(timeout: TimeInterval = 20, for value: () -> T?) -> T? {

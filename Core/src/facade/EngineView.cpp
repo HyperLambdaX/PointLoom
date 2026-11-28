@@ -138,17 +138,18 @@ double Engine::Impl::panFallbackDepth() const noexcept {
   return 10.0;
 }
 
-void Engine::Impl::fitActive(bool fullExtent) {
-  if (!displayed_) return;
+bool Engine::Impl::fitActive(bool fullExtent) {
+  if (!displayed_) return false;
   settleCamera();
   const Bounds3d& bounds = fullExtent ? displayed_->stats.sourceBounds : displayed_->stats.robustBounds;
   if (!camera::fitBounds(camera_, viewport_, bounds, PivotSource::ActiveCenter)) {
     raiseToast(ToastKind::NoPoints);
-    return;
+    return false;
   }
   showPivotMarker();
   markUiChanged();
   requestRedraw();
+  return true;
 }
 
 void Engine::Impl::resetView() {

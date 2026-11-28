@@ -9,6 +9,59 @@ import SwiftUI
 final class PointloomMetalView: MTKView {
     weak var model: EngineModel?
 
+    // MARK: - Frame scheduling (SPEC 9.3)
+    //
+    // The view draws explicitly: MTKView is paused and ignores setNeedsDisplay,
+    // so it never draws on its own, and a display link of the view's own calls
+    // draw() at the next screen refresh while a redraw is pending or the core
+    // animates. MetalKit's internal scheduling stopped drawing for good when
+    // the App was launched by opening a folder from Finder or `open` (the
+    // viewport stayed blank), so the viewport does not depend on it.
+
+    /// Frames drawn by this view (for tests).
+    private(set) var framesDrawn = 0
+    private var redrawPending = false
+    private var continuous = false
+    /// Read in deinit, which is not on the main actor; touched only on the main thread.
+    nonisolated(unsafe) private var frameLink: CADisplayLink?
+
+    deinit {
+        frameLink?.invalidate()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // A display link follows the screen of the window it was made for:
+        // start over in the new window and draw its first frame there.
+        frameLink?.invalidate()
+        frameLink = nil
+        if window != nil { redrawPending = true }
+        updateFrameLink()
+    }
+
+    private func updateFrameLink() {
+        let wanted = redrawPending || continuous
+        if wanted && frameLink == nil && window != nil {
+            let link = displayLink(target: FrameLinkTarget(view: self), selector: #selector(FrameLinkTarget.step(_:)))
+            // MTKView's default rate, also on ProMotion displays.
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            frameLink = link
+        }
+        frameLink?.isPaused = !wanted
+    }
+
+    fileprivate func frameLinkFired() {
+        guard redrawPending || continuous else {
+            frameLink?.isPaused = true
+            return
+        }
+        redrawPending = false
+        draw()  // MTKView.draw(): calls the delegate's draw(in:)
+        framesDrawn += 1
+        updateFrameLink()
+    }
+
     /// P mode (SPEC 9.3): the cursor becomes a crosshair.
     var pickingPivot = false {
         didSet {
@@ -97,14 +150,38 @@ final class PointloomMetalView: MTKView {
 }
 
 extension PointloomMetalView: ViewportRedrawing {
-    func setNeedsRedraw() { needsDisplay = true }
+    func setNeedsRedraw() {
+        redrawPending = true
+        updateFrameLink()
+    }
 
     func setContinuousRedraw(_ continuous: Bool) {
         // Draw on demand unless the core animates (inertia, held keys, centring).
-        if continuous == !isPaused { return }
-        isPaused = !continuous
-        enableSetNeedsDisplay = !continuous
-        if !continuous { needsDisplay = true }
+        guard continuous != self.continuous else { return }
+        self.continuous = continuous
+        if !continuous { redrawPending = true }  // the frame that shows where the animation ended
+        updateFrameLink()
+    }
+}
+
+/// The display link's target. It holds the view weakly: the run loop keeps the
+/// link and the link keeps its target, so a strong reference would keep a
+/// closed viewport alive.
+private final class FrameLinkTarget: NSObject {
+    weak var view: PointloomMetalView?
+
+    init(view: PointloomMetalView) {
+        self.view = view
+    }
+
+    @objc func step(_ link: CADisplayLink) {
+        MainActor.assumeIsolated {
+            guard let view else {
+                link.invalidate()
+                return
+            }
+            view.frameLinkFired()
+        }
     }
 }
 
@@ -123,8 +200,9 @@ struct ViewportView: NSViewRepresentable {
         view.depthStencilPixelFormat = pointloom.mac.MetalViewRenderer.depthPixelFormat()
         view.clearDepth = 0.0  // reverse-Z
         view.framebufferOnly = true
+        // Explicit drawing: MTKView never draws on its own; the view's display link calls draw().
         view.isPaused = true
-        view.enableSetNeedsDisplay = true
+        view.enableSetNeedsDisplay = false
         view.autoResizeDrawable = true
         // bgra8Unorm drawable + sRGB layer colourspace: the shader writes sRGB values (SPEC 7.4).
         if let layer = view.layer as? CAMetalLayer {

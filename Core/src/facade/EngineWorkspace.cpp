@@ -372,7 +372,10 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   const double t = now();
 
   if (displayed_ && displayed_->file == target && displayed_->state == DisplayCloud::State::Ready) {
-    if (camera == SwitchCamera::Fit) fitActive(false);
+    // A double-click on the row of the cloud on screen frames it and says so
+    // (SPEC 8.7). The double-click's first click has usually shown the file
+    // already, so this is the common path, not only a click on the current row.
+    if (camera == SwitchCamera::Fit && fitActive(false)) raiseToast(ToastKind::Framed);
     // Being reloaded because it changed on disk: let that load finish.
     if (requested_ == target) return;
     // Already on screen: nothing to load, but it may have changed (SPEC 8.3).
