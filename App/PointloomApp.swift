@@ -9,6 +9,7 @@ struct PointloomApp: App {
     @State private var recents: RecentItems
     @State private var opener: WorkspaceOpener
     @State private var keyboard: KeyboardRouter
+    @State private var reselect: ReselectMonitor
 
     init() {
         let model = EngineModel()
@@ -17,11 +18,14 @@ struct PointloomApp: App {
         let opener = WorkspaceOpener(model: model, recents: recents)
         let keyboard = KeyboardRouter(model: model)
         keyboard.install()
+        let reselect = ReselectMonitor(model: model)
+        reselect.install()
         _model = State(initialValue: model)
         _memoryMonitor = State(initialValue: MemoryPressureMonitor(model: model))
         _recents = State(initialValue: recents)
         _opener = State(initialValue: opener)
         _keyboard = State(initialValue: keyboard)
+        _reselect = State(initialValue: reselect)
         AppDelegate.model = model
         AppDelegate.opener = opener
         #if DEBUG
@@ -35,7 +39,7 @@ struct PointloomApp: App {
     var body: some Scene {
         // A single main window; multi-window support is not part of v1.
         Window("Pointloom", id: "main") {
-            ContentView(model: model, opener: opener)
+            ContentView(model: model, opener: opener, reselect: reselect)
         }
         .commands {
             AppCommands(model: model, opener: opener, recents: recents)

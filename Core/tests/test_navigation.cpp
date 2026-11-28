@@ -420,29 +420,97 @@ TEST_CASE("A file that failed is retried only after it changed", "[navigation][f
   CHECK(f.engine->fileRows()[1].state == RowState::Failed);
   CHECK(f.engine->fileRows()[1].error == FileError::Truncated);
 
-  // Selected again, unchanged: the old error, no new decode.
-  f.clock.advance(1.0);
-  f.engine->selectFile(f.idOf("good.pcd"), false);
-  f.pump();
-  f.clock.advance(1.0);
-  f.engine->selectFile(bad, false);
-  f.io.runAll();
-  f.process();
-  CHECK(f.decode.pending() == 0);
-  CHECK(f.snap().hud.status == LoadStatus::Failed);
+  SECTION("selected again after another file") {
+    // Unchanged: the old error, no new decode.
+    f.clock.advance(1.0);
+    f.engine->selectFile(f.idOf("good.pcd"), false);
+    f.pump();
+    f.clock.advance(1.0);
+    f.engine->selectFile(bad, false);
+    f.io.runAll();
+    f.process();
+    CHECK(f.decode.pending() == 0);
+    CHECK(f.snap().hud.status == LoadStatus::Failed);
 
-  // Fixed on disk: retried and shown.
-  test::writeBytes(f.file("z_broken.pcd"), broken);
-  bumpModificationTime(f.file("z_broken.pcd"));
-  f.clock.advance(1.0);
-  f.engine->selectFile(f.idOf("good.pcd"), false);
+    // Fixed on disk: retried and shown.
+    test::writeBytes(f.file("z_broken.pcd"), broken);
+    bumpModificationTime(f.file("z_broken.pcd"));
+    f.clock.advance(1.0);
+    f.engine->selectFile(f.idOf("good.pcd"), false);
+    f.pump();
+    f.clock.advance(1.0);
+    f.engine->selectFile(bad, false);
+    f.pump();
+    CHECK(f.displayed() == bad);
+    CHECK(f.displayedPoints() == 50);
+    CHECK(f.snap().hud.status == LoadStatus::Idle);
+  }
+  SECTION("selected again while it is still selected (a click on its row)") {
+    f.clock.advance(1.0);
+    f.engine->selectFile(bad, false);
+    f.io.runAll();
+    f.process();
+    CHECK(f.decode.pending() == 0);
+    CHECK(f.snap().hud.status == LoadStatus::Failed);
+    CHECK(f.snap().hud.failure == FileError::Truncated);
+
+    test::writeBytes(f.file("z_broken.pcd"), broken);
+    bumpModificationTime(f.file("z_broken.pcd"));
+    f.clock.advance(1.0);
+    f.engine->selectFile(bad, false);
+    f.pump();
+    CHECK(f.displayed() == bad);
+    CHECK(f.displayedPoints() == 50);
+    CHECK(f.snap().hud.status == LoadStatus::Idle);
+  }
+}
+
+TEST_CASE("Selecting the selected file again is not a switch", "[navigation][refresh]") {
+  // A click on the row that is already selected (SPEC 8.3).
+  Fixture f;
+  writeCloud(f.file("a.pcd"), 40);
+  writeCloud(f.file("b.pcd"), 50);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
   f.pump();
-  f.clock.advance(1.0);
-  f.engine->selectFile(bad, false);
-  f.pump();
-  CHECK(f.displayed() == bad);
-  CHECK(f.displayedPoints() == 50);
-  CHECK(f.snap().hud.status == LoadStatus::Idle);
+  const FileId a = f.idOf("a.pcd");
+  const FileId b = f.idOf("b.pcd");
+  REQUIRE(f.displayed() == a);
+
+  SECTION("the next switch is not debounced by it") {
+    f.clock.advance(1.0);
+    f.engine->selectFile(a, false);
+    f.clock.advance(0.01);  // well inside the 80 ms debounce window
+    f.engine->selectFile(b, false);
+    CHECK(f.decode.pending() == 1);  // loading at once
+    f.pump();
+    CHECK(f.displayed() == b);
+  }
+  SECTION("a reload in progress is not restarted") {
+    writeCloud(f.file("a.pcd"), 44);
+    bumpModificationTime(f.file("a.pcd"));
+    f.clock.advance(1.0);
+    f.engine->selectFile(a, false);
+    f.io.runAll();  // the stat
+    f.process();    // changed on disk: reload
+    REQUIRE(f.snap().hud.requested == a);
+    f.engine->selectFile(a, true);  // clicked again (a double-click) while it reloads
+    CHECK(f.snap().hud.requested == a);
+    f.pump();
+    CHECK(f.displayedPoints() == 44);
+  }
+  SECTION("a cancelled load starts again") {
+    f.clock.advance(1.0);
+    f.engine->selectFile(b, false);
+    REQUIRE(f.press(Key::Escape));
+    f.pump();
+    REQUIRE(f.snap().hud.status == LoadStatus::Cancelled);
+    f.clock.advance(1.0);
+    f.engine->selectFile(b, false);
+    CHECK(f.snap().hud.requested == b);
+    f.pump();
+    CHECK(f.displayed() == b);
+    CHECK(f.snap().hud.status == LoadStatus::Idle);
+  }
 }
 
 TEST_CASE("Search keeps the selection when it still matches, else selects the first result", "[navigation][search]") {

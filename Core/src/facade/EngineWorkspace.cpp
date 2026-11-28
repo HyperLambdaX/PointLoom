@@ -345,7 +345,12 @@ void Engine::Impl::setQuery(const char* utf8) {
   markUiChanged();
 }
 
-void Engine::Impl::selectFile(FileId id, bool fitActive) { navigate(id, fitActive); }
+void Engine::Impl::selectFile(FileId id, bool fitActive) {
+  // Clicking the file that is already selected selects it again (SPEC 8.3): it
+  // is checked on disk, or loaded at once when it is not on screen. That is not
+  // a switch, so it neither waits for the debounce nor delays the next switch.
+  navigate(id, fitActive, /*debounce=*/id != selected_);
+}
 
 void Engine::Impl::step(int direction) {
   const FileId target = workspace_.neighbor(selected_, direction);
@@ -364,11 +369,13 @@ void Engine::Impl::navigate(FileId target, bool fitActive, bool debounce) {
   const double t = now();
 
   if (displayed_ && displayed_->file == target && displayed_->state == DisplayCloud::State::Ready) {
+    if (fitActive) this->fitActive(false);
+    // Being reloaded because it changed on disk: let that load finish.
+    if (requested_ == target) return;
     // Already on screen: nothing to load, but it may have changed (SPEC 8.3).
     dropLoadRequests();
     requested_ = 0;
     if (debounce) lastSwitchAt_ = t;
-    if (fitActive) this->fitActive(false);
     startStatCheck(target, false);
     return;
   }

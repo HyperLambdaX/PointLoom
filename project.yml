@@ -126,7 +126,8 @@ targets:
       gatherCoverageData: false
 
   # Bridge smoke tests. A plain (non-hosted) test bundle that links the native
-  # libraries and compiles the App's Bridge layer, so it needs no UI.
+  # libraries and compiles the App's Bridge layer plus the few App files the
+  # tests exercise; the sidebar tests host SwiftUI views in their own window.
   PointloomTests:
     type: bundle.unit-test
     platform: macOS
@@ -136,6 +137,9 @@ targets:
       - path: App/Platform/KeyTranslation.swift
       - path: App/Platform/OpenTargets.swift
       - path: App/Platform/RecentItems.swift
+      - path: App/Platform/ReselectMonitor.swift
+      - path: App/Views/SidebarView.swift
+      - path: App/Views/HudView.swift
     dependencies:
       - target: PointloomNative
         link: false
