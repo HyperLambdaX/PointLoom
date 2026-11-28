@@ -1,0 +1,433 @@
+// Engine: workspace, scanning, refresh and navigation (SPEC 8.3).
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <iterator>
+#include <system_error>
+
+#include "facade/EngineImpl.hpp"
+
+namespace pointloom {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr double kSwitchDebounceSeconds = 0.080;  // SPEC 8.3: leading-edge debounce
+constexpr size_t kListingBatch = 256;
+constexpr size_t kHeaderBatch = 32;
+
+OpenResult openError(const std::error_code& ec) {
+  if (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted) return OpenResult::AccessDenied;
+  if (ec == std::errc::no_such_file_or_directory) return OpenResult::NotFound;
+  return OpenResult::Failed;
+}
+
+// The App passes UTF-8; on macOS the native narrow path encoding is UTF-8 too.
+fs::path pathFromUtf8(const char* utf8) { return fs::path(std::string(utf8)); }
+
+bool contains(const std::vector<FileId>& ids, FileId id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
+
+}  // namespace
+
+// ---- Opening ----------------------------------------------------------------------
+
+OpenResult Engine::Impl::openFolder(const char* utf8Path) {
+  if (shutDown_ || utf8Path == nullptr || *utf8Path == '\0') return OpenResult::Failed;
+  const fs::path path = pathFromUtf8(utf8Path);
+  std::error_code ec;
+  const fs::file_status status = fs::status(path, ec);
+  if (status.type() == fs::file_type::not_found) return OpenResult::NotFound;
+  if (ec) return openError(ec);
+  if (!fs::is_directory(status)) return OpenResult::NotAFolder;
+  { fs::directory_iterator probe(path, ec); }  // may we list it?
+  if (ec) return openError(ec);
+
+  beginWorkspace(WorkspaceKind::Folder, path);
+  autoSelectAfterWalk_ = true;  // show the first file once the listing is complete
+  startWalk(false);
+  return OpenResult::Opened;
+}
+
+OpenResult Engine::Impl::openFile(const char* utf8Path) {
+  if (shutDown_ || utf8Path == nullptr || *utf8Path == '\0') return OpenResult::Failed;
+  const fs::path path = pathFromUtf8(utf8Path);
+  std::error_code ec;
+  const fs::file_status status = fs::status(path, ec);
+  if (status.type() == fs::file_type::not_found) return OpenResult::NotFound;
+  if (ec) return openError(ec);
+  if (!fs::is_regular_file(status)) return OpenResult::NotAFile;
+  {
+    io::ReadOnlyFile probe;  // may we read it?
+    const io::ReadError e = probe.open(path);
+    if (e.code == io::ReadErrorCode::NotFound) return OpenResult::NotFound;
+    if (!e.ok()) return e.sysErrno == EACCES || e.sysErrno == EPERM ? OpenResult::AccessDenied : OpenResult::Failed;
+  }
+
+  workspace::ListedFile listed;
+  listed.relativePath = path.filename().string();
+  listed.size = fs::file_size(path, ec);
+  const auto mtime = fs::last_write_time(path, ec);
+  if (!ec) {
+    listed.mtimeNs = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
+  }
+  const fs::path folder = path.parent_path();
+  beginWorkspace(WorkspaceKind::SingleFile, folder.empty() ? fs::path(".") : folder);
+  const std::vector<FileId> ids = workspace_.addListed({listed});
+  if (!ids.empty()) navigate(ids.front(), false);
+  markUiChanged();
+  return OpenResult::Opened;
+}
+
+void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool keepDisplayed) {
+  ++workspaceEpoch_;
+  ++viewRequestId_;
+  if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
+  scanCancel_.reset();
+  if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
+  syntheticLoading_ = false;
+  dropLoadRequests();  // an in-flight job finishes as cancelled and returns its memory
+  if (publishing_) {
+    releaseCloud(*publishing_);
+    publishing_.reset();
+    unpublished_.clear();
+  }
+  if (displayed_ && !keepDisplayed) {
+    releaseCloud(*displayed_);
+    displayed_.reset();
+  }
+  if (carry_ && carry_->cloud) releaseCloud(*carry_->cloud);
+  carry_.reset();
+
+  workspace_.reset(kind, root);
+  walking_ = false;
+  autoSelectAfterWalk_ = false;
+  refreshListing_.clear();
+  pendingHeaderReads_ = 0;
+  selected_ = 0;
+  requested_ = 0;
+  failedFile_ = 0;
+  failure_ = FileError::None;
+  cancelledStatus_ = false;
+  firstInWorkspace_ = true;
+  lastSwitchAt_ = -1.0e9;  // switches in the old workspace do not debounce this one
+  markUiChanged();
+  requestRedraw();
+}
+
+// ---- Scanning -------------------------------------------------------------------
+
+void Engine::Impl::startWalk(bool refresh) {
+  if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
+  auto cancel = std::make_shared<std::atomic<bool>>(false);
+  scanCancel_ = cancel;
+  const uint64_t scanId = ++scanId_;
+  const uint64_t epoch = workspaceEpoch_;
+  const fs::path root = workspace_.root();
+  walking_ = true;
+  refreshListing_.clear();
+  const bool submitted = io_->submit([this, root, epoch, scanId, refresh, cancel] {
+    workspace::walkFolder(root, *cancel, kListingBatch,
+                          [&](std::vector<workspace::ListedFile>&& batch, bool done, bool complete) {
+                            ScanListed ev;
+                            ev.epoch = epoch;
+                            ev.scanId = scanId;
+                            ev.refresh = refresh;
+                            ev.done = done;
+                            ev.complete = complete;
+                            ev.files = std::move(batch);
+                            events_.push(std::move(ev));
+                            notifier_.signalPendingWork();
+                          });
+  });
+  if (!submitted) walking_ = false;
+  markUiChanged();
+}
+
+void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
+  for (size_t begin = 0; begin < ids.size(); begin += kHeaderBatch) {
+    std::vector<std::pair<FileId, fs::path>> batch;
+    for (size_t k = begin; k < std::min(ids.size(), begin + kHeaderBatch); ++k) {
+      if (const workspace::FileEntry* e = workspace_.find(ids[k])) batch.emplace_back(e->id, workspace_.absolutePath(*e));
+    }
+    if (batch.empty()) continue;
+    const uint64_t epoch = workspaceEpoch_;
+    const std::shared_ptr<std::atomic<bool>> cancel = scanCancel_;
+    const bool submitted = io_->submit([this, epoch, cancel, batch = std::move(batch)] {
+      HeadersRead ev;
+      ev.epoch = epoch;
+      for (const auto& [id, path] : batch) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) break;
+        ev.results.push_back(workspace::readHeaderFor(id, path));
+      }
+      events_.push(std::move(ev));
+      notifier_.signalPendingWork();
+    });
+    if (submitted) ++pendingHeaderReads_;
+  }
+}
+
+void Engine::Impl::handleEvent(ScanListed& e) {
+  if (e.epoch != workspaceEpoch_ || e.scanId != scanId_) return;
+  if (e.refresh) {
+    refreshListing_.insert(refreshListing_.end(), std::make_move_iterator(e.files.begin()),
+                           std::make_move_iterator(e.files.end()));
+    if (!e.done) return;
+    walking_ = false;
+    std::vector<workspace::ListedFile> listing = std::move(refreshListing_);
+    refreshListing_.clear();
+    if (e.complete) {
+      applyRefresh(listing);
+    } else {
+      scheduleHeaderReads(workspace_.addListed(listing));  // partial walk: add, never remove
+    }
+    markUiChanged();
+    return;
+  }
+
+  const std::vector<FileId> added = workspace_.addListed(e.files);
+  if (carry_) adoptCarry();
+  scheduleHeaderReads(added);
+  if (e.done) {
+    walking_ = false;
+    finishCarry();
+    if (autoSelectAfterWalk_ && selected_ == 0 && !workspace_.navigation().empty()) {
+      navigate(workspace_.navigation().front(), false, /*debounce=*/false);
+    }
+    autoSelectAfterWalk_ = false;
+  }
+  markUiChanged();
+}
+
+void Engine::Impl::handleEvent(HeadersRead& e) {
+  if (e.epoch != workspaceEpoch_) return;
+  if (pendingHeaderReads_ > 0) --pendingHeaderReads_;
+  for (workspace::HeaderReadResult& r : e.results) {
+    workspace::FileEntry* entry = workspace_.find(r.id);
+    if (entry == nullptr) continue;
+    entry->metaRevision = r.revision;
+    if (r.error.ok()) {
+      entry->meta = workspace::MetaState::Ready;
+      entry->header = std::move(r.header);
+      entry->metaError = {};
+    } else {
+      entry->meta = workspace::MetaState::Failed;
+      entry->metaError = r.error;
+      entry->header.reset();
+    }
+  }
+  workspace_.touch();
+  markUiChanged();
+}
+
+// ---- Reload Folder and Browse Enclosing Folder ---------------------------------------
+
+void Engine::Impl::reloadFolder() {
+  switch (workspace_.kind()) {
+    case WorkspaceKind::Folder:
+      startWalk(true);
+      break;
+    case WorkspaceKind::SingleFile:
+      if (!workspace_.files().empty()) startStatCheck(workspace_.files().front().id, true);
+      break;
+    case WorkspaceKind::None:
+      break;
+  }
+}
+
+void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing) {
+  const std::vector<FileId> oldNavigation = workspace_.navigation();
+  const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing);
+
+  // The selected file disappeared: select its neighbour (SPEC 8.3).
+  if (selected_ != 0 && contains(r.removed, selected_)) {
+    const FileId replacement = workspace_.replacementFor(selected_, oldNavigation, workspace_.navigation());
+    if (replacement != 0) {
+      navigate(replacement, false, /*debounce=*/false);
+    } else {
+      dropLoadRequests();
+      selected_ = 0;
+      requested_ = 0;
+    }
+  }
+  // With a replacement selected, the old cloud stays (dimmed) until the new
+  // one is ready; with none, a cloud whose file is gone goes now.
+  if (displayed_ && selected_ == 0 && workspace_.find(displayed_->file) == nullptr) {
+    releaseCloud(*displayed_);  // deferred until the GPU is done with it
+    displayed_.reset();
+  }
+
+  // New and changed files: read their headers (again).
+  std::vector<FileId> reread = r.added;
+  for (FileId id : r.changed) {
+    if (workspace::FileEntry* e = workspace_.find(id)) {
+      e->meta = workspace::MetaState::Pending;
+      e->header.reset();
+      reread.push_back(id);
+    }
+  }
+  scheduleHeaderReads(reread);
+
+  // The file on screen changed on disk: reload it. A file that failed is
+  // retried if it changed.
+  if (selected_ != 0 && requested_ == 0) {
+    const workspace::FileEntry* e = workspace_.find(selected_);
+    const bool shown = displayed_ && displayed_->file == selected_;
+    if (e != nullptr && shown &&
+        (e->fileBytes != displayed_->revision.size || e->listedMtimeNs != displayed_->revision.mtimeNs)) {
+      requested_ = selected_;
+      switchedAt_ = now();
+      raiseToast(ToastKind::FileReloaded);
+      requestLoad(selected_, false, true);
+    } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
+      navigate(selected_, false, /*debounce=*/false);
+    }
+  }
+  workspace_.touch();
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::browseEnclosingFolder() {
+  if (workspace_.kind() != WorkspaceKind::SingleFile || workspace_.files().empty()) return;
+  const workspace::FileEntry& entry = workspace_.files().front();
+  Carry carry;
+  carry.relativePath = entry.name;
+  if (displayed_ && displayed_->file == entry.id) {
+    carry.cloud = std::move(displayed_);
+    displayed_.reset();
+  }
+  const fs::path folder = workspace_.root();
+  beginWorkspace(WorkspaceKind::Folder, folder);
+  carry_ = std::move(carry);
+  autoSelectAfterWalk_ = true;
+  startWalk(false);
+}
+
+void Engine::Impl::adoptCarry() {
+  const FileId id = workspace_.idForRelativePath(carry_->relativePath);
+  if (id == 0 || workspace_.find(id) == nullptr) return;
+  Carry carry = std::move(*carry_);
+  carry_.reset();
+  autoSelectAfterWalk_ = false;
+  if (!carry.cloud) {
+    navigate(id, false, /*debounce=*/false);
+    return;
+  }
+  // The file stays on screen: no reload, no camera change.
+  ++viewRequestId_;
+  selected_ = id;
+  carry.cloud->file = id;
+  carry.cloud->epoch = workspaceEpoch_;
+  displayed_ = std::move(carry.cloud);
+  firstInWorkspace_ = false;
+  startStatCheck(id, false);  // it may have changed meanwhile
+  workspace_.touch();
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::finishCarry() {
+  if (!carry_) return;
+  if (carry_->cloud) releaseCloud(*carry_->cloud);  // the file is gone
+  carry_.reset();
+}
+
+// ---- Search, selection and navigation ---------------------------------------------
+
+void Engine::Impl::setQuery(const char* utf8) {
+  workspace_.setQuery(utf8);
+  // Keep the current file if it still matches, else take the first result.
+  if ((selected_ == 0 || workspace_.navigationIndex(selected_) < 0) && !workspace_.navigation().empty()) {
+    navigate(workspace_.navigation().front(), false);
+  }
+  markUiChanged();
+}
+
+void Engine::Impl::selectFile(FileId id, bool fitActive) { navigate(id, fitActive); }
+
+void Engine::Impl::step(int direction) {
+  const FileId target = workspace_.neighbor(selected_, direction);
+  if (target != 0 && target != selected_) navigate(target, false);
+}
+
+void Engine::Impl::navigate(FileId target, bool fitActive, bool debounce) {
+  if (workspace_.find(target) == nullptr) return;
+  ++viewRequestId_;
+  selected_ = target;
+  cancelledStatus_ = false;
+  failedFile_ = 0;
+  workspace_.touch();
+  markUiChanged();
+  requestRedraw();
+  const double t = now();
+
+  if (displayed_ && displayed_->file == target && displayed_->state == DisplayCloud::State::Ready) {
+    // Already on screen: nothing to load, but it may have changed (SPEC 8.3).
+    dropLoadRequests();
+    requested_ = 0;
+    if (debounce) lastSwitchAt_ = t;
+    if (fitActive) this->fitActive(false);
+    startStatCheck(target, false);
+    return;
+  }
+
+  requested_ = target;
+  switchedAt_ = t;
+  // A load for another file is stale now; M2 keeps no cache, so cancel it.
+  if (job_ && job_->file != target) cancelJob();
+  if (next_ && next_->file != target) next_.reset();
+
+  // Leading-edge debounce: a single switch loads at once; quick repeated
+  // switches load only the last file, 80 ms after the switching stops.
+  // Switches the engine makes itself neither wait nor delay the user's next one.
+  const bool leadingEdge = !debounce || t - lastSwitchAt_ >= kSwitchDebounceSeconds;
+  if (debounce) lastSwitchAt_ = t;
+  if (leadingEdge) {
+    timers_.cancel(TimerKind::LoadDebounce);
+    debounceFile_ = 0;
+    requestLoad(target, fitActive, false);
+  } else {
+    debounceFile_ = target;
+    debounceFit_ = fitActive;
+    timers_.schedule(TimerKind::LoadDebounce, t + kSwitchDebounceSeconds);
+  }
+}
+
+// ---- Rows ---------------------------------------------------------------------------
+
+std::vector<FileRow> Engine::Impl::fileRows() const {
+  std::vector<FileRow> rows;
+  rows.reserve(workspace_.navigation().size());
+  const FileId shown = displayed_ ? displayed_->file : 0;
+  for (FileId id : workspace_.navigation()) {
+    const workspace::FileEntry* e = workspace_.find(id);
+    if (e == nullptr) continue;
+    FileRow row;
+    row.id = id;
+    row.name = e->name;
+    row.subfolder = e->subfolder;
+    row.pointCount = e->header ? e->header->pointCount : 0;
+    row.fileBytes = e->fileBytes;
+    row.matches = e->matches;
+    if (id == requested_) {
+      row.state = RowState::Loading;
+    } else if (e->loadFailed) {
+      row.state = RowState::Failed;
+      row.error = toFileError(e->loadError);
+    } else if (e->meta == workspace::MetaState::Failed) {
+      row.state = RowState::Failed;
+      row.error = toFileError(e->metaError);
+    } else if (id == shown) {
+      row.state = RowState::Ready;
+    }
+    row.active = id == selected_;
+    row.visible = row.active;  // single mode: only the active cloud is visible
+    row.precisionWarning = e->precisionWarning;
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
+}  // namespace pointloom

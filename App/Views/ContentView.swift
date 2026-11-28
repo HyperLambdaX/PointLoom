@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     let model: EngineModel
+    let opener: WorkspaceOpener
+    @State private var dropTargeted = false
 
     var body: some View {
         NavigationSplitView {
@@ -20,28 +22,46 @@ struct ContentView: View {
                     Text(model.engineAvailable ? "Metal is not available on this Mac" : "The engine could not be started")
                         .foregroundStyle(.secondary)
                 }
-                if !model.snapshot.hasData {
+                if model.snapshot.workspaceKind == .None && !model.snapshot.hasData {
                     EmptyStateView()
+                } else if !model.snapshot.hasData && model.snapshot.scanning {
+                    CenteredHint(text: "Scanning…")
                 }
                 HudView(snapshot: model.snapshot)
+                if dropTargeted {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                        .padding(6)
+                        .allowsHitTesting(false)
+                }
             }
         }
+        .navigationTitle(windowTitle)
         .frame(minWidth: 800, minHeight: 500)
+        // A folder opens as a folder, a .pcd file (any letter case) as a single file.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first, opener.canOpen(url) else { return false }
+            return opener.open(url)
+        } isTargeted: { dropTargeted = $0 }
     }
-}
 
-struct SidebarView: View {
-    let model: EngineModel
-
-    var body: some View {
-        // The file list arrives in M2; the sidebar stays empty until then.
-        Color.clear
+    private var windowTitle: String {
+        let name = String(model.snapshot.workspaceName)
+        return name.isEmpty ? "Pointloom" : name
     }
 }
 
 struct EmptyStateView: View {
     var body: some View {
-        Text("Open a folder (⌘O) or a PCD file (⇧⌘O)")
+        CenteredHint(text: "Open a folder (⌘O) or a PCD file (⇧⌘O)")
+    }
+}
+
+struct CenteredHint: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
             .font(.callout)
             .foregroundStyle(.white.opacity(0.45))
             .allowsHitTesting(false)
@@ -49,15 +69,50 @@ struct EmptyStateView: View {
 }
 
 #if DEBUG
+@MainActor
+private func previewOpener(_ model: EngineModel) -> WorkspaceOpener {
+    WorkspaceOpener(model: model, recents: RecentItems(defaults: UserDefaults(suiteName: "PointloomPreview") ?? .standard))
+}
+
 #Preview("Synthetic Cloud") {
     let model = EngineModel()
     model.loadSyntheticCloud(points: 100_000)
-    return ContentView(model: model)
+    return ContentView(model: model, opener: previewOpener(model))
+        .frame(width: 1000, height: 640)
+}
+
+/// Lets the engine's background work finish before a preview snapshot. The
+/// preview builder runs on the main queue, so the engine's main-queue
+/// callbacks cannot run meanwhile: process the event queue directly.
+@MainActor
+private func previewSpin(_ model: EngineModel, until condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(1.5)  // previews give up after 5 s in total
+    while !condition() && Date() < deadline {
+        model.processEvents()
+        Thread.sleep(forTimeInterval: 0.005)
+    }
+}
+
+#Preview("Folder") {
+    // The PCL fixtures, located from this source file (no machine paths in the repo).
+    let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Core/tests/fixtures/pcl")
+    let model = EngineModel()
+    model.setViewport(widthPx: 1220, heightPx: 1120, backingScale: 2)
+    _ = model.openFolder(path: fixtures.path)
+    previewSpin(model) { !model.snapshot.scanning && model.snapshot.hasData && model.snapshot.hud.status != .Loading }
+    if let row = model.rows.first(where: { $0.name == "xyzrgb_padded_binary.pcd" }) {
+        model.selectFile(row.id, fitActive: false)
+        previewSpin(model) { model.snapshot.hud.displayed == row.id && model.snapshot.hud.status == .Idle }
+    }
+    return ContentView(model: model, opener: previewOpener(model))
         .frame(width: 1000, height: 640)
 }
 
 #Preview("Empty State") {
-    ContentView(model: EngineModel())
+    let model = EngineModel()
+    return ContentView(model: model, opener: previewOpener(model))
         .frame(width: 1000, height: 640)
 }
 #endif

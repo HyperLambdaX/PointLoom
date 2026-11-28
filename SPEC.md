@@ -166,6 +166,7 @@ M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决�
 - **ADR-019 Swift 通过桥接层的 `EngineHost` 使用 Engine：`EngineHost` 用 `SWIFT_SHARED_REFERENCE` 导入 Swift，把 Facade 的方法逐个转发给核心的 `Engine`，并持有 Metal 资源、按 7.1 的顺序销毁，析构总在主线程执行；核心的 `Engine` 和头文件不带任何 Swift 标注。**（M0 确定）
 - **ADR-020 App 通过 Xcode 聚合目标调用 CMake，把三个库编成静态库后链接；着色器在构建时编译并嵌进 `PointloomMetal`；只支持 Apple Silicon（arm64）。**（M0 确定）
 - **ADR-021 块级打乱在解码时完成：解码器把每块直接写到打乱后的位置，最后按显示顺序稳定压实无效点，不用打乱临时区；统计量直接用显示顺序的前缀（它本身就是按块随机抽取的样本）；共享缓冲区保持默认的 CPU 缓存模式，不能用 write-combined。**（M1 确定）
+- **ADR-022 打开对话框由 App 直接弹出：App 拿到路径（菜单、Open Recent、拖放、Dock）后调用 `openFolder` / `openFile`，核心返回 `OpenResult`，确认打开成功后 App 才加入 Open Recent；Browse Enclosing Folder 和 Reload Folder 仍是核心的 Action；打开对话框的过滤和拖放的判断按扩展名。**（M2 确定）
 
 ## 7. 接口
 
@@ -191,7 +192,7 @@ struct Vec3d { double x, y, z; };
 struct MatchRange { int begin, end; };  // UTF-8 字节偏移，左闭右开
 
 enum class Action : uint16_t {          // 菜单命令和按键最终都落到这些动作上
-  OpenFolder, OpenFile, BrowseEnclosingFolder, ReloadFolder,
+  BrowseEnclosingFolder, ReloadFolder,   // 打开文件夹 / 文件不是 Action：App 直接弹出对话框（ADR-022）
   Next, Previous, NextKeepView, PreviousKeepView,
   FitActive, FitActiveFullExtent, FitVisible, ResetView,
   PickPivot, PivotAtScreenCenter, ToggleOverlayMode,
@@ -230,19 +231,22 @@ struct HudInfo {                        // 结构化数据，由 App 负责格�
 
 struct UiSnapshot {
   uint64_t revision;                    // 只有内容变化时才递增；App 据此决定是否刷新界面
-  std::vector<FileRow> rows;            // 导航列表；多云模式下 pinned 行排在最前
+  uint64_t rowsRevision;                // 导航列表变化时递增；列表本身用 Engine::fileRows() 取，避免每次复制几千行
+  WorkspaceKind workspaceKind; std::string workspaceName;   // 文件夹模式 / 单文件模式，窗口标题
+  uint32_t totalFiles, matchingFiles; bool scanning;
   DisplayMode mode;                     // Single / Overlay
   HudInfo hud; LegendInfo legend; InspectorInfo inspector; PerfInfo perf;
   bool hasData; bool canBrowseEnclosingFolder; bool pickingPivot;
 };
 
-enum class EventKind : uint8_t { PendingWork, NeedsRedraw, ShowOpenPanel /* … */ };
+enum class EventKind : uint8_t { PendingWork, NeedsRedraw };
 
 class Engine {
 public:
   // 工作区
-  void openFolder(const char* utf8Path) noexcept;
-  void openFile(const char* utf8Path) noexcept;
+  OpenResult openFolder(const char* utf8Path) noexcept;   // Opened / NotFound / NotAFolder / AccessDenied …
+  OpenResult openFile(const char* utf8Path) noexcept;
+  std::vector<FileRow> fileRows() const noexcept;         // 导航列表；多云模式下 pinned 行排在最前
   void setQuery(const char* utf8) noexcept;
   void selectFile(FileId id, bool fitActive) noexcept;   // 点击列表行；双击时 fitActive = true
   void setVisible(FileId id, bool visible) noexcept;     // 多云模式下的显示开关
@@ -271,7 +275,7 @@ public:
 - **失焦**：窗口失去焦点、App 进入后台、弹出模态窗口或文件对话框时调用 `releaseAllInputs`，结束按住的方向键和进行中的拖动。否则按住 → 时切到别的 App，keyUp 送不到我们的窗口，视图会一直转下去。
 - `processPendingEvents()` 每次处理的事件数量有上限；没处理完时，核心再发一次 `PendingWork` 事件。
 - App 只在 `UiSnapshot.revision` 变化时刷新界面，不要每一帧都复制几千行的文件列表。
-- "Open Folder"这类需要系统对话框的动作：核心发出 `ShowOpenPanel` 事件，由 App 弹出 `NSOpenPanel`；或者 App 在菜单里直接弹出对话框，再调用 `openFolder`。两种方式选一种，记进 ADR。
+- "Open Folder"这类需要系统对话框的动作：M2 选定由 App 在菜单里直接弹出 `NSOpenPanel`，再调用 `openFolder` / `openFile`；核心不发 `ShowOpenPanel` 事件（ADR-022）。
 
 ### 7.3 核心与 GPU 后端之间的接口（C++ 内部，必须）
 
@@ -525,9 +529,10 @@ struct WorkspaceState {                 // 核心内部状态，不受 7.1 的�
 **打开与扫描**：
 
 - 启动时什么都不加载（不自动重新打开上次的文件夹）。
+- 打开文件夹后，目录列表完成时自动选中导航列表的第一个文件，像浏览照片一样直接显示（M2）。
 - **打开文件夹**：递归扫描其中所有 PCD，进入"文件夹模式"。**打开单个文件**：进入"单文件模式"，列表里只有这一个文件；**Browse Enclosing Folder** 切换到它所在的文件夹，并保持选中这个文件。
 - **打开新的工作区时**：清空 `visible`、`overlayVisible` 和 `selected` / `requested` / `displayed`，`workspaceEpoch` 递增；保留当前的显示模式和着色模式。
-- 用 `std::filesystem::recursive_directory_iterator`，打开 `skip_permission_denied`，不跟随符号链接；跳过以 `.` 开头的隐藏文件和目录，以及 `.app` 等 macOS 包目录；扩展名不区分大小写。
+- 用 `std::filesystem::recursive_directory_iterator`，打开 `skip_permission_denied`，不进入指向目录的符号链接（指向文件的符号链接照常列出）；跳过以 `.` 开头的隐藏文件和目录，以及 `.app` 等 macOS 包目录（核心不能询问系统，按扩展名清单判断，见 `Core/src/workspace/Scanner.cpp`）；扩展名不区分大小写。
 - 每个文件只读文件头。后台并发读取（限制并发数，比如 8），分批把结果交回主线程，边扫描边更新列表。列表的选中状态跟随 `FileId`，扫描中途插入新文件不会让选中项跳到别的文件上。
 
 **刷新与改写检测（必须，M2）**：
@@ -541,7 +546,7 @@ struct WorkspaceState {                 // 核心内部状态，不受 7.1 的�
 
 **排序**：按相对路径做自然排序，规则尽量接近 Finder：不区分 ASCII 大小写，连续数字按数值比较（`T2` 排在 `T10` 前面），其他字符按 UTF-8 字节比较。自己实现，不引入 ICU。
 
-**搜索**（v1 只搜文件名和相对路径）：不区分 ASCII 大小写；非 ASCII 字符（比如中文）按原样匹配；空格分隔多个关键词，要求所有关键词都出现在相对路径中（AND 关系）；返回文件名里所有匹配片段的位置，由 App 负责高亮。过滤后的结果就是导航列表。过滤条件变化时：
+**搜索**（v1 只搜文件名和相对路径）：不区分 ASCII 大小写；非 ASCII 字符（比如中文）按原样匹配；空格分隔多个关键词（也接受中文输入法的全角空格 U+3000），要求所有关键词都出现在相对路径中（AND 关系）；返回文件名里所有匹配片段的位置，由 App 负责高亮。过滤后的结果就是导航列表。过滤条件变化时：
 
 - **单云模式**：如果当前文件还在结果里就保持选中，否则选中第一个结果（按切换策略处理相机）。
 - **多云模式**：不改变活动点云，也不改变可见集合。不匹配搜索条件的可见点云固定显示在列表顶部的 Visible 分组里（`FileRow.pinned`），保证随时可以关掉它们的显示开关。
@@ -883,7 +888,8 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - [x] **M1 读取与精度**（2026-11-28 完成；commit 8bbb22c、6908899，分支 `m1`）：完成 8.1 和 8.2；单元测试全部通过（包括 ASan 版本和 PCL / Open3D 样本）；用我的样例数据跑 `cloudinfo` 并汇报耗时、源坐标量化间距和局部坐标最大幅度。
 - [ ] **M2 文件浏览**：
   - 核心：扫描、排序、搜索、导航（含前沿去抖）、三种版本号、选中 / 请求 / 显示分开记录、按键映射、⌘R 刷新和选中时的改写检测。
-  - 读取器以最简单的同步方式接入（解码完成后直接发布；大文件会短暂卡顿，M4 再改成异步），视口显示真实点云。
+  - 读取器在后台线程解码后发布，视口显示真实点云。M2 守住三条：同一时间只有一个解码任务（新请求取消旧任务，或让它的结果被版本号丢弃）；只保留"正在显示"和"正在请求"两个点云，不做缓存和预读；旧点云延迟释放。完整状态机留给 M4。
+  - 相机：切换文件时保持视角（Smart 策略在 M3），F 和 R 在 M2 就可用。
   - App：空状态首页、打开文件夹和单个文件（菜单、拖放、Browse Enclosing Folder、Open Recent、.pcd 类型声明）、侧边栏、搜索框、KeyboardRouter（按 ADR-017 派发）、HUD。
   - 验收：快速连续切换后，最终显示的内容和选中的文件一致；往文件夹里新写一个文件后按 ⌘R 能看到它；文件被改写后再次选中，显示的是新内容；在搜索框里打字不会触发任何快捷键。
 - [ ] **M3 相机与渲染**：7.4 的 GPU 布局和颜色空间；五种着色模式、点大小（方点 / 圆点按尺寸切换）、色标、方向轴；←→ 旋转；F / ⌥F / R（R 用 XY 主方向）；P / ⇧P / 双击设置转动中心（先实现基础版，异步协议在 M4 完善）；鼠标和触控板操作（转动中心不在屏幕上时，旋转和缩放前自动拾取）；单云模式的切换策略和提示；精度渲染测试。验收：把任意可见点设为转动中心时画面不跳；平移后用 P 选的点仍然是转动中心；大坐标渲染通过验证。
@@ -954,3 +960,4 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-11-27 | 明确 8.7 缩放下限中的"活动点云半径"为稳健包围盒的半对角线 | 原文没有定义，M0 实现时提出，维护者确认 | 8.7；M0 | 相机数学测试通过 | 否 |
 | 2026-11-28 | M1：新增 ADR-021（块级打乱在解码时完成，不用打乱临时区；稳定压实；统计量用显示前缀；共享缓冲区用默认 CPU 缓存模式）；PCD 文件头不认识的关键字跳过并警告、未知 DATA 报错、VIEWPOINT 只保存；源坐标量化间距 F4 / F8 按各自的浮点间距、I / U 为 1、取三轴最大值；对照 PCL 1.15 确认 `_` 字段、ascii 的 rgb 和文件末尾补齐的处理；解码接口分为读文件头、规划容量、解码三步；原点的"第一块"实现为前 65536 个有效点；8.4 峰值内存去掉打乱临时区 | M1 计划评审时维护者确认；PCL 细节来自源码和样本 | ADR-021、ADR-002、ADR-006、ADR-014；7.3、8.1、8.2、8.4；M1 | 核心测试全部通过（含 ASan、PCL / Open3D 样本） | 否 |
 | 2026-11-28 | M1 补充：原点取文件开头前 65536 个有效点（不足时用全部有效点，没有有效点时按空点云处理），同步到第 6 节和 ADR-002；`COUNT` 为 0 的字段按 PCL 删除并记警告，x / y / z 报错；8.1 新增"文件头的兼容规则"（写明"像关键字"的判定、空行跳过、数据区后的多余字节静默接受）、"数据区的兼容规则"和"与 PCL 的差异"清单 D1–D18，每条都有测试；M4 增加"无效点多时换用合适大小的显示缓冲区" | 维护者对 M1 汇报的确认 | ADR-002、ADR-021；第 6 节、8.1、第 11 节；M1、M4 | 核心测试全部通过（含 ASan） | 否 |
+| 2026-11-28 | M2：读取器在后台线程解码（同一时间一个解码任务，最多两个点云，不做缓存和预读，旧点云延迟释放）；新增 ADR-022（App 直接弹出打开对话框，核心返回 `OpenResult`，打开成功才加入 Open Recent，过滤和拖放按扩展名）；7.2 的 Facade 草案改为返回 `OpenResult`、列表用 `fileRows()` + `rowsRevision`、去掉 `ShowOpenPanel`；M2 切换文件时保持视角，F / R 可用；.pcd 声明为 imported type `org.pointclouds.pcd`，并列上系统当前分配的动态标识，打开优先级用 Alternate；8.3 补充：列表完成后自动选中第一个文件、包目录按扩展名清单判断、指向文件的符号链接照常列出、搜索接受全角空格 | M2 计划评审时维护者确认（后台加载、ADR-022、相机、类型标识）；其余为实现时的细化 | ADR-022；7.2、8.3、9.2、第 11 节；M2 | 核心、Metal、App 测试全部通过（含 ASan） | 否 |

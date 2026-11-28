@@ -14,21 +14,32 @@
 
 namespace pointloom {
 
-class TaskRunner {
+/// Where background jobs run. The engine uses thread pools; tests substitute
+/// an executor that runs jobs by hand, in any order (no sleeping, no races).
+class TaskExecutor {
+ public:
+  virtual ~TaskExecutor() = default;
+  /// Queues a job. Returns false if the executor is shutting down.
+  virtual bool submit(std::function<void()> job) = 0;
+  /// Drops queued jobs that have not started and waits for running ones.
+  virtual void shutdown() noexcept = 0;
+};
+
+class TaskRunner final : public TaskExecutor {
  public:
   explicit TaskRunner(uint32_t threadCount);
-  ~TaskRunner();
+  ~TaskRunner() override;
   TaskRunner(const TaskRunner&) = delete;
   TaskRunner& operator=(const TaskRunner&) = delete;
 
   /// Queues a job. Returns false if the runner is shutting down.
-  bool submit(std::function<void()> job);
+  bool submit(std::function<void()> job) override;
 
   /// Drops queued jobs that have not started, waits for running jobs to return
   /// and joins all threads. Callers cancel running jobs (via their flags)
   /// before calling this. Dropped jobs are destroyed without running, so jobs
   /// must release their resources in their destructors or through results.
-  void shutdown() noexcept;
+  void shutdown() noexcept override;
 
   /// Number of jobs queued or running (for tests).
   size_t pendingCount() const;

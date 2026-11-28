@@ -13,6 +13,8 @@
 
 namespace pointloom {
 
+class TaskExecutor;  // see Core/src/runtime/TaskRunner.hpp
+
 struct EngineConfig {
   /// Physical memory of the machine; used for the default memory budget.
   uint64_t physicalMemoryBytes = 0;
@@ -23,6 +25,12 @@ struct EngineConfig {
   const Clock* clock = nullptr;
   /// Background worker threads for generation / decoding.
   uint32_t workerThreads = 2;
+  /// Background threads for folder scans, header reads and stat (SPEC 8.4).
+  uint32_t ioThreads = 8;
+  /// Tests only: run background jobs on these executors (not owned) instead
+  /// of thread pools, to control when and in which order they finish.
+  TaskExecutor* decodeExecutor = nullptr;
+  TaskExecutor* ioExecutor = nullptr;
 };
 
 /// Creates an Engine. Throws on failure (callers at the Swift boundary catch).

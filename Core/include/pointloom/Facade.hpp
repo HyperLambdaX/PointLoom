@@ -30,10 +30,10 @@ struct MatchRange {
   int32_t end = 0;
 };
 
-/// Menu commands and key presses all end up as one of these actions.
+/// Menu commands and key presses all end up as one of these actions. Opening
+/// a folder or file is not an action: the App shows the open panel itself and
+/// calls Engine::openFolder / openFile (ADR-022).
 enum class Action : uint16_t {
-  OpenFolder,
-  OpenFile,
   BrowseEnclosingFolder,
   ReloadFolder,
   Next,
@@ -131,6 +131,30 @@ enum class ColorMode : uint8_t { Height, Intensity, Rgb, Label, ByCloud };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
 enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
 enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
+enum class WorkspaceKind : uint8_t { None, Folder, SingleFile };
+
+/// Result of Engine::openFolder / openFile. The App adds the path to Open
+/// Recent only for Opened.
+enum class OpenResult : uint8_t { Opened, NotFound, NotAFolder, NotAFile, AccessDenied, Failed };
+
+/// Why a file could not be read (mirrors the reader's error codes; the App
+/// turns it into a sentence).
+enum class FileError : uint8_t {
+  None,
+  NotFound,
+  IoError,
+  InvalidHeader,
+  UnsupportedDataFormat,
+  UnsupportedFieldType,
+  MissingCoordinates,
+  PointCountMismatch,
+  TooLarge,
+  Truncated,
+  CorruptData,
+  Changed,  // the file kept changing while it was read
+  OutOfMemory,
+  Internal,
+};
 enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints };
 
 enum class ToastKind : uint8_t {
@@ -159,6 +183,7 @@ struct FileRow {
   uint64_t fileBytes = 0;
   std::vector<MatchRange> matches;
   RowState state = RowState::Unloaded;
+  FileError error = FileError::None;  // when state == Failed
   bool visible = false;
   bool active = false;
   bool precisionWarning = false;
@@ -170,6 +195,8 @@ struct HudInfo {
   FileId selected = 0;
   FileId requested = 0;
   FileId displayed = 0;
+  std::string selectedName;   // file names (data, not sentences): "Loading A · showing B"
+  std::string displayedName;
   int32_t index = 0;
   int32_t total = 0;
   uint64_t sourcePointCount = 0;
@@ -177,6 +204,7 @@ struct HudInfo {
   Vec3d extent;                     // robust bounding box size, metres
   float sourceQuantization = 0.0f;  // metres, see SPEC 8.1
   LoadStatus status = LoadStatus::Idle;
+  FileError failure = FileError::None;  // why `selected` failed (status == Failed)
   Toast toast;
   bool showPivot = false;
   Vec3d pivotWorld;
@@ -204,11 +232,18 @@ struct PerfInfo {
   uint64_t lastFramePoints = 0;
   uint64_t memoryInUseBytes = 0;
   uint64_t memoryBudgetBytes = 0;
+  double lastLoadMs = 0.0;    // from the switch to the file until its cloud was ready
+  double lastDecodeMs = 0.0;  // reading and decoding only
 };
 
 struct UiSnapshot {
-  uint64_t revision = 0;  // increments only when the content changes
-  std::vector<FileRow> rows;
+  uint64_t revision = 0;      // increments only when the content changes
+  uint64_t rowsRevision = 0;  // increments when Engine::fileRows() would change
+  WorkspaceKind workspaceKind = WorkspaceKind::None;
+  std::string workspaceName;  // folder or file name, for the window title
+  uint32_t totalFiles = 0;    // files in the workspace
+  uint32_t matchingFiles = 0; // files matching the search (the navigation list)
+  bool scanning = false;      // listing or header reads still running
   DisplayMode mode = DisplayMode::Single;
   ColorMode colorMode = ColorMode::Height;
   SwitchPolicy switchPolicy = SwitchPolicy::Smart;
@@ -217,6 +252,7 @@ struct UiSnapshot {
   InspectorInfo inspector;
   PerfInfo perf;
   bool hasData = false;
+  bool hudVisible = true;
   bool canBrowseEnclosingFolder = false;
   bool pickingPivot = false;
   float pointSizePt = 2.0f;
@@ -224,7 +260,7 @@ struct UiSnapshot {
   uint64_t errorSerial = 0;
 };
 
-enum class EventKind : uint8_t { PendingWork, NeedsRedraw, ShowOpenPanel };
+enum class EventKind : uint8_t { PendingWork, NeedsRedraw };
 
 /// Called by the core from ANY thread. The callee must not call back into the
 /// Engine synchronously; it should hop to the main thread and call
@@ -237,6 +273,19 @@ class Engine {
   ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
+
+  // Workspace
+  /// Opens a folder (scanned recursively in the background) or a single PCD
+  /// file. Paths are UTF-8. Returns Opened once the workspace was replaced.
+  OpenResult openFolder(const char* utf8Path) noexcept;
+  OpenResult openFile(const char* utf8Path) noexcept;
+  /// Search text; keywords separated by spaces must all occur in the path.
+  void setQuery(const char* utf8) noexcept;
+  /// A click on a list row; a double-click passes fitActive = true.
+  void selectFile(FileId id, bool fitActive) noexcept;
+  /// The navigation list (files matching the search). Fetch it only when
+  /// UiSnapshot::rowsRevision changed.
+  std::vector<FileRow> fileRows() const noexcept;
 
   // Commands
   void perform(Action action) noexcept;

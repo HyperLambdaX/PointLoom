@@ -87,6 +87,32 @@ targets:
         NSPrincipalClass: NSApplication
         NSHighResolutionCapable: true
         NSSupportsAutomaticGraphicsSwitching: true
+        # .pcd has no system type. Declare an imported one, and list the
+        # dynamic identifier the system assigns to .pcd files without any
+        # declaration (dyn.ah62d4rv4ge81a25e, seen with `mdls -name
+        # kMDItemContentType`), so Finder and the Dock work either way.
+        # Alternate: Pointloom appears in "Open With" but never takes over the
+        # default handler, and never opens folders for Finder.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.pointclouds.pcd
+            UTTypeDescription: PCD Point Cloud
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - pcd
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PCD Point Cloud
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.pointclouds.pcd
+              - dyn.ah62d4rv4ge81a25e
+          - CFBundleTypeName: Folder
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.folder
     settings:
       base:
         PRODUCT_NAME: Pointloom
@@ -107,6 +133,9 @@ targets:
     sources:
       - path: AppTests
       - path: App/Bridge
+      - path: App/Platform/KeyTranslation.swift
+      - path: App/Platform/OpenTargets.swift
+      - path: App/Platform/RecentItems.swift
     dependencies:
       - target: PointloomNative
         link: false

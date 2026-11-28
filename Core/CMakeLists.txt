@@ -20,6 +20,9 @@ add_library(PointloomCore STATIC
   src/data/SyntheticCloud.cpp
   src/facade/Engine.cpp
   src/facade/EngineImpl.cpp
+  src/facade/EngineLoading.cpp
+  src/facade/EngineWorkspace.cpp
+  src/input/KeyMapping.cpp
   src/io/FileAccess.cpp
   src/io/Lzf.cpp
   src/io/PcdDecoder.cpp
@@ -27,6 +30,10 @@ add_library(PointloomCore STATIC
   src/io/ReadError.cpp
   src/io/RecordReader.cpp
   src/runtime/TaskRunner.cpp
+  src/workspace/NaturalSort.cpp
+  src/workspace/Scanner.cpp
+  src/workspace/Search.cpp
+  src/workspace/Workspace.cpp
 )
 target_include_directories(PointloomCore
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -83,7 +90,9 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_camera.cpp
     tests/test_dataset.cpp
     tests/test_engine.cpp
+    tests/test_key_mapping.cpp
     tests/test_lzf.cpp
+    tests/test_navigation.cpp
     tests/test_pcd_decode.cpp
     tests/test_pcd_fixtures.cpp
     tests/test_pcd_header.cpp
@@ -94,6 +103,7 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_runtime.cpp
     tests/test_stats.cpp
     tests/test_synthetic.cpp
+    tests/test_workspace.cpp
   )
   target_link_libraries(PointloomCoreTests PRIVATE PointloomCoreInternal PointloomTestSupport PointloomCatch2)
   target_compile_definitions(PointloomCoreTests PRIVATE
