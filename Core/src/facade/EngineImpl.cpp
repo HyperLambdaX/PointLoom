@@ -320,7 +320,7 @@ double Engine::Impl::panFallbackDepth() const noexcept {
 
 void Engine::Impl::fitActive(bool fullExtent) {
   if (!displayed_) return;
-  const Bounds3d& bounds = fullExtent ? displayed_->stats.bounds : displayed_->stats.robustBounds;
+  const Bounds3d& bounds = fullExtent ? displayed_->stats.sourceBounds : displayed_->stats.robustBounds;
   if (!camera::fitBounds(camera_, viewport_, bounds, PivotSource::ActiveCenter)) {
     raiseToast(ToastKind::NoPoints);
     return;
@@ -383,7 +383,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.hud.pivotSource = camera_.pivotSource;
   if (displayed_) {
     const CloudStats& st = displayed_->stats;
-    s.hud.sourcePointCount = st.pointCount;
+    s.hud.sourcePointCount = st.sourcePointCount;
     s.hud.loadedPointCount = displayed_->pointCount;
     s.hud.extent = st.robustBounds.size();
     s.legend.mode = ColorMode::Height;
@@ -391,8 +391,8 @@ UiSnapshot Engine::Impl::snapshot() const {
     s.legend.low = st.robustBounds.min.z;
     s.legend.high = st.robustBounds.max.z;
     s.inspector.origin = st.origin;
-    s.inspector.sourceBoundsMin = st.bounds.min;
-    s.inspector.sourceBoundsMax = st.bounds.max;
+    s.inspector.sourceBoundsMin = st.sourceBounds.min;
+    s.inspector.sourceBoundsMax = st.sourceBounds.max;
     s.inspector.robustBoundsMin = st.robustBounds.min;
     s.inspector.robustBoundsMax = st.robustBounds.max;
     s.inspector.maxLocalMagnitude = st.maxLocalMagnitude;

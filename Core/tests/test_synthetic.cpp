@@ -24,16 +24,16 @@ TEST_CASE("synthetic cloud is deterministic and uses a local origin", "[syntheti
   REQUIRE(sa->origin.x == sb->origin.x);
 
   // Origin lies inside the data; local magnitudes stay small.
-  REQUIRE(sa->origin.x > sa->bounds.min.x);
-  REQUIRE(sa->origin.x < sa->bounds.max.x);
-  REQUIRE(sa->origin.y > sa->bounds.min.y);
-  REQUIRE(sa->origin.y < sa->bounds.max.y);
+  REQUIRE(sa->origin.x > sa->sourceBounds.min.x);
+  REQUIRE(sa->origin.x < sa->sourceBounds.max.x);
+  REQUIRE(sa->origin.y > sa->sourceBounds.min.y);
+  REQUIRE(sa->origin.y < sa->sourceBounds.max.y);
   REQUIRE(sa->maxLocalMagnitude < 400.0f);
   REQUIRE(float32Spacing(sa->maxLocalMagnitude) < 1e-4);  // well under a millimetre
 
   // Robust bounds sit inside the exact bounds.
-  REQUIRE(sa->robustBounds.min.x >= sa->bounds.min.x);
-  REQUIRE(sa->robustBounds.max.z <= sa->bounds.max.z);
+  REQUIRE(sa->robustBounds.min.x >= sa->sourceBounds.min.x);
+  REQUIRE(sa->robustBounds.max.z <= sa->sourceBounds.max.z);
 }
 
 TEST_CASE("local positions reconstruct world coordinates", "[synthetic]") {

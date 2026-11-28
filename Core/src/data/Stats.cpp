@@ -8,12 +8,29 @@
 namespace pointloom {
 namespace {
 
+size_t quantileIndex(size_t count, double q) {
+  const double clamped = std::clamp(q, 0.0, 1.0);
+  return static_cast<size_t>(std::llround(clamped * static_cast<double>(count - 1)));
+}
+
 double quantile(std::vector<double>& values, double q) {
   if (values.empty()) return 0.0;
-  const double clamped = std::clamp(q, 0.0, 1.0);
-  const auto k = static_cast<size_t>(std::llround(clamped * static_cast<double>(values.size() - 1)));
+  const size_t k = quantileIndex(values.size(), q);
   std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(k), values.end());
   return values[k];
+}
+
+/// Both quantiles with one full partition: after the first nth_element every
+/// element above the lower index is at least as large, so the upper quantile
+/// lies in that part.
+void quantilePair(std::vector<double>& values, double lowQ, double highQ, double& lo, double& hi) {
+  const size_t kl = quantileIndex(values.size(), std::min(lowQ, highQ));
+  const size_t kh = quantileIndex(values.size(), std::max(lowQ, highQ));
+  const auto begin = values.begin();
+  std::nth_element(begin, begin + static_cast<std::ptrdiff_t>(kl), values.end());
+  lo = values[kl];
+  if (kh > kl) std::nth_element(begin + static_cast<std::ptrdiff_t>(kl) + 1, begin + static_cast<std::ptrdiff_t>(kh), values.end());
+  hi = values[kh];
 }
 
 }  // namespace
@@ -40,6 +57,21 @@ double float32Spacing(double magnitude) noexcept {
   return std::ldexp(1.0, std::ilogb(a) - 23);
 }
 
+double float64Spacing(double magnitude) noexcept {
+  const double a = std::fabs(magnitude);
+  if (a == 0.0 || !std::isfinite(a)) return 0.0;
+  return std::ldexp(1.0, std::ilogb(a) - 52);
+}
+
+std::optional<ValueRange> quantileRange(std::vector<double>& values, double lowQuantile, double highQuantile) {
+  values.erase(std::remove_if(values.begin(), values.end(), [](double v) { return !std::isfinite(v); }),
+               values.end());
+  if (values.empty()) return std::nullopt;
+  ValueRange r;
+  quantilePair(values, lowQuantile, highQuantile, r.lo, r.hi);
+  return r;
+}
+
 Bounds3d quantileBounds(const std::vector<Vec3d>& sample, double lowQuantile, double highQuantile) {
   Bounds3d out;
   if (sample.empty()) return out;
@@ -49,8 +81,7 @@ Bounds3d quantileBounds(const std::vector<Vec3d>& sample, double lowQuantile, do
     for (size_t i = 0; i < sample.size(); ++i) {
       axis[i] = a == 0 ? sample[i].x : (a == 1 ? sample[i].y : sample[i].z);
     }
-    lo[a] = quantile(axis, lowQuantile);
-    hi[a] = quantile(axis, highQuantile);
+    quantilePair(axis, lowQuantile, highQuantile, lo[a], hi[a]);
   }
   out.min = {lo[0], lo[1], lo[2]};
   out.max = {hi[0], hi[1], hi[2]};

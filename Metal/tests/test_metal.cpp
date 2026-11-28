@@ -100,6 +100,9 @@ TEST_CASE("Metal allocator hands out shared buffers and publishes immediately", 
   REQUIRE(a.cpuPtr != nullptr);
   REQUIRE(allocator.buffer(a.id) != nullptr);
   REQUIRE(allocator.buffer(a.id)->contents() == a.cpuPtr);
+  // Decoders read these buffers back (ADR-021): shared and CPU-cached, not write-combined.
+  REQUIRE(allocator.buffer(a.id)->storageMode() == MTL::StorageModeShared);
+  REQUIRE(allocator.buffer(a.id)->cpuCacheMode() == MTL::CPUCacheModeDefaultCache);
   REQUIRE(allocator.liveBytes() == 1200);
   allocator.publish(a.id);
   REQUIRE(sink.published == std::vector<AllocationId>{a.id});

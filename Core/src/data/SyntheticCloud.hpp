@@ -9,8 +9,9 @@
 #include <cstdint>
 #include <optional>
 
-#include "pointloom/backend/RenderScene.hpp"
-#include "pointloom/data/Bounds.hpp"
+#include "data/CloudStats.hpp"
+#include "pointloom/data/PointLayout.hpp"
+#include "pointloom/math/Vec.hpp"
 
 namespace pointloom {
 
@@ -21,16 +22,6 @@ struct SyntheticCloudSpec {
   double length = 600.0;                   // metres along the corridor
   double width = 60.0;                     // metres across
   uint64_t seed = 0x506F696E746C6F6Full;
-};
-
-/// Result statistics of a generated cloud (all world coordinates in double).
-struct CloudStats {
-  Vec3d origin;
-  Bounds3d bounds;        // exact bounds of all points
-  Bounds3d robustBounds;  // 0.5% / 99.5% per-axis quantiles of a sample
-  std::optional<double> principalYaw;
-  float maxLocalMagnitude = 0.0f;
-  uint64_t pointCount = 0;
 };
 
 /// World position of point `index` (deterministic, independent of other points).
