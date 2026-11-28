@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "data/Random.hpp"
 #include "data/RenderCloud.hpp"
 #include "io/PcdDecoder.hpp"
 #include "pointloom/backend/GpuAllocator.hpp"
@@ -244,7 +245,7 @@ TEST_CASE("Empty, single-point and all-invalid clouds", "[pcd][decode]") {
       CHECK(r.stats.sourceBounds.min.y == r.stats.sourceBounds.max.y);
       CHECK(r.indexMap.sourceRecord(0) == 0);
     }
-    {  // every point invalid
+    {  // every point invalid: handled like an empty cloud
       const PcdSpec spec = makeSpec(format, 4, combo, 77, 1);
       const auto path = dir.file("n" + std::to_string(files++) + ".pcd");
       writePcd(path, spec, [&](uint64_t, size_t f, uint32_t) {
@@ -253,12 +254,62 @@ TEST_CASE("Empty, single-point and all-invalid clouds", "[pcd][decode]") {
       DisplayBuffers buffers;
       const DecodeResult r = decodeFile(path, buffers);
       REQUIRE(r.ok());
+      const PcdSpec emptySpec = makeSpec(format, 4, combo, 0, 1);
+      const auto emptyPath = dir.file("e" + std::to_string(files++) + ".pcd");
+      writePcd(emptyPath, emptySpec, ReferenceCloud().valueFn(emptySpec));
+      DisplayBuffers emptyBuffers;
+      const DecodeResult e = decodeFile(emptyPath, emptyBuffers);
+      REQUIRE(e.ok());
+
       CHECK(r.stats.sourcePointCount == 77);
       CHECK(r.stats.validPointCount == 0);
-      CHECK(r.stats.loadedPointCount == 0);
+      CHECK(r.stats.loadedPointCount == e.stats.loadedPointCount);
+      CHECK(r.indexMap.displayCount() == 0);
+      CHECK(r.stats.origin.x == e.stats.origin.x);
+      CHECK(r.stats.origin.y == e.stats.origin.y);
+      CHECK(r.stats.origin.z == e.stats.origin.z);
       CHECK(r.stats.sourceBounds.empty());
-      CHECK(r.stats.origin.x == 0.0);
-      CHECK(!r.stats.intensityLo.has_value());
+      CHECK(r.stats.loadedBounds.empty());
+      CHECK(r.stats.robustBounds.empty());
+      CHECK(r.stats.principalYaw.has_value() == e.stats.principalYaw.has_value());
+      CHECK(r.stats.intensityLo.has_value() == e.stats.intensityLo.has_value());
+      CHECK(r.stats.maxLocalMagnitude == e.stats.maxLocalMagnitude);
+      CHECK(r.stats.sourceQuantization == e.stats.sourceQuantization);
+    }
+  }
+}
+
+TEST_CASE("Bytes after the data are accepted silently", "[pcd][decode]") {
+  // PCL pads files to the page size, which differs between systems (4, 16 or
+  // 64 KB on aarch64 Linux); any length must work, without a warning.
+  TempDir dir;
+  ReferenceCloud ref;
+  ref.invalidPoints = true;
+  SplitMix64 rng(5);
+  int files = 0;
+  for (PcdDataFormat format : {PcdDataFormat::Ascii, PcdDataFormat::Binary, PcdDataFormat::BinaryCompressed}) {
+    const PcdSpec spec = makeSpec(format, 4, combos()[6], 777, 1);  // rgba + label
+    const std::string data = buildPcd(spec, ref.valueFn(spec));
+    for (size_t extra : {size_t{1}, size_t{3}, size_t{4095}, size_t{4097}, size_t{12345}, size_t{65537}}) {
+      for (bool zeros : {true, false}) {
+        CAPTURE(formatName(format), extra, zeros);
+        std::string trailing(extra, '\0');
+        if (!zeros) {
+          for (char& c : trailing) c = static_cast<char>(rng.next());
+        }
+        const auto path = dir.file("t" + std::to_string(files++) + ".pcd");
+        writeBytes(path, data + trailing);
+        for (size_t chunk : {size_t{333}, kDefaultChunkBytes}) {
+          DecodeOptions options;
+          options.chunkBytes = chunk;
+          PcdHeader header;
+          DisplayBuffers buffers;
+          const DecodeResult r = decodeFile(path, buffers, options, &header);
+          REQUIRE(r.ok());
+          CHECK(header.warnings.empty());
+          checkAgainstReference(header, r, buffers, ref, true);
+        }
+      }
     }
   }
 }

@@ -6,6 +6,8 @@
 
 Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcodebuild -downloadComponent MetalToolchain`）、CMake、XcodeGen。第三方库都在 `third_party/` 里，构建不需要联网。
 
+可选：PCL（`brew install pcl`）和 uv，只在重新生成 `Core/tests/fixtures/` 里的测试样本时需要；正常构建和测试都不需要它们。
+
 ## 常用命令
 
 以下命令在 M1 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
@@ -35,7 +37,7 @@ cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPOINTLOOM_ASAN=ON
 cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
 
-# PCL / Open3D 样本：一次性工具，不进主 CMake 和 CI，只提交生成的文件（详见 Core/tests/fixtures/README.md）
+# 重新生成 PCL / Open3D 样本（可选工具，正常构建和测试都不需要；不进主 CMake 和 CI，只提交生成的文件，详见 Core/tests/fixtures/README.md）
 cmake -S Core/tests/fixtures/gen/pcl -B build-fixtures-pcl && cmake --build build-fixtures-pcl
 build-fixtures-pcl/gen_pcl_fixtures Core/tests/fixtures/pcl
 uv run Core/tests/fixtures/gen/open3d/gen_open3d_fixtures.py Core/tests/fixtures/open3d

@@ -34,6 +34,10 @@ Requirements:
 - CMake 3.24 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
   (`brew install cmake xcodegen`)
 
+Optional, only to regenerate the test fixtures in `Core/tests/fixtures/`: PCL
+(`brew install pcl`) and [uv](https://docs.astral.sh/uv/). A normal build and
+the tests do not need them.
+
 All third-party code is vendored in `third_party/` directories; the build does
 not need network access.
 

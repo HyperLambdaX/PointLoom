@@ -145,7 +145,7 @@ TEST_CASE("Invalid headers are rejected with a structured error", "[pcd][header]
       {"SIZE 4 4 4", "SIZE 4 4", ReadErrorCode::InvalidHeader},
       {"TYPE F F F", "TYPE F F F F", ReadErrorCode::InvalidHeader},
       {"COUNT 1 1 1", "COUNT 1 1", ReadErrorCode::InvalidHeader},
-      {"COUNT 1 1 1", "COUNT 1 0 1", ReadErrorCode::InvalidHeader},
+      {"COUNT 1 1 1", "COUNT 1 0 1", ReadErrorCode::MissingCoordinates},  // y dropped (COUNT 0)
       {"COUNT 1 1 1", "COUNT 1 -1 1", ReadErrorCode::InvalidHeader},
       {"SIZE 4 4 4", "SIZE 4 2 4", ReadErrorCode::UnsupportedFieldType},  // F2
       {"SIZE 4 4 4", "SIZE 4 3 4", ReadErrorCode::UnsupportedFieldType},
