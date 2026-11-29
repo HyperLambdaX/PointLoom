@@ -141,6 +141,7 @@ TEST_CASE("switching files: Smart frames a different area and keeps a nearby one
     CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
   }
   SECTION("only the cloud actually shown counts, not files skipped in between") {
+    f.engine->debugSetCacheEnabled(false);  // 3 must load, not come from the cache
     f.select("4.pcd");  // far area framed
     // From 4, ↑↑ quickly to 2: 3 is skipped and never shown. Compared with 4,
     // the cloud on screen, 2 is a different area; compared with the skipped 3

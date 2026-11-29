@@ -155,6 +155,7 @@ enum class FileError : uint8_t {
   CorruptData,
   Changed,  // the file kept changing while it was read
   OutOfMemory,
+  ExceedsMemoryBudget,  // cannot be read within the memory budget; HudInfo::requiredBytes says how much it needs
   Internal,
 };
 enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints };
@@ -216,6 +217,12 @@ struct HudInfo {
   Toast toast;
   Vec3d pivotWorld;  // display-reconstructed coordinates (origin + local), metres
   PivotSource pivotSource = PivotSource::None;
+  /// The load has taken more than 300 ms: show a progress indicator (SPEC 8.4).
+  bool showProgress = false;
+  /// Fraction of the requested file decoded, 0-1; < 0 when not known yet.
+  float loadProgress = -1.0f;
+  /// failure == ExceedsMemoryBudget: the memory the file needs at least.
+  uint64_t requiredBytes = 0;
 };
 
 /// One label value of the active cloud and how many of its points carry it.
@@ -243,22 +250,74 @@ struct LegendInfo {
   uint64_t untrackedLabelPoints = 0;
 };
 
+enum class DataFormat : uint8_t { Unknown, Ascii, Binary, BinaryCompressed };
+enum class ScalarKind : uint8_t { Float, Signed, Unsigned };  // PCD TYPE F / I / U
+
+/// One field of a PCD header (SPEC 9.4 Inspector).
+struct InspectorField {
+  std::string name;
+  ScalarKind kind = ScalarKind::Float;
+  uint32_t size = 0;   // bytes per element
+  uint32_t count = 1;  // elements
+};
+
+/// Time spent in each stage of a load, milliseconds.
+struct LoadTimings {
+  double readMs = 0.0;
+  double decompressMs = 0.0;
+  double decodeMs = 0.0;
+  double shuffleMs = 0.0;
+  double statsMs = 0.0;
+  double totalMs = 0.0;    // the decode as a whole
+  double publishMs = 0.0;  // from the end of decoding until the GPU could use the cloud
+};
+
+/// The Inspector (SPEC 9.4) describes the selected file. What only a load
+/// tells (`loaded` false) belongs to that file alone: while it loads, or when
+/// it failed (HudInfo::status / failure), the App shows none of it, never the
+/// numbers of the cloud still on screen.
 struct InspectorInfo {
+  FileId file = 0;  // 0 with the synthetic debug cloud
+  std::string name;
+  // From the header (known from the scan on).
+  bool hasHeader = false;
+  DataFormat format = DataFormat::Unknown;
+  std::vector<InspectorField> fields;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  uint64_t sourcePointCount = 0;
+  // From the load.
+  bool loaded = false;
+  uint64_t loadedPointCount = 0;
+  bool subset = false;
   Vec3d origin;
   Vec3d sourceBoundsMin;
   Vec3d sourceBoundsMax;
   Vec3d robustBoundsMin;
   Vec3d robustBoundsMax;
-  float maxLocalMagnitude = 0.0f;
-  double generateMs = 0.0;  // time spent producing the display cloud
+  double sourceQuantization = 0.0;   // metres (SPEC 8.1)
+  double maxLocalMagnitude = 0.0;    // metres
+  double displayQuantization = 0.0;  // float32 spacing at maxLocalMagnitude, metres
+  bool coarseQuantization = false;   // sourceQuantization >= 1 cm
+  bool largeLocalMagnitude = false;  // maxLocalMagnitude > 50 km
+  LoadTimings timings;
 };
 
 struct PerfInfo {
-  uint64_t lastFramePoints = 0;
-  uint64_t memoryInUseBytes = 0;
+  uint64_t lastFramePoints = 0;    // points drawn by the last frame (the point budget while moving)
+  uint64_t memoryInUseBytes = 0;   // used: allocations (including those the GPU still holds) + index maps
+  uint64_t memoryReservedBytes = 0;  // reserved for running decodes
   uint64_t memoryBudgetBytes = 0;
+  uint32_t cachedClouds = 0;       // clouds kept in the cache (not on screen)
   double lastLoadMs = 0.0;    // from the switch to the file until its cloud was ready
   double lastDecodeMs = 0.0;  // reading and decoding only
+  LoadTimings lastLoad;       // stages of the last decode shown
+  /// From the switch until the new cloud's first frame was on screen; < 0
+  /// before the first measurement. `switchSamples` counts measurements.
+  double lastSwitchToFrameMs = -1.0;
+  bool lastSwitchFromCache = false;
+  uint64_t switchSamples = 0;
+  double lastPickMs = -1.0;   // from a pick request until its result was applied
 };
 
 struct UiSnapshot {
@@ -286,6 +345,8 @@ struct UiSnapshot {
   PerfInfo perf;
   bool hasData = false;
   bool hudVisible = true;
+  bool inspectorVisible = false;
+  bool perfVisible = false;
   bool canBrowseEnclosingFolder = false;
   bool pickingPivot = false;
   float pointSizePt = 2.0f;
@@ -330,6 +391,9 @@ class Engine {
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
+  /// Debug helper (M4): turns the cache and prefetching off (to measure
+  /// loads that miss the cache) or back on.
+  void debugSetCacheEnabled(bool enabled) noexcept;
 
   // Viewport and input
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;

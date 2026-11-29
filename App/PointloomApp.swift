@@ -11,6 +11,7 @@ struct PointloomApp: App {
     @State private var keyboard: KeyboardRouter
     @State private var reselect: ReselectMonitor
     @State private var searchFocus = SearchFocus()
+    @State private var bench: DebugBench
 
     init() {
         let model = EngineModel()
@@ -27,6 +28,8 @@ struct PointloomApp: App {
         _opener = State(initialValue: opener)
         _keyboard = State(initialValue: keyboard)
         _reselect = State(initialValue: reselect)
+        let bench = DebugBench(model: model)
+        _bench = State(initialValue: bench)
         AppDelegate.model = model
         AppDelegate.opener = opener
         #if DEBUG
@@ -34,6 +37,27 @@ struct PointloomApp: App {
         // synthetic cloud at launch (used for screenshots and manual checks).
         let points = UserDefaults.standard.integer(forKey: "PointloomSyntheticPoints")
         if points > 0 { model.loadSyntheticCloud(points: UInt32(clamping: points)) }
+        // `-PointloomBench stress|switching|rotation` runs a Debug menu
+        // measurement once a cloud is on screen and prints the result;
+        // `-PointloomBenchQuit YES` quits afterwards (docs/perf.md).
+        if let which = UserDefaults.standard.string(forKey: "PointloomBench") {
+            let quit = UserDefaults.standard.bool(forKey: "PointloomBenchQuit")
+            Task { @MainActor in
+                let start = Date()
+                while !(model.snapshot.hasData && !model.snapshot.scanning && model.snapshot.hud.status != .Loading) {
+                    if Date().timeIntervalSince(start) > 120 { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                try? await Task.sleep(for: .seconds(1))
+                let result: String
+                switch which {
+                case "stress": result = await bench.runStressTest().text
+                case "switching": result = await bench.measureSwitching()
+                default: result = await bench.measureRotation()
+                }
+                DebugBench.report(result, quit: quit)
+            }
+        }
         #endif
     }
 
@@ -43,7 +67,7 @@ struct PointloomApp: App {
             ContentView(model: model, opener: opener, reselect: reselect, searchFocus: searchFocus)
         }
         .commands {
-            AppCommands(model: model, opener: opener, recents: recents, searchFocus: searchFocus)
+            AppCommands(model: model, opener: opener, recents: recents, searchFocus: searchFocus, bench: bench)
         }
     }
 }

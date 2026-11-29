@@ -36,6 +36,18 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
       impl.renderer->encode(snapshot, *impl.allocator, commandBuffer, metalPass);
       // Pick passes ride along with the frame (SPEC 7.3).
       std::vector<metal::PickTicket> picks = impl.renderer->encodePicks(snapshot, *impl.allocator, commandBuffer);
+      // When the frame is on screen the core learns it (switch-to-frame time).
+      if (!snapshot.clouds.empty()) {
+        std::shared_ptr<PresentGate> gate = impl.presentGate;
+        const uint64_t frameId = snapshot.frameId;
+        const MTL::DrawablePresentedHandlerFunction onPresented = [gate, frameId](MTL::Drawable*) {
+          try {
+            gate->framePresented(frameId);
+          } catch (...) {
+          }
+        };
+        metalDrawable->addPresentedHandler(onPresented);
+      }
       commandBuffer->presentDrawable(metalDrawable);
       // Runs on a Metal thread (ADR-013): hands the pick windows to the core's
       // event queue, then tells the allocator that buffers used by this frame
@@ -43,8 +55,15 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
       // engine, so the engine outlives this handler.
       metal::MetalAllocator* allocator = impl.allocator.get();
       Engine* engine = impl.engine.get();
-      const MTL::HandlerFunction onCompleted = [allocator, serial, engine, picks](MTL::CommandBuffer* buffer) {
+      std::shared_ptr<FrameTimes> frameTimes = impl.frameTimes;
+      const MTL::HandlerFunction onCompleted = [allocator, serial, engine, picks, frameTimes](MTL::CommandBuffer* buffer) {
         const bool ok = buffer->status() == MTL::CommandBufferStatusCompleted;
+        if (ok) {
+          try {
+            frameTimes->completed((buffer->GPUEndTime() - buffer->GPUStartTime()) * 1000.0);
+          } catch (...) {
+          }
+        }
         for (const metal::PickTicket& ticket : picks) {
           try {
             PickReadback readback = metal::MetalRenderer::readPick(ticket);

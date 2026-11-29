@@ -1,0 +1,251 @@
+import AppKit
+import Foundation
+import PointloomBridge
+
+/// Debug ▸ Run Navigation Stress Test and the measurements behind docs/perf.md
+/// (SPEC 10, SPEC 11 performance targets), driven through the real UI path:
+/// the same model calls as the menus and the keyboard. Results go to the
+/// standard output and an alert. Timing here is test pacing only; every rule
+/// stays in the core.
+@MainActor
+final class DebugBench {
+    private let model: EngineModel
+    private(set) var running = false
+
+    init(model: EngineModel) {
+        self.model = model
+    }
+
+    // MARK: - Stress test
+
+    struct StressResult {
+        var switches = 0
+        var cancels = 0
+        var baselineBytes: UInt64 = 0  // first file on screen, cache off, before
+        var endBytes: UInt64 = 0       // the same, after
+        var peakBytes: UInt64 = 0      // highest committed memory seen
+        var budgetBytes: UInt64 = 0
+        var latencies: [Double] = []   // switch to first frame, ms
+        var error: String?
+
+        var text: String {
+            if let error { return error }
+            return """
+                Navigation stress test: \(switches) switches, \(cancels) cancels, \(latencies.count) switches reached the screen
+                Memory with the first file on screen (cache off): start \(Formatting.bytes(baselineBytes)), \
+                end \(Formatting.bytes(endBytes))
+                Highest committed memory \(Formatting.bytes(peakBytes)) of a \(Formatting.bytes(budgetBytes)) budget\
+                \(peakBytes > budgetBytes ? " — OVER BUDGET" : "")
+                Switch to first frame: \(DebugBench.percentiles(latencies))
+                """
+        }
+    }
+
+    /// 300 switches with 100 cancels and screen-centre picks in between, at
+    /// random intervals; then back to the first file. Reports the memory at
+    /// the start and the end (the cache turned off for both, so only the
+    /// screen counts) and the highest committed memory against the budget.
+    func runStressTest(switches: Int = 300, cancels: Int = 100) async -> StressResult {
+        var result = StressResult()
+        guard begin() else {
+            result.error = "A measurement is already running."
+            return result
+        }
+        defer { running = false }
+        guard model.rows.count >= 2 else {
+            result.error = "Open a folder with at least two PCD files first."
+            return result
+        }
+        var rng = SystemRandomNumberGenerator()
+        model.setCacheEnabled(false)
+        select(row: 0)
+        guard await waitUntilIdle() else {
+            result.error = "The first file did not load."
+            return result
+        }
+        await settleMemory()  // dropped clouds count until the GPU lets go of them
+        let baseline = model.snapshot.perf.memoryInUseBytes
+        model.setCacheEnabled(true)
+        let budget = model.snapshot.perf.memoryBudgetBytes
+        var peak: UInt64 = 0
+        var latencies: [Double] = []
+        var samples = model.snapshot.perf.switchSamples
+        let cancelEvery = max(1, switches / max(1, cancels))
+        var cancelled = 0
+        for step in 0..<switches {
+            let roll = Int.random(in: 0..<100, using: &rng)
+            if roll < 70 {
+                model.perform(Bool.random(using: &rng) ? .Next : .Previous)
+            } else if roll < 90 {
+                select(row: Int.random(in: 0..<model.rows.count, using: &rng))
+            } else {
+                model.perform(.PivotAtScreenCenter)
+            }
+            if step % cancelEvery == cancelEvery - 1 && cancelled < cancels {
+                model.perform(.CancelLoad)
+                cancelled += 1
+            }
+            try? await Task.sleep(for: .milliseconds(Int.random(in: 0...60, using: &rng)))
+            let p = model.snapshot.perf
+            peak = max(peak, p.memoryInUseBytes + p.memoryReservedBytes)
+            if p.switchSamples != samples {
+                samples = p.switchSamples
+                latencies.append(p.lastSwitchToFrameMs)
+            }
+        }
+        select(row: 0)
+        _ = await waitUntilIdle()
+        model.setCacheEnabled(false)
+        await settleMemory()
+        let end = model.snapshot.perf.memoryInUseBytes
+        model.setCacheEnabled(true)
+        result.switches = switches
+        result.cancels = cancelled
+        result.baselineBytes = baseline
+        result.endBytes = end
+        result.peakBytes = peak
+        result.budgetBytes = budget
+        result.latencies = latencies
+        return result
+    }
+
+    // MARK: - Switching
+
+    /// Steps through up to `count` files: first with the cache and prefetching
+    /// off (every switch misses the cache), then with them on, waiting before
+    /// each step until the next file was prefetched (every switch hits it).
+    /// Measures each switch until its first frame is on screen.
+    func measureSwitching(count: Int = 20) async -> String {
+        guard begin() else { return "A measurement is already running." }
+        defer { running = false }
+        let n = min(count, model.rows.count - 1)
+        guard n >= 1 else { return "Open a folder with at least two PCD files first." }
+        model.setCacheEnabled(false)
+        select(row: 0)
+        guard await waitUntilIdle() else { return "The first file did not load." }
+        var misses: [Double] = []
+        for _ in 0..<n {
+            if let ms = await switchAndMeasure(.Next) { misses.append(ms) }
+        }
+        model.setCacheEnabled(true)
+        select(row: 0)
+        _ = await waitUntilIdle()
+        var hits: [Double] = []
+        var notCached = 0
+        for i in 0..<n {
+            _ = await waitUntil(timeout: 10) { self.model.rows.count > i + 1 && self.model.rows[i + 1].state == .Ready }
+            if let ms = await switchAndMeasure(.Next) {
+                if model.snapshot.perf.lastSwitchFromCache { hits.append(ms) } else { notCached += 1 }
+            }
+        }
+        return """
+            File switching over \(n) files (from the switch until the new cloud's first frame is on screen)
+            Cache misses: \(Self.percentiles(misses))
+            Cache hits:   \(Self.percentiles(hits))\(notCached > 0 ? " (\(notCached) switches were not cached)" : "")
+            """
+    }
+
+    // MARK: - Rotation
+
+    /// Holds → for `seconds` and reads the frame rate of the last second
+    /// (bridge-side frame timing) and the points per frame.
+    func measureRotation(seconds: Double = 6) async -> String {
+        guard begin() else { return "A measurement is already running." }
+        defer { running = false }
+        guard model.snapshot.hasData else { return "Load a cloud first." }
+        var key = pointloom.KeyEvent()
+        key.key = .Right
+        key.down = true
+        _ = model.handleKey(key, focus: .Viewport)
+        try? await Task.sleep(for: .seconds(seconds))
+        let frames = model.frameStats()
+        let points = model.snapshot.perf.lastFramePoints
+        key.down = false
+        _ = model.handleKey(key, focus: .Viewport)
+        let loaded = model.snapshot.hud.loadedPointCount
+        return """
+            Rotation (→ held for \(seconds.formatted()) s): \(frames.framesPerSecond.formatted(.number.precision(.fractionLength(1)))) fps, \
+            frame interval \(PerfOverlay.ms(frames.frameIntervalMs)), GPU \(PerfOverlay.ms(frames.gpuMs)) per frame \
+            over the last \(frames.frames) frames
+            Points: \(points.formatted(.number)) drawn per frame of \(loaded.formatted(.number)) loaded
+            """
+    }
+
+    // MARK: - Helpers
+
+    private func begin() -> Bool {
+        if running { return false }
+        running = true
+        return true
+    }
+
+    private func select(row: Int) {
+        guard row >= 0 && row < model.rows.count else { return }
+        model.selectFile(model.rows[row].id, fitActive: false)
+    }
+
+    private func switchAndMeasure(_ action: pointloom.Action) async -> Double? {
+        let before = model.snapshot.perf.switchSamples
+        model.perform(action)
+        let arrived = await waitUntil(timeout: 20) { self.model.snapshot.perf.switchSamples != before }
+        _ = await waitUntilIdle()
+        try? await Task.sleep(for: .milliseconds(120))  // past the switch debounce
+        return arrived ? model.snapshot.perf.lastSwitchToFrameMs : nil
+    }
+
+    /// Waits until the memory in use stopped changing for 200 ms (released
+    /// buffers are freed once the frames using them completed).
+    private func settleMemory() async {
+        var last = model.snapshot.perf.memoryInUseBytes
+        var quietSince = Date()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            let now = model.snapshot.perf.memoryInUseBytes
+            if now != last {
+                last = now
+                quietSince = Date()
+            } else if Date().timeIntervalSince(quietSince) > 0.2 {
+                return
+            }
+        }
+    }
+
+    private func waitUntilIdle(timeout: Double = 30) async -> Bool {
+        await waitUntil(timeout: timeout) {
+            let hud = self.model.snapshot.hud
+            return hud.status != .Loading && hud.requested == 0
+        }
+    }
+
+    private func waitUntil(timeout: Double, _ condition: @escaping @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    nonisolated static func percentiles(_ values: [Double]) -> String {
+        guard !values.isEmpty else { return "no samples" }
+        let sorted = values.sorted()
+        func at(_ p: Double) -> Double { sorted[Int((p * Double(sorted.count - 1)).rounded())] }
+        let f = { (v: Double) in v.formatted(.number.precision(.fractionLength(1))) }
+        return "p50 \(f(at(0.5))) ms, p95 \(f(at(0.95))) ms, max \(f(sorted.last ?? 0)) ms (\(values.count) samples)"
+    }
+
+    /// Prints the result and shows it in an alert (unless quitting).
+    static func report(_ text: String, quit: Bool) {
+        print(text)
+        fflush(stdout)
+        if quit {
+            NSApp.terminate(nil)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Measurement"
+        alert.informativeText = text
+        alert.runModal()
+    }
+}

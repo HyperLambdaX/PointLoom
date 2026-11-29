@@ -89,12 +89,14 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   scanCancel_.reset();
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
   syntheticLoading_ = false;
-  dropLoadRequests();  // an in-flight job finishes as cancelled and returns its memory
-  if (publishing_) {
-    releaseCloud(*publishing_);
-    publishing_.reset();
-    unpublished_.clear();
-  }
+  dropLoadRequests();
+  // Every job of the old workspace: an in-flight one finishes as cancelled
+  // and returns its memory; cached clouds belong to the old file ids.
+  for (auto& job : jobs_) cancelJob(*job);
+  sweepJobs();
+  dropCache(false);
+  prefetchSkipped_.clear();
+  outcomes_.clear();
   if (displayed_ && !keepDisplayed) {
     releaseCloud(*displayed_);
     displayed_.reset();
@@ -111,8 +113,10 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   requested_ = 0;
   failedFile_ = 0;
   failure_ = FileError::None;
+  failureBytes_ = 0;
   cancelledStatus_ = false;
   firstInWorkspace_ = true;
+  lastDirection_ = 1;
   lastSwitchAt_ = -1.0e9;  // switches in the old workspace do not debounce this one
   markUiChanged();
   requestRedraw();
@@ -221,6 +225,7 @@ void Engine::Impl::handleEvent(HeadersRead& e) {
   }
   workspace_.touch();
   markUiChanged();
+  schedulePrefetch();  // a neighbour's header may have just arrived
 }
 
 // ---- Reload Folder and Browse Enclosing Folder ---------------------------------------
@@ -241,6 +246,16 @@ void Engine::Impl::reloadFolder() {
 void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing) {
   const std::vector<FileId> oldNavigation = workspace_.navigation();
   const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing);
+
+  // Removed and changed files: their cached clouds and loads are out of date.
+  for (const std::vector<FileId>* ids : {&r.removed, &r.changed}) {
+    for (FileId id : *ids) {
+      evictCached(id);
+      if (LoadJob* job = liveJobFor(id); job != nullptr && id != requested_) cancelJob(*job);
+    }
+  }
+  sweepJobs();
+  prefetchSkipped_.clear();
 
   // The selected file disappeared: select its neighbour (SPEC 8.3).
   if (selected_ != 0 && contains(r.removed, selected_)) {
@@ -280,6 +295,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
         (e->fileBytes != displayed_->revision.size || e->listedMtimeNs != displayed_->revision.mtimeNs)) {
       requested_ = selected_;
       switchedAt_ = now();
+      timers_.schedule(TimerKind::LoadProgress, switchedAt_ + kLoadProgressDelaySeconds);
       raiseToast(ToastKind::FileReloaded);
       requestLoad(selected_, SwitchCamera::Policy, true);
     } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
@@ -289,6 +305,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
   workspace_.touch();
   markUiChanged();
   requestRedraw();
+  jobEnded();  // prefetch what changed
 }
 
 void Engine::Impl::browseEnclosingFolder() {
@@ -361,17 +378,25 @@ void Engine::Impl::step(int direction, SwitchCamera camera) {
 
 void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   if (workspace_.find(target) == nullptr) return;
+  // The direction of the move orders the prefetch (SPEC 8.4).
+  const int from = workspace_.navigationIndex(selected_);
+  const int to = workspace_.navigationIndex(target);
+  if (from >= 0 && to >= 0 && from != to) lastDirection_ = to > from ? 1 : -1;
   ++viewRequestId_;
   abandonPick();  // a pick for the previous request must not change the new view (SPEC 7.3)
   selected_ = target;
   cancelledStatus_ = false;
   failedFile_ = 0;
+  failureBytes_ = 0;
+  prefetchSkipped_.clear();
   workspace_.touch();
   markUiChanged();
   requestRedraw();
   const double t = now();
+  // Loads for other files become prefetches of the new neighbours, or stop.
+  retargetJobs(target);
 
-  if (displayed_ && displayed_->file == target && displayed_->state == DisplayCloud::State::Ready) {
+  if (displayed_ && displayed_->file == target) {
     // A double-click on the row of the cloud on screen frames it and says so
     // (SPEC 8.7). The double-click's first click has usually shown the file
     // already, so this is the common path, not only a click on the current row.
@@ -383,25 +408,35 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
     requested_ = 0;
     if (debounce) lastSwitchAt_ = t;
     startStatCheck(target, false);
+    jobEnded();
     return;
   }
 
-  requested_ = target;
   switchedAt_ = t;
-  // A load for another file is stale now; M2 keeps no cache, so cancel it.
-  if (job_ && job_->file != target) cancelJob();
-  if (next_ && next_->file != target) next_.reset();
-
   // Leading-edge debounce: a single switch loads at once; quick repeated
   // switches load only the last file, 80 ms after the switching stops.
   // Switches the engine makes itself neither wait nor delay the user's next one.
   const bool leadingEdge = !debounce || t - lastSwitchAt_ >= kSwitchDebounceSeconds;
   if (debounce) lastSwitchAt_ = t;
+  // Ready on the GPU side: shown at once, no debounce (SPEC 8.3).
+  if (showFromCache(target, camera)) return;
+  // Already being prefetched: that load becomes the request, debounced or not.
+  if (LoadJob* job = liveJobFor(target); job != nullptr && job->role == LoadJob::Role::Prefetch) {
+    job->role = LoadJob::Role::Request;
+    job->rank = -1;
+    job->camera = camera;
+  }
+
+  requested_ = target;
+  showProgress_ = false;
+  timers_.schedule(TimerKind::LoadProgress, t + kLoadProgressDelaySeconds);
   if (leadingEdge) {
     timers_.cancel(TimerKind::LoadDebounce);
     debounceFile_ = 0;
     requestLoad(target, camera, false);
   } else {
+    // A load for another file that is not a neighbour was cancelled above;
+    // one that is keeps going as a prefetch.
     debounceFile_ = target;
     debounceCamera_ = camera;
     timers_.schedule(TimerKind::LoadDebounce, t + kSwitchDebounceSeconds);
@@ -424,6 +459,7 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.pointCount = e->header ? e->header->pointCount : 0;
     row.fileBytes = e->fileBytes;
     row.matches = e->matches;
+    // Only the file the user asked for spins; prefetches load quietly (SPEC 9.4).
     if (id == requested_) {
       row.state = RowState::Loading;
     } else if (e->loadFailed) {
@@ -432,7 +468,7 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     } else if (e->meta == workspace::MetaState::Failed) {
       row.state = RowState::Failed;
       row.error = toFileError(e->metaError);
-    } else if (id == shown) {
+    } else if (id == shown || cache_.contains(id)) {
       row.state = RowState::Ready;
     }
     row.active = id == selected_;

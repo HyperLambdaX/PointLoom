@@ -409,7 +409,10 @@ DecodeResult decodePcd(const std::filesystem::path& path, const PcdHeader& heade
     out.timings.shuffleMs = (tLoop - tOrder) * 1000.0;
 
     RecordBatch batch;
-    while (reader.next(batch)) decoder.consume(batch);
+    while (reader.next(batch)) {
+      decoder.consume(batch);
+      if (options.progress != nullptr) options.progress->store(batch.first + batch.count, std::memory_order_relaxed);
+    }
     if (!reader.error().ok()) {
       out.error = reader.error();
       return out;

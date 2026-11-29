@@ -136,6 +136,39 @@ TEST_CASE("a pick pass returns the global id under the target, 0 elsewhere", "[m
   for (uint32_t id : miss.ids) CHECK(id == 0);
 }
 
+TEST_CASE("an automatic pick's 61 x 61 window reaches points the 15 x 15 window misses", "[metal][pick]") {
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene;
+  const std::vector<Vec3d> points = {scene.ahead(0.0, 0.0)};
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  snap.clouds = {upload(allocator, scene, scene.ahead(0.0, 0.0), points)};
+  snap.clouds[0].pickIdBase = 1;
+  const auto [x, y] = pixelOf(scene, points[0]);
+  REQUIRE(x >= 20);
+  // The target 20 px to the left of the point: SPEC 8.7 level 2.
+  PickRequest narrow = pickAt(x - 20, y, 7);
+  PickRequest wide = pickAt(x - 20, y, 8);
+  wide.windowPx = 61;
+  PickRequest edge = pickAt(63, y, 9);  // clipped by the viewport's right edge
+  edge.windowPx = 61;
+  snap.picks = {narrow, wide, edge};
+  OffscreenTarget target(*context, 64, 64);
+  std::vector<PickReadback> picks;
+  target.render(renderer, allocator, snap, nullptr, &picks);
+  REQUIRE(picks.size() == 3);
+  for (uint32_t id : picks[0].ids) CHECK(id == 0);
+  REQUIRE(x - 20 < 30);  // the wide window starts at the viewport's left edge
+  CHECK(picks[1].originXPx == 0);
+  CHECK(picks[1].width == (x - 20) + 30 + 1);
+  CHECK(picks[1].height == 61);
+  CHECK(idAt(picks[1], x, y) == 1);
+  CHECK(picks[2].originXPx == 33);
+  CHECK(picks[2].width == 31);  // x from 33 to 63
+  for (uint32_t id : picks[2].ids) CHECK(id == 0);  // the point is left of the window
+}
+
 TEST_CASE("each cloud owns a contiguous id range; the front-most point wins", "[metal][pick]") {
   auto context = contextOrSkip();
   MetalAllocator allocator(context->device());

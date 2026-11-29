@@ -5,6 +5,8 @@
 #include <cmath>
 #include <new>
 
+#include "render/PointBudget.hpp"
+
 namespace pointloom {
 namespace {
 
@@ -32,7 +34,8 @@ Engine::Impl::Impl(const EngineConfig& config) {
     ownedAllocator_ = std::make_unique<HeapAllocator>();
     allocator_ = ownedAllocator_.get();
   }
-  memoryBudgetBytes_ = defaultMemoryBudget(config.physicalMemoryBytes);
+  ledger_.setBudget(defaultMemoryBudget(config.physicalMemoryBytes));
+  pointBudget_ = render::kDefaultPointBudget;
   if (config.decodeExecutor != nullptr) {
     decode_ = config.decodeExecutor;
   } else {
@@ -67,6 +70,15 @@ void Engine::Impl::allocationReleased(AllocationId id, size_t bytes) noexcept {
     events_.push(AllocationReleasedEvent{id, bytes});
     notifier_.signalPendingWork();
   } catch (...) {
+  }
+}
+
+void Engine::Impl::framePresented(uint64_t frameId) noexcept {
+  try {
+    events_.push(FramePresentedEvent{frameId, clock_->nowSeconds()});
+    notifier_.signalPendingWork();
+  } catch (...) {
+    // Out of memory while enqueuing: this measurement is lost.
   }
 }
 
@@ -109,6 +121,14 @@ void Engine::Impl::perform(Action action) {
       break;
     case Action::ToggleHud:
       hudVisible_ = !hudVisible_;
+      markUiChanged();
+      break;
+    case Action::ToggleInspector:
+      inspectorVisible_ = !inspectorVisible_;
+      markUiChanged();
+      break;
+    case Action::TogglePerf:
+      perfVisible_ = !perfVisible_;
       markUiChanged();
       break;
     case Action::CancelLoad:
@@ -166,6 +186,8 @@ bool Engine::Impl::canPerform(Action action) const noexcept {
     case Action::FitActiveFullExtent:
     case Action::ResetView:
     case Action::ToggleHud:
+    case Action::ToggleInspector:
+    case Action::TogglePerf:
     case Action::PointSizeUp:
     case Action::PointSizeDown:
     case Action::ColorHeight:
@@ -179,7 +201,7 @@ bool Engine::Impl::canPerform(Action action) const noexcept {
     case Action::PivotAtScreenCenter:
       return hasDrawnPoints();
     case Action::CancelLoad:
-      return requested_ != 0 || job_.has_value() || debounceFile_ != 0;
+      return requested_ != 0 || const_cast<Impl*>(this)->requestJob() != nullptr || debounceFile_ != 0;
     default:
       return false;  // later milestones: the key passes through
   }
@@ -191,52 +213,48 @@ void Engine::Impl::debugLoadSyntheticCloud(uint32_t pointCount) {
 
   // A new (empty) workspace: stale results from the previous one are dropped.
   beginWorkspace(WorkspaceKind::None, {}, /*keepDisplayed=*/true);
+  auto owned = std::make_unique<LoadJob>();
+  LoadJob& job = *owned;
+  job.id = nextJobId_++;
+  job.file = 0;
+  job.epoch = workspaceEpoch_;
+  job.role = LoadJob::Role::Request;
+  job.phase = LoadJob::Phase::Decoding;
+  job.cancel = std::make_shared<std::atomic<bool>>(false);
+  job.progress = std::make_shared<std::atomic<uint64_t>>(0);
   // Positions and every attribute, so all colour modes can be tried.
-  GenerationFinished header;
-  SyntheticTarget target;
-  try {
-    const Allocation positions = allocateTracked(count * sizeof(PackedPosition), AllocationKind::Positions);
-    header.positions = positions.id;
-    target.positions = static_cast<PackedPosition*>(positions.cpuPtr);
-    const Allocation intensity = allocateTracked(count * sizeof(IntensityValue), AllocationKind::Intensity);
-    header.intensity = intensity.id;
-    target.intensity = static_cast<IntensityValue*>(intensity.cpuPtr);
-    const Allocation rgba = allocateTracked(count * sizeof(Rgba8), AllocationKind::Rgba);
-    header.rgba = rgba.id;
-    target.rgba = static_cast<Rgba8*>(rgba.cpuPtr);
-    const Allocation label = allocateTracked(count * sizeof(LabelValue), AllocationKind::Label);
-    header.label = label.id;
-    target.label = static_cast<LabelValue*>(label.cpuPtr);
-  } catch (...) {
-    for (AllocationId id : {header.positions, header.intensity, header.rgba, header.label}) releaseTracked(id);
-    throw;
-  }
-  auto cancel = std::make_shared<std::atomic<bool>>(false);
+  job.buffers = allocateBuffers(count, true, true, true);
+  const CloudBuffers buffers = job.buffers;
+  const uint64_t id = job.id;
+  const std::shared_ptr<std::atomic<bool>> cancel = job.cancel;
+  jobs_.push_back(std::move(owned));
   syntheticCancel_ = cancel;
   syntheticLoading_ = true;
   markUiChanged();
   requestRedraw();
 
-  header.workspaceEpoch = workspaceEpoch_;
-  header.viewRequestId = viewRequestId_;
-  header.positionData = target.positions;
-  header.pointCount = count;
-
+  SyntheticTarget target;
+  target.positions = buffers.positionsPtr;
+  target.intensity = buffers.intensityPtr;
+  target.rgba = buffers.rgbaPtr;
+  target.label = buffers.labelPtr;
   SyntheticCloudSpec spec;
   spec.pointCount = count;
 
-  const bool submitted = decode_->submit([this, header, spec, target, cancel]() mutable {
+  const bool submitted = decode_->submit([this, id, count, spec, target, cancel] {
+    GenerationFinished ev;
+    ev.jobId = id;
+    ev.pointCount = count;
     const auto t0 = std::chrono::steady_clock::now();
-    header.stats = generateSyntheticCloud(spec, target, cancel.get());
-    header.cancelled = !header.stats.has_value();
-    header.elapsedMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ev.stats = generateSyntheticCloud(spec, target, cancel.get());
+    ev.cancelled = !ev.stats.has_value();
+    ev.elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     // Worker threads never touch engine state; they only enqueue (ADR-013).
-    events_.push(std::move(header));
+    events_.push(std::move(ev));
     notifier_.signalPendingWork();
   });
   if (!submitted) {
-    for (AllocationId id : {header.positions, header.intensity, header.rgba, header.label}) releaseTracked(id);
+    retireJob(id);
     syntheticLoading_ = false;
   }
 }
@@ -259,8 +277,6 @@ double Engine::Impl::nextDeadline() const noexcept {
   if (!std::isfinite(earliest)) return -1.0;
   return std::max(0.0, earliest - now());
 }
-
-void Engine::Impl::onMemoryPressure(int32_t level) noexcept { memoryPressure_ = level; }
 
 void Engine::Impl::setEventCallback(EventCallback callback, void* context) noexcept {
   notifier_.set(callback, context);
@@ -310,6 +326,16 @@ void Engine::Impl::onTimer(TimerKind kind) {
     case TimerKind::PickTimeout:
       abandonPick();
       break;
+    case TimerKind::LoadProgress:
+      // The load has taken 300 ms: show its progress, refreshed while it lasts.
+      if (requested_ != 0) {
+        showProgress_ = true;
+        markUiChanged();
+        timers_.schedule(TimerKind::LoadProgress, now() + kLoadProgressRefreshSeconds);
+      } else {
+        stopProgress();
+      }
+      break;
     case TimerKind::PivotMarkerFade:
       if (now() >= markerHoldUntil_ + kPivotMarkerFadeSeconds - 1e-9) {
         markerFading_ = false;  // gone: one more frame without it
@@ -325,43 +351,58 @@ void Engine::Impl::onTimer(TimerKind kind) {
 }
 
 void Engine::Impl::handleEvent(GenerationFinished& event) {
-  const bool current = event.workspaceEpoch == workspaceEpoch_ && event.viewRequestId == viewRequestId_;
-  if (!current || event.cancelled || !event.stats) {
+  LoadJob* job = findJob(event.jobId);
+  if (job == nullptr || job->phase != LoadJob::Phase::Decoding) return;
+  if (job->cancelled || job->epoch != workspaceEpoch_ || event.cancelled || !event.stats) {
     // Stale or cancelled: never shown, memory returned (SPEC 8.3 / 8.4).
-    for (AllocationId id : {event.positions, event.intensity, event.rgba, event.label}) releaseTracked(id);
+    const bool current = !job->cancelled && job->epoch == workspaceEpoch_;
+    retireJob(job->id);
     if (current) {
       syntheticLoading_ = false;
       markUiChanged();
       requestRedraw();
     }
+    jobEnded();
     return;
   }
   DisplayCloud cloud;
+  cloud.key = job->id;
   cloud.file = 0;
-  cloud.epoch = event.workspaceEpoch;
-  cloud.positions = event.positions;
-  cloud.intensity = event.intensity;
-  cloud.rgba = event.rgba;
-  cloud.label = event.label;
-  cloud.positionData = event.positionData;
+  cloud.epoch = job->epoch;
+  cloud.positions = job->buffers.positions;
+  cloud.intensity = job->buffers.intensity;
+  cloud.rgba = job->buffers.rgba;
+  cloud.label = job->buffers.label;
+  cloud.positionData = job->buffers.positionsPtr;
   cloud.pointCount = event.pointCount;
   cloud.stats = *event.stats;
-  cloud.generateMs = event.elapsedMs;
-  cloud.state = DisplayCloud::State::Publishing;
-  publishing_ = std::move(cloud);
-  publishingCamera_ = SwitchCamera::Policy;
-  const std::vector<AllocationId> ids = publishing_->allocations();
-  unpublished_ = std::unordered_set<AllocationId>(ids.begin(), ids.end());
-  for (AllocationId id : ids) allocator_->publish(id);  // completions arrive as AllocationPublishedEvent
+  cloud.timings.totalMs = event.elapsedMs;
+  job->cloud = std::move(cloud);
+  job->decodedAt = now();
+  beginPublish(*job);
 }
 
 void Engine::Impl::handleEvent(const AllocationPublishedEvent& event) {
-  if (!publishing_ || unpublished_.erase(event.id) == 0) return;
-  if (unpublished_.empty()) finishPublish();
+  for (auto& job : jobs_) {
+    if (job->phase != LoadJob::Phase::Publishing || job->unpublished.erase(event.id) == 0) continue;
+    if (job->unpublished.empty()) completePublish(job->id);
+    return;
+  }
 }
 
 void Engine::Impl::handleEvent(const AllocationReleasedEvent& event) {
-  if (releasingAllocations_.erase(event.id) > 0) markUiChanged();
+  ledger_.freed(event.id);
+  markUiChanged();
+  tryStartWaiting();  // a decode may have waited for this memory
+}
+
+void Engine::Impl::handleEvent(const FramePresentedEvent& event) {
+  if (!awaitingFirstFrame_ || firstFrameId_ == 0 || event.frameId < firstFrameId_) return;
+  awaitingFirstFrame_ = false;
+  lastSwitchToFrameMs_ = (event.at - switchedAt_) * 1000.0;
+  lastSwitchFromCache_ = firstFrameFromCache_;
+  ++switchSamples_;
+  markUiChanged();
 }
 
 void Engine::Impl::raiseToast(ToastKind kind) noexcept {
@@ -373,20 +414,21 @@ void Engine::Impl::raiseToast(ToastKind kind) noexcept {
 // ---- Memory ---------------------------------------------------------------------------
 
 Allocation Engine::Impl::allocateTracked(size_t bytes, AllocationKind kind) {
-  liveAllocations_.reserve(liveAllocations_.size() + 1);
   const Allocation a = allocator_->allocate(bytes, kind);
-  liveAllocations_.emplace(a.id, a.bytes);
+  try {
+    ledger_.allocated(a.id, a.bytes);
+  } catch (...) {
+    allocator_->release(a.id);
+    throw;
+  }
   markUiChanged();
   return a;
 }
 
 void Engine::Impl::releaseTracked(AllocationId id) noexcept {
-  auto it = liveAllocations_.find(id);
-  if (it == liveAllocations_.end()) return;
-  const size_t bytes = it->second;
-  liveAllocations_.erase(it);
+  if (id == 0 || !ledger_.isLive(id)) return;
   try {
-    releasingAllocations_.emplace(id, bytes);
+    ledger_.releasing(id);  // counted until the allocator reports it freed (SPEC 8.4)
   } catch (...) {
   }
   try {
@@ -397,15 +439,42 @@ void Engine::Impl::releaseTracked(AllocationId id) noexcept {
 }
 
 void Engine::Impl::releaseCloud(DisplayCloud& cloud) noexcept {
-  for (AllocationId id : cloud.allocations()) releaseTracked(id);
+  for (AllocationId id : {cloud.positions, cloud.intensity, cloud.rgba, cloud.label}) releaseTracked(id);
+  ledger_.discharge(cloud.key);
 }
 
-std::vector<AllocationId> DisplayCloud::allocations() const {
-  std::vector<AllocationId> ids;
-  for (AllocationId id : {positions, intensity, rgba, label}) {
-    if (id != 0) ids.push_back(id);
+CloudBuffers Engine::Impl::allocateBuffers(uint64_t capacity, bool intensity, bool rgba, bool label) {
+  CloudBuffers b;
+  if (capacity == 0) return b;
+  try {
+    Allocation a = allocateTracked(capacity * sizeof(PackedPosition), AllocationKind::Positions);
+    b.positions = a.id;
+    b.positionsPtr = static_cast<PackedPosition*>(a.cpuPtr);
+    if (intensity) {
+      a = allocateTracked(capacity * sizeof(IntensityValue), AllocationKind::Intensity);
+      b.intensity = a.id;
+      b.intensityPtr = static_cast<IntensityValue*>(a.cpuPtr);
+    }
+    if (rgba) {
+      a = allocateTracked(capacity * sizeof(Rgba8), AllocationKind::Rgba);
+      b.rgba = a.id;
+      b.rgbaPtr = static_cast<Rgba8*>(a.cpuPtr);
+    }
+    if (label) {
+      a = allocateTracked(capacity * sizeof(LabelValue), AllocationKind::Label);
+      b.label = a.id;
+      b.labelPtr = static_cast<LabelValue*>(a.cpuPtr);
+    }
+  } catch (...) {
+    releaseBuffers(b);
+    throw;
   }
-  return ids;
+  return b;
+}
+
+void Engine::Impl::releaseBuffers(CloudBuffers& buffers) noexcept {
+  for (AllocationId id : {buffers.positions, buffers.intensity, buffers.rgba, buffers.label}) releaseTracked(id);
+  buffers = CloudBuffers{};
 }
 
 FileError toFileError(const io::ReadError& error) noexcept {
@@ -450,25 +519,31 @@ void Engine::Impl::shutdown() noexcept {
   // 1. Cancel and wait for background work.
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
-  if (job_ && job_->cancel) job_->cancel->store(true, std::memory_order_relaxed);
+  for (auto& job : jobs_) {
+    if (job->cancel) job->cancel->store(true, std::memory_order_relaxed);
+  }
   decode_->shutdown();
   io_->shutdown();
   // 2. Stop receiving backend notifications, then return every allocation.
   //    The backend defers the actual free until the GPU is done with it.
   allocator_->setEventSink(nullptr);
   events_.drainAll();
-  job_.reset();
-  publishing_.reset();
+  // Every live allocation goes back, whoever held it (jobs, cache, screen, carry).
+  const std::vector<AllocationId> ids = ledger_.liveIds();
+  jobs_.clear();
+  try {
+    cache_.takeAll();
+  } catch (...) {
+  }
   displayed_.reset();
   carry_.reset();
-  for (const auto& [id, bytes] : liveAllocations_) {
+  for (AllocationId id : ids) {
     try {
       allocator_->release(id);
     } catch (...) {
     }
   }
-  liveAllocations_.clear();
-  releasingAllocations_.clear();
+  ledger_.clear();
 }
 
 }  // namespace pointloom

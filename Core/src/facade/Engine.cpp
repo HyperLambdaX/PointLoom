@@ -88,6 +88,10 @@ void Engine::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   guardedVoid(*impl_, [&] { impl_->debugLoadSyntheticCloud(pointCount); });
 }
 
+void Engine::debugSetCacheEnabled(bool enabled) noexcept {
+  guardedVoid(*impl_, [&] { impl_->debugSetCacheEnabled(enabled); });
+}
+
 void Engine::setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept {
   guardedVoid(*impl_, [&] { impl_->setViewport(widthPx, heightPx, backingScale); });
 }
@@ -109,7 +113,9 @@ bool Engine::wantsContinuousRedraw() const noexcept { return impl_->wantsContinu
 
 double Engine::nextDeadline() const noexcept { return impl_->nextDeadline(); }
 
-void Engine::onMemoryPressure(int32_t level) noexcept { impl_->onMemoryPressure(level); }
+void Engine::onMemoryPressure(int32_t level) noexcept {
+  guardedVoid(*impl_, [&] { impl_->onMemoryPressure(level); });
+}
 
 void Engine::setEventCallback(EventCallback callback, void* context) noexcept {
   impl_->setEventCallback(callback, context);
@@ -154,5 +160,7 @@ RenderSceneSnapshot buildRenderSnapshot(Engine& engine) noexcept {
 void deliverPickReadback(Engine& engine, PickReadback readback) noexcept {
   engineImpl(engine).pickReadbackDelivered(std::move(readback));
 }
+
+void deliverFramePresented(Engine& engine, uint64_t frameId) noexcept { engineImpl(engine).framePresented(frameId); }
 
 }  // namespace pointloom

@@ -28,8 +28,24 @@ struct ContentView: View {
                     EmptyStateView()
                 } else if !model.snapshot.hasData && model.snapshot.scanning {
                     CenteredHint(text: "Scanning…")
+                } else if !model.snapshot.hasData && model.snapshot.hud.status == .Failed {
+                    // Nothing on screen to dim: the viewport says why (SPEC 8.4).
+                    CenteredHint(text: Formatting.hudLines(model.snapshot).first ?? "")
+                }
+                if model.snapshot.hud.showProgress {
+                    LoadProgressView(fraction: model.snapshot.hud.loadProgress)
                 }
                 HudView(model: model)
+                if model.snapshot.perfVisible {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            PerfOverlay(model: model)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                }
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: 3)
@@ -37,6 +53,10 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
             }
+        }
+        .inspector(isPresented: inspectorShown) {
+            InspectorView(model: model)
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .navigationTitle(windowTitle)
         .toolbar { ViewToolbar(model: model) }
@@ -48,6 +68,12 @@ struct ContentView: View {
         } isTargeted: { dropTargeted = $0 }
     }
 
+    /// The core keeps whether the Inspector is shown (⌥⌘I, the toolbar button).
+    private var inspectorShown: Binding<Bool> {
+        Binding(get: { model.snapshot.inspectorVisible },
+                set: { shown in if shown != model.snapshot.inspectorVisible { model.perform(.ToggleInspector) } })
+    }
+
     private var windowTitle: String {
         let name = String(model.snapshot.workspaceName)
         return name.isEmpty ? "Pointloom" : name
@@ -57,6 +83,27 @@ struct ContentView: View {
 struct EmptyStateView: View {
     var body: some View {
         CenteredHint(text: "Open a folder (⌘O) or a PCD file (⇧⌘O)")
+    }
+}
+
+/// A load that has taken more than 300 ms (SPEC 8.4): a small ring in the
+/// middle of the viewport, filled as the file is decoded when that is known.
+struct LoadProgressView: View {
+    let fraction: Float
+
+    var body: some View {
+        Group {
+            if fraction >= 0 {
+                ProgressView(value: Double(fraction))
+            } else {
+                ProgressView()
+            }
+        }
+        .progressViewStyle(.circular)
+        .controlSize(.small)
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .allowsHitTesting(false)
     }
 }
 

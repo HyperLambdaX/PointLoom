@@ -1,20 +1,27 @@
 // render_bench: offscreen GPU timing for the point pipeline and the pick pass.
 //   render_bench [pointCount=10000000] [width=2880] [height=1800] [frames=120] [pointSizePx=4]
 //                [--mode height|intensity|rgb|label|cloud] [--square | --round] [--pick]
-// Prints GPU time per frame (p50 / p95). Points larger than 3 px are round
-// unless --square or --round says otherwise. --pick also times a 15 x 15
-// pick pass over every point. Used for docs/perf.md.
+//                [--load <file.pcd>]
+// Prints GPU time per frame (mean, p50 / p95). Points larger than 3 px are
+// round unless --square or --round says otherwise. --pick also times a
+// 15 x 15 and a 61 x 61 pick pass over every point. --load decodes the file
+// over and over on two background threads meanwhile (SPEC 11 M4: picking
+// under load). Used for docs/perf.md.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../tests/MetalTestSupport.hpp"
 #include "data/SyntheticCloud.hpp"
+#include "io/PcdDecoder.hpp"
+#include "io/PcdHeader.hpp"
 
 using namespace pointloom;
 using namespace pointloom::metal;
@@ -33,10 +40,13 @@ int main(int argc, char** argv) {
   std::string mode = "height";
   int forceRound = -1;  // -1: by size, 0: square, 1: round
   bool pick = false;
+  std::string loadPath;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--mode" && i + 1 < argc) {
       mode = argv[++i];
+    } else if (arg == "--load" && i + 1 < argc) {
+      loadPath = argv[++i];
     } else if (arg == "--square") {
       forceRound = 0;
     } else if (arg == "--round") {
@@ -119,6 +129,43 @@ int main(int argc, char** argv) {
     return snap;
   };
 
+  // Background load: two threads decode the file into plain memory, again and
+  // again, like the engine's two decode threads during prefetching.
+  std::atomic<bool> stopLoad{false};
+  std::atomic<uint64_t> decodes{0};
+  std::vector<std::thread> loaders;
+  if (!loadPath.empty()) {
+    io::PcdHeader header;
+    if (!io::readPcdHeader(loadPath, header).ok()) {
+      std::fprintf(stderr, "cannot read %s\n", loadPath.c_str());
+      return 1;
+    }
+    for (int t = 0; t < 2; ++t) {
+      loaders.emplace_back([&, header] {
+        const io::DecodePlan plan = io::planDecode(header);
+        std::vector<PackedPosition> pos(plan.capacity);
+        std::vector<IntensityValue> inten(plan.intensity ? plan.capacity : 0);
+        std::vector<Rgba8> rgb(plan.rgba ? plan.capacity : 0);
+        std::vector<LabelValue> lab(plan.label ? plan.capacity : 0);
+        io::DecodeTarget target;
+        target.capacity = plan.capacity;
+        target.positions = pos.data();
+        target.intensity = plan.intensity ? inten.data() : nullptr;
+        target.rgba = plan.rgba ? rgb.data() : nullptr;
+        target.label = plan.label ? lab.data() : nullptr;
+        while (!stopLoad.load()) {
+          const io::DecodeResult r = io::decodePcd(loadPath, header, target, io::DecodeOptions{}, &stopLoad);
+          if (r.ok()) decodes.fetch_add(1);
+        }
+      });
+    }
+  }
+  auto stopLoaders = [&] {
+    stopLoad.store(true);
+    for (std::thread& t : loaders) t.join();
+    loaders.clear();
+  };
+
   std::vector<double> gpuMs;
   bool round = false;
   for (int i = 0; i < frames + 5; ++i) {
@@ -134,6 +181,7 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(points), width, height, static_cast<double>(pointSize),
               round ? "round" : "square", mode.c_str(), frames);
   std::printf("synthetic generation + stats: %.1f ms\n", genMs);
+  if (!loadPath.empty()) std::printf("background: decoding %s on 2 threads\n", loadPath.c_str());
   // The mean is what sustained interaction feels like: 1000 / mean is the
   // frame rate of a continuous rotation (the angle changes every frame).
   double sum = 0.0;
@@ -143,8 +191,9 @@ int main(int argc, char** argv) {
               1000.0 / mean, percentile(gpuMs, 0.5), percentile(gpuMs, 0.95),
               *std::max_element(gpuMs.begin(), gpuMs.end()));
 
-  if (pick) {
-    // A 15 x 15 pick pass at the screen centre, alone in its command buffer.
+  for (const uint32_t windowPx : {15u, 61u}) {
+    if (!pick) break;
+    // A pick pass at the screen centre, alone in its command buffer.
     std::vector<double> pickMs;
     for (int i = 0; i < frames + 5; ++i) {
       RenderSceneSnapshot snap = snapshotFor();
@@ -152,6 +201,7 @@ int main(int argc, char** argv) {
       request.pickRequestId = static_cast<uint64_t>(i) + 1;
       request.xPx = width / 2;
       request.yPx = height / 2;
+      request.windowPx = windowPx;
       snap.picks = {request};
       NS::SharedPtr<NS::AutoreleasePool> pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
       MTL::CommandBuffer* cmd = context->queue()->commandBuffer();
@@ -164,11 +214,16 @@ int main(int argc, char** argv) {
       const PickReadback r = MetalRenderer::readPick(tickets.at(0));
       if (r.failed) {
         std::fprintf(stderr, "pick failed\n");
+        stopLoaders();
         return 1;
       }
     }
-    std::printf("GPU pick pass (15 x 15, every point): p50 %.2f ms  p95 %.2f ms  max %.2f ms\n",
+    std::printf("GPU pick pass (%u x %u, every point): p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", windowPx, windowPx,
                 percentile(pickMs, 0.5), percentile(pickMs, 0.95), *std::max_element(pickMs.begin(), pickMs.end()));
+  }
+  stopLoaders();
+  if (!loadPath.empty()) {
+    std::printf("background decodes completed meanwhile: %llu\n", static_cast<unsigned long long>(decodes.load()));
   }
   for (const Allocation& alloc : {a, intensity, rgba, label}) {
     if (alloc.id != 0) allocator.release(alloc.id);

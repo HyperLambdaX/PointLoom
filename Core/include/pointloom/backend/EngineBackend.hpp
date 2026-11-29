@@ -61,4 +61,10 @@ struct PickReadback {
 /// result in processPendingEvents() (ADR-013).
 void deliverPickReadback(Engine& engine, PickReadback readback) noexcept;
 
+/// Tells the core that frame `frameId` (RenderSceneSnapshot::frameId) reached
+/// the screen. Callable from any thread (a drawable's presented handler): it
+/// reads the engine's clock and enqueues only. Used to measure the time from
+/// a file switch to its first frame on screen.
+void deliverFramePresented(Engine& engine, uint64_t frameId) noexcept;
+
 }  // namespace pointloom

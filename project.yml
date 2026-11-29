@@ -142,6 +142,8 @@ targets:
       - path: App/Views/SearchField.swift
       - path: App/Views/SidebarView.swift
       - path: App/Views/HudView.swift
+      - path: App/Views/InspectorView.swift
+      - path: App/Views/PerfOverlay.swift
       - path: App/Views/ViewToolbar.swift
       - path: App/Viewport/PointloomMetalView.swift
     dependencies:
