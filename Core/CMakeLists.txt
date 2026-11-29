@@ -33,6 +33,8 @@ add_library(PointloomCore STATIC
   src/io/PcdHeader.cpp
   src/io/ReadError.cpp
   src/io/RecordReader.cpp
+  src/loading/CloudCache.cpp
+  src/loading/MemoryLedger.cpp
   src/render/ColorTables.cpp
   src/render/Overlay.cpp
   src/runtime/TaskRunner.cpp
@@ -99,6 +101,7 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_dataset.cpp
     tests/test_engine.cpp
     tests/test_key_mapping.cpp
+    tests/test_loading.cpp
     tests/test_lzf.cpp
     tests/test_navigation.cpp
     tests/test_pcd_decode.cpp

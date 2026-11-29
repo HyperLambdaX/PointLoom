@@ -80,6 +80,8 @@ struct DecodeOptions {
   /// Times the stages (nullptr: timings stay 0).
   const Clock* clock = nullptr;
   std::function<void(uint64_t chunkIndex)> afterChunk;
+  /// Source records decoded so far, for a progress indicator (may be null).
+  std::atomic<uint64_t>* progress = nullptr;
 };
 
 struct DecodeTimings {

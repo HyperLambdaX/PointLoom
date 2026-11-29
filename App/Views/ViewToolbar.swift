@@ -2,10 +2,10 @@ import AppKit
 import PointloomBridge
 import SwiftUI
 
-/// The window toolbar (SPEC 9.4): colour mode, point size and the camera
-/// policy for file switches. Single / Overlay (M5) and the Inspector toggle
-/// (M4) join it later. Choices last for the session; Settings (M7) will keep
-/// them across launches.
+/// The window toolbar (SPEC 9.4): colour mode, point size, the camera policy
+/// for file switches and the Inspector toggle. Single / Overlay joins it in
+/// M5. Choices last for the session; Settings (M7) will keep them across
+/// launches.
 struct ViewToolbar: ToolbarContent {
     let model: EngineModel
 
@@ -36,6 +36,14 @@ struct ViewToolbar: ToolbarContent {
             .pickerStyle(.menu)
             .fixedSize()
             .help("Camera on Switch")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                model.perform(.ToggleInspector)
+            } label: {
+                Label("Inspector", systemImage: "sidebar.right")
+            }
+            .help(model.snapshot.inspectorVisible ? "Hide Inspector" : "Show Inspector")
         }
     }
 

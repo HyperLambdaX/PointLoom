@@ -7,6 +7,7 @@
 #include "facade/EngineImpl.hpp"
 #include "pointloom/render/ColorTables.hpp"
 #include "render/Overlay.hpp"
+#include "render/PointBudget.hpp"
 
 namespace pointloom {
 namespace {
@@ -18,6 +19,42 @@ constexpr double kPivotMarkerHoldSeconds = 1.0;       // SPEC 8.7: shown for 1 s
 constexpr double kHoldRotationRadiansPerSecond = degToRad(90.0);  // SPEC 8.5
 constexpr double kMaxAnimationStepSeconds = 0.100;    // a stalled frame does not jump
 constexpr size_t kLegendRampSamples = 32;
+constexpr double kInteractionSettleAfterAnimation = 0.150;  // as after any other camera motion (SPEC 8.6)
+
+LoadTimings toLoadTimings(const io::DecodeTimings& t, double publishMs) {
+  LoadTimings out;
+  out.readMs = t.readMs;
+  out.decompressMs = t.decompressMs;
+  out.decodeMs = t.decodeMs;
+  out.shuffleMs = t.shuffleMs;
+  out.statsMs = t.statsMs;
+  out.totalMs = t.totalMs;
+  out.publishMs = publishMs;
+  return out;
+}
+
+DataFormat toDataFormat(io::PcdDataFormat f) {
+  switch (f) {
+    case io::PcdDataFormat::Ascii: return DataFormat::Ascii;
+    case io::PcdDataFormat::Binary: return DataFormat::Binary;
+    case io::PcdDataFormat::BinaryCompressed: return DataFormat::BinaryCompressed;
+  }
+  return DataFormat::Unknown;
+}
+
+ScalarKind toScalarKind(char typeChar) {
+  switch (typeChar) {
+    case 'I': return ScalarKind::Signed;
+    case 'U': return ScalarKind::Unsigned;
+    default: return ScalarKind::Float;
+  }
+}
+
+/// float32 spacing at magnitude `m` (SPEC 8.1): 2^(floor(log2 m) - 23).
+double float32Spacing(double m) {
+  if (!(m > 0.0) || !std::isfinite(m)) return 0.0;
+  return std::ldexp(1.0, std::ilogb(m) - 23);
+}
 
 double easeInOut(double u) noexcept {
   u = std::clamp(u, 0.0, 1.0);
@@ -111,14 +148,14 @@ void Engine::Impl::setLabelPalette(LabelPalette palette) {
 
 std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
   std::vector<const DisplayCloud*> clouds;
-  if (displayed_ && displayed_->state == DisplayCloud::State::Ready && displayed_->pointCount > 0) {
+  if (displayed_ && displayed_->pointCount > 0) {
     clouds.push_back(&*displayed_);
   }
   return clouds;
 }
 
 bool Engine::Impl::hasDrawnPoints() const noexcept {
-  return displayed_ && displayed_->state == DisplayCloud::State::Ready && displayed_->pointCount > 0;
+  return displayed_ && displayed_->pointCount > 0;
 }
 
 // ---- Camera commands ---------------------------------------------------------------
@@ -255,6 +292,9 @@ void Engine::Impl::advanceAnimations(double t) {
     } else {
       const double e = easeInOut(u);
       camera_.eyeWorld = centering_->from + (centering_->to - centering_->from) * e;
+      // Every operation that keeps the camera changing draws within the point budget (SPEC 8.6).
+      interacting_ = true;
+      timers_.schedule(TimerKind::InteractionSettle, t + kInteractionSettleAfterAnimation);
     }
   }
   if (hold_ && hold_->continuous && !deferred_) {
@@ -299,6 +339,8 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.errorSerial = errorSerial_;
   s.hasData = displayed_.has_value();
   s.hudVisible = hudVisible_;
+  s.inspectorVisible = inspectorVisible_;
+  s.perfVisible = perfVisible_;
   s.canBrowseEnclosingFolder = workspace_.kind() == WorkspaceKind::SingleFile;
   s.switchPolicy = switchPolicy_;
   s.labelPalette = labelPalette_;
@@ -317,10 +359,25 @@ UiSnapshot Engine::Impl::snapshot() const {
   } else if (selected_ != 0 && failedFile_ == selected_) {
     hud.status = LoadStatus::Failed;
     hud.failure = failure_;
+    hud.requiredBytes = failureBytes_;
   } else if (cancelledStatus_) {
     hud.status = LoadStatus::Cancelled;
   } else if (displayed_ && displayed_->pointCount == 0) {
     hud.status = LoadStatus::NoPoints;
+  } else if (displayed_ && displayed_->subset && displayed_->file == selected_) {
+    hud.status = LoadStatus::Subset;
+  }
+  if (requested_ != 0) {
+    hud.showProgress = showProgress_;
+    for (const auto& job : jobs_) {
+      if (job->cancelled || job->file != requested_) continue;
+      if (job->phase == LoadJob::Phase::Decoding && job->header && job->header->pointCount > 0) {
+        const double done = static_cast<double>(job->progress->load(std::memory_order_relaxed));
+        hud.loadProgress = static_cast<float>(std::clamp(done / static_cast<double>(job->header->pointCount), 0.0, 1.0));
+      } else if (job->phase == LoadJob::Phase::Shrinking || job->phase == LoadJob::Phase::Publishing) {
+        hud.loadProgress = 1.0f;
+      }
+    }
   }
   hud.toast = toast_;
   hud.pivotWorld = camera_.pivotWorld;
@@ -364,23 +421,62 @@ UiSnapshot Engine::Impl::snapshot() const {
       legend.untrackedLabelPoints = st.untrackedLabelPoints;
     }
 
-    s.inspector.origin = st.origin;
-    s.inspector.sourceBoundsMin = st.sourceBounds.min;
-    s.inspector.sourceBoundsMax = st.sourceBounds.max;
-    s.inspector.robustBoundsMin = st.robustBounds.min;
-    s.inspector.robustBoundsMax = st.robustBounds.max;
-    s.inspector.maxLocalMagnitude = static_cast<float>(st.maxLocalMagnitude);
-    s.inspector.generateMs = cloud.generateMs;
   }
-  uint64_t inUse = 0;
-  for (const auto& [id, bytes] : liveAllocations_) inUse += bytes;
-  for (const auto& [id, bytes] : releasingAllocations_) inUse += bytes;
-  s.perf.memoryInUseBytes = inUse;
-  s.perf.memoryBudgetBytes = memoryBudgetBytes_;
+  fillInspector(s.inspector);
+  s.perf.memoryInUseBytes = ledger_.usedBytes();
+  s.perf.memoryReservedBytes = ledger_.reservedBytes();
+  s.perf.memoryBudgetBytes = ledger_.budget();
+  s.perf.cachedClouds = static_cast<uint32_t>(cache_.size());
   s.perf.lastFramePoints = lastFramePoints_;
   s.perf.lastLoadMs = lastLoadMs_;
-  s.perf.lastDecodeMs = lastDecodeMs_;
+  s.perf.lastDecodeMs = lastTimings_.totalMs;
+  s.perf.lastLoad = toLoadTimings(lastTimings_, lastPublishMs_);
+  s.perf.lastSwitchToFrameMs = lastSwitchToFrameMs_;
+  s.perf.lastSwitchFromCache = lastSwitchFromCache_;
+  s.perf.switchSamples = switchSamples_;
+  s.perf.lastPickMs = lastPickMs_;
   return s;
+}
+
+void Engine::Impl::fillInspector(InspectorInfo& in) const {
+  // SPEC 9.4: the selected file. What only a load tells comes from its own
+  // cloud once it is on screen, never from another file's cloud still shown
+  // while it loads, nor from its old cloud while it reloads.
+  const FileId subject = selected_ != 0 ? selected_ : (displayed_ ? displayed_->file : 0);
+  in.file = subject;
+  if (const workspace::FileEntry* e = workspace_.find(subject)) {
+    in.name = e->name;
+    if (e->header) {
+      const io::PcdHeader& h = *e->header;
+      in.hasHeader = true;
+      in.format = toDataFormat(h.format);
+      in.width = static_cast<uint32_t>(std::min<uint64_t>(h.width, UINT32_MAX));
+      in.height = static_cast<uint32_t>(std::min<uint64_t>(h.height, UINT32_MAX));
+      in.sourcePointCount = h.pointCount;
+      in.fields.reserve(h.fields.size());
+      for (const io::PcdField& f : h.fields) in.fields.push_back(InspectorField{f.name, toScalarKind(f.typeChar), f.size, f.count});
+    }
+  }
+  const bool loaded = displayed_ && displayed_->file == subject &&
+                      (subject == 0 ? !syntheticLoading_ : requested_ != subject);
+  if (!loaded) return;
+  const DisplayCloud& c = *displayed_;
+  const CloudStats& st = c.stats;
+  in.loaded = true;
+  if (!in.hasHeader) in.sourcePointCount = st.sourcePointCount;
+  in.loadedPointCount = c.pointCount;
+  in.subset = c.subset;
+  in.origin = st.origin;
+  in.sourceBoundsMin = st.sourceBounds.min;
+  in.sourceBoundsMax = st.sourceBounds.max;
+  in.robustBoundsMin = st.robustBounds.min;
+  in.robustBoundsMax = st.robustBounds.max;
+  in.sourceQuantization = st.sourceQuantization;
+  in.maxLocalMagnitude = st.maxLocalMagnitude;
+  in.displayQuantization = float32Spacing(st.maxLocalMagnitude);
+  in.coarseQuantization = st.coarseQuantization();
+  in.largeLocalMagnitude = st.largeLocalMagnitude();
+  in.timings = toLoadTimings(c.timings, c.publishMs);
 }
 
 // ---- Render snapshot -------------------------------------------------------------------
@@ -405,7 +501,16 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
 
   const std::vector<const DisplayCloud*> drawn = drawnClouds();
   const SharedRanges ranges = sharedRanges(drawn);
-  const bool dimmed = requested_ != 0 || syntheticLoading_;  // ADR-010: the old cloud stays, dimmed
+  // ADR-010: the old cloud stays, dimmed, while the screen does not show the
+  // selected file: loading, after Esc, or when the selected file failed (SPEC 8.4).
+  const bool dimmed = requested_ != 0 || syntheticLoading_ ||
+                      (selected_ != 0 && displayed_ && displayed_->file != selected_);
+  // The point budget while the camera keeps changing (SPEC 8.6).
+  std::vector<uint64_t> loaded;
+  for (const DisplayCloud* c : drawn) loaded.push_back(c->pointCount);
+  const std::vector<uint64_t> shares =
+      interacting_ ? render::pointBudgetShares(loaded, pointBudget_) : loaded;
+  size_t drawIndex = 0;
   uint64_t nextPickId = 1;
   for (const DisplayCloud* c : drawn) {
     const CloudStats& st = c->stats;
@@ -414,8 +519,8 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     cloud.intensity = c->intensity;
     cloud.rgba = c->rgba;
     cloud.label = c->label;
-    cloud.pointCount = c->pointCount;  // the point budget (M4) will draw a prefix while interacting
-    cloud.pickPointCount = c->pointCount;
+    cloud.pointCount = shares[drawIndex++];  // a prefix of the block-shuffled buffer
+    cloud.pickPointCount = c->pointCount;   // the pick pass draws every point (SPEC 7.3)
     // Camera-relative transform (SPEC 8.6): subtract in double, then convert.
     const Vec3d offset = st.origin - camera_.eyeWorld;
     cloud.originRel[0] = static_cast<float>(offset.x);
@@ -454,6 +559,8 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     render::appendAxisGizmo(snap.overlay, camera_, viewport_);
   }
   submitPick(snap);
+  // The new cloud's first frame: its arrival on screen ends the switch measurement.
+  if (awaitingFirstFrame_ && firstFrameId_ == 0 && !snap.clouds.empty()) firstFrameId_ = snap.frameId;
   return snap;
 }
 

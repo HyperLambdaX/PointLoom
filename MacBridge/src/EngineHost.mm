@@ -50,6 +50,7 @@ EngineHost* EngineHost::create(uint64_t physicalMemoryBytes) noexcept {
     config.physicalMemoryBytes = physicalMemoryBytes;
     config.allocator = impl.allocator.get();  // nullptr -> plain heap memory
     impl.engine = makeEngine(config);
+    impl.presentGate->engine = impl.engine.get();
     gLiveHosts.fetch_add(1);
     return host;
   } catch (const std::exception& e) {
@@ -76,6 +77,7 @@ EngineHost::~EngineHost() {
     impl_->engine->shutdown();
   }
   if (impl_->allocator) impl_->allocator->waitForAllFrames();
+  impl_->presentGate->close();  // late presented handlers no longer reach the engine
   impl_->engine.reset();
   impl_->renderer.reset();
   impl_->allocator.reset();
@@ -110,6 +112,16 @@ void EngineHost::setLabelPalette(LabelPalette palette) noexcept { impl_->engine-
 
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   impl_->engine->debugLoadSyntheticCloud(pointCount);
+}
+
+void EngineHost::debugSetCacheEnabled(bool enabled) noexcept { impl_->engine->debugSetCacheEnabled(enabled); }
+
+FrameStats EngineHost::frameStats() const noexcept {
+  try {
+    return impl_->frameTimes->stats();
+  } catch (...) {
+    return FrameStats{};
+  }
 }
 
 void EngineHost::setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept {

@@ -150,6 +150,19 @@ final class EngineModel {
         afterEngineCall()
     }
 
+    /// Debug: turns the cache and prefetching off (to measure loads that miss
+    /// the cache) or back on.
+    func setCacheEnabled(_ enabled: Bool) {
+        engine?.debugSetCacheEnabled(enabled)
+        afterEngineCall()
+    }
+
+    /// Frame rate of the last second of continuous drawing, measured by the
+    /// bridge when frames complete (the performance panel polls it).
+    func frameStats() -> pointloom.mac.FrameStats {
+        engine?.frameStats() ?? pointloom.mac.FrameStats()
+    }
+
     // MARK: - Viewport and input
 
     func setViewport(widthPx: UInt32, heightPx: UInt32, backingScale: Float) {

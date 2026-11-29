@@ -9,6 +9,7 @@ struct AppCommands: Commands {
     let opener: WorkspaceOpener
     let recents: RecentItems
     let searchFocus: SearchFocus
+    let bench: DebugBench
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -77,6 +78,10 @@ struct AppCommands: Commands {
             Button("Decrease Point Size") { model.perform(.PointSizeDown) }
             Divider()
             Button(s.hudVisible ? "Hide HUD" : "Show HUD") { model.perform(.ToggleHud) }
+            Button(s.inspectorVisible ? "Hide Inspector" : "Show Inspector") { model.perform(.ToggleInspector) }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+            Button(s.perfVisible ? "Hide Performance" : "Show Performance") { model.perform(.TogglePerf) }
+                .keyboardShortcut("p", modifiers: [.command, .option])
         }
 
         CommandMenu("Navigate") {
@@ -97,6 +102,19 @@ struct AppCommands: Commands {
         CommandMenu("Debug") {
             Button("Load Synthetic Cloud (100K Points)") { model.loadSyntheticCloud(points: 100_000) }
             Button("Load Synthetic Cloud (10M Points)") { model.loadSyntheticCloud(points: 10_000_000) }
+            Divider()
+            Button("Run Navigation Stress Test") {
+                Task { @MainActor in DebugBench.report(await bench.runStressTest().text, quit: false) }
+            }
+            .disabled(model.rows.count < 2)
+            Button("Measure File Switching") {
+                Task { @MainActor in DebugBench.report(await bench.measureSwitching(), quit: false) }
+            }
+            .disabled(model.rows.count < 2)
+            Button("Measure Rotation Frame Rate") {
+                Task { @MainActor in DebugBench.report(await bench.measureRotation(), quit: false) }
+            }
+            .disabled(!model.snapshot.hasData)
         }
     }
 

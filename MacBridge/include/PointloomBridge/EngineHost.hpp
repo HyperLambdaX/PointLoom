@@ -27,6 +27,14 @@ void PLEngineHostRelease(pointloom::mac::EngineHost* host) noexcept;
 
 namespace pointloom::mac {
 
+/// Frame rate of the viewport while it draws continuously (performance panel).
+struct FrameStats {
+  double framesPerSecond = 0.0;  // 0 when idle
+  double frameIntervalMs = 0.0;  // mean time between completed frames
+  double gpuMs = 0.0;            // mean GPU time per frame
+  uint32_t frames = 0;           // frames the numbers cover
+};
+
 class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost {
  public:
   /// Creates the Metal backend (when a device exists) and the Engine.
@@ -47,6 +55,7 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   void setSwitchPolicy(pointloom::SwitchPolicy policy) noexcept;
   void setLabelPalette(pointloom::LabelPalette palette) noexcept;
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
+  void debugSetCacheEnabled(bool enabled) noexcept;
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;
   bool handleKey(const pointloom::KeyEvent& event, pointloom::Focus focus) noexcept;
   void handlePointer(const pointloom::PointerEvent& event) noexcept;
@@ -57,6 +66,9 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   void setEventCallback(pointloom::EventCallback callback, void* context) noexcept;
   void processPendingEvents() noexcept;
   pointloom::UiSnapshot snapshot() const noexcept;
+
+  /// Frame rate of the last second of continuous drawing (bridge-side timing).
+  FrameStats frameStats() const noexcept;
 
   // Diagnostics for tests.
   /// The camera of the next frame as plain numbers, for tests that check that

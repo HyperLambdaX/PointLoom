@@ -37,7 +37,9 @@ void MetalAllocator::publish(AllocationId id) {
   // orders them), so publishing completes immediately. A discrete-GPU backend
   // would start a staging upload here instead.
   std::lock_guard<std::mutex> lock(mutex_);
-  if (live_.find(id) == live_.end()) return;
+  auto it = live_.find(id);
+  if (it == live_.end()) return;
+  it->second.published = true;
   if (sink_ != nullptr) sink_->allocationPublished(id);
 }
 
@@ -45,8 +47,16 @@ void MetalAllocator::release(AllocationId id) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = live_.find(id);
   if (it == live_.end()) return;
-  pending_.push_back(PendingRelease{id, std::move(it->second.buffer), it->second.bytes, lastBegunSerial_});
-  liveBytes_ -= it->second.bytes;
+  const size_t bytes = it->second.bytes;
+  liveBytes_ -= bytes;
+  if (!it->second.published) {
+    // Never handed to the GPU (a cancelled load, buffers replaced by smaller
+    // ones before publishing): no frame can use it, free it now.
+    live_.erase(it);
+    if (sink_ != nullptr) sink_->allocationReleased(id, bytes);
+    return;
+  }
+  pending_.push_back(PendingRelease{id, std::move(it->second.buffer), bytes, lastBegunSerial_});
   live_.erase(it);
   collectLocked();
 }

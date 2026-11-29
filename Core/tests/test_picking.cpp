@@ -362,8 +362,9 @@ TEST_CASE("with the pivot on screen nothing is picked", "[pick][engine][auto]") 
 }
 
 TEST_CASE("no point at the screen centre: the fallback distance (SPEC 8.7 levels 3-4)", "[pick][engine][auto]") {
-  // 10 x 10 points 10 m apart: nothing at the centre of the screen.
-  PickFixture f(kHere, 10.0, 10, 10);
+  // 4 x 4 points 10 m apart, framed: nothing within 61 x 61 px of the screen
+  // centre (levels 1 and 2 miss).
+  PickFixture f(kHere, 10.0, 4, 4);
   const Vec3d centre = f.impl().displayedCloud()->stats.robustBounds.center();
 
   SECTION("level 3: the visible cloud's robust centre sets the distance") {

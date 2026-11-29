@@ -17,6 +17,7 @@ namespace pointloom {
 namespace {
 
 constexpr uint32_t kPickWindowPx = 15;           // SPEC 7.3
+constexpr uint32_t kAutoPickWindowPx = 61;       // SPEC 8.7 level 2, rendered in the same pass
 constexpr double kUserPickTimeoutSeconds = 1.0;  // no frame came: drop the pick
 constexpr double kAutoPickTimeoutSeconds = 0.25; // fall back and let the gesture go on
 
@@ -50,8 +51,11 @@ void Engine::Impl::requestPick(PickPurpose purpose, int32_t xPx, int32_t yPx, bo
   const auto maxY = static_cast<int32_t>(viewport_.heightPx) - 1;
   p.xPx = std::clamp(xPx, 0, std::max(maxX, 0));
   p.yPx = std::clamp(yPx, 0, std::max(maxY, 0));
-  p.windowPx = kPickWindowPx;
+  // An automatic pick renders the wide window at once and looks at its
+  // centre first (levels 1 and 2, SPEC 8.7): one frame instead of two.
+  p.windowPx = purpose == PickPurpose::Auto ? kAutoPickWindowPx : kPickWindowPx;
   pick_ = std::move(p);
+  pickRequestedAt_ = now();
   timers_.schedule(TimerKind::PickTimeout,
                    now() + (purpose == PickPurpose::Auto ? kAutoPickTimeoutSeconds : kUserPickTimeoutSeconds));
   requestRedraw();  // the pick is rendered with the next frame
@@ -116,9 +120,12 @@ void Engine::Impl::handleEvent(PickReadbackEvent& e) {
     Vec3d w;
     return pointOf(id, &w) ? dot(w - p.eye, p.forward) : std::numeric_limits<double>::infinity();
   };
+  const auto ox = static_cast<int32_t>(rb.originXPx);
+  const auto oy = static_cast<int32_t>(rb.originYPx);
   const std::optional<render::PickHit> hit =
-      render::selectPickHit(rb.ids, static_cast<int32_t>(rb.originXPx), static_cast<int32_t>(rb.originYPx), rb.width,
-                            rb.height, p.xPx, p.yPx, depthOf);
+      p.windowPx > kPickWindowPx
+          ? render::selectPickHitInnerFirst(rb.ids, ox, oy, rb.width, rb.height, p.xPx, p.yPx, kPickWindowPx, depthOf)
+          : render::selectPickHit(rb.ids, ox, oy, rb.width, rb.height, p.xPx, p.yPx, depthOf);
   Vec3d point;
   const bool found = hit && pointOf(hit->id, &point);
   finishPick(p, found ? &point : nullptr);
@@ -138,6 +145,8 @@ void Engine::Impl::abandonPick() noexcept {
 }
 
 void Engine::Impl::finishPick(const PendingPick& p, const Vec3d* point) {
+  lastPickMs_ = (now() - pickRequestedAt_) * 1000.0;
+  markUiChanged();
   if (p.purpose == PickPurpose::Auto) {
     resolveAutoPick(point);
     return;

@@ -137,12 +137,20 @@ enum Formatting {
                 lines.append("Loading…")  // the title already names the file
             }
         case .Failed:
-            lines.append("Couldn’t read \(selectedName): \(fileError(hud.failure))")
-            if hud.displayed != 0 && !displayedName.isEmpty { lines.append("Showing \(displayedName)") }
+            let reason = fileError(hud.failure, requiredBytes: hud.requiredBytes, budgetBytes: s.perf.memoryBudgetBytes)
+            if hud.displayed != 0 && hud.displayed != hud.selected && !displayedName.isEmpty {
+                // SPEC 9.4: the dimmed cloud on screen is another file.
+                lines.append("Failed to load \(selectedName) · showing \(displayedName)")
+                lines.append(sentence(reason))
+            } else {
+                lines.append("Couldn’t read \(selectedName): \(reason)")
+            }
         case .Cancelled:
             lines.append("Loading cancelled")
         case .NoPoints:
             lines.append("No points")
+        case .Subset:
+            lines.append("Subset · \(subsetPercent(loaded: hud.loadedPointCount, source: hud.sourcePointCount)) of points")
         default:
             break
         }
@@ -222,6 +230,30 @@ enum Formatting {
         }
     }
 
+    /// "Subset · 33% of points" (SPEC 8.1).
+    static func subsetPercent(loaded: UInt64, source: UInt64) -> String {
+        guard source > 0 else { return "—" }
+        let fraction = Double(loaded) / Double(source)
+        return fraction.formatted(.percent.precision(.fractionLength(fraction < 0.1 ? 1 : 0)))
+    }
+
+    static func bytes(_ count: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: count), countStyle: .memory)
+    }
+
+    /// Capitalizes the first letter of a reason ("the file is truncated").
+    static func sentence(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Why a file could not be read; the memory-budget case says how much it needs.
+    static func fileError(_ error: pointloom.FileError, requiredBytes: UInt64, budgetBytes: UInt64) -> String {
+        if error == .ExceedsMemoryBudget {
+            return "it needs \(bytes(requiredBytes)) of memory; the budget is \(bytes(budgetBytes))"
+        }
+        return fileError(error)
+    }
+
     static func fileError(_ error: pointloom.FileError) -> String {
         switch error {
         case .NotFound: return "the file can’t be found"
@@ -236,6 +268,7 @@ enum Formatting {
         case .CorruptData: return "the point data is damaged"
         case .Changed: return "the file kept changing while it was read"
         case .OutOfMemory: return "there isn’t enough memory"
+        case .ExceedsMemoryBudget: return "it doesn’t fit in the memory budget"
         default: return "an internal error occurred"
         }
     }

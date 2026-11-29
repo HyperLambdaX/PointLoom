@@ -3,7 +3,8 @@
 // GpuAllocator backed by shared-storage MTLBuffers (SPEC 7.3). On Apple
 // Silicon the decoder writes straight into GPU-visible memory, so publish()
 // completes immediately; release() is deferred until every frame that may
-// still read the buffer has completed on the GPU.
+// still read the buffer has completed on the GPU. A buffer that was never
+// published was never in a frame, so its release is immediate.
 
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
@@ -50,6 +51,7 @@ class MetalAllocator final : public GpuAllocator {
   struct Entry {
     NS::SharedPtr<MTL::Buffer> buffer;
     size_t bytes = 0;
+    bool published = false;  // a frame may have used it
   };
   struct PendingRelease {
     AllocationId id = 0;

@@ -35,6 +35,12 @@ void writeCloud(const fs::path& path, uint64_t points, Vec3d base = {}, io::PcdD
   writePcd(path, spec, ref.valueFn(spec));
 }
 
+/// The tests in this file check the request path (debounce, races, refresh,
+/// change detection) as M2 defined it, so by default they run without the
+/// cache and prefetching, which would otherwise load neighbours on their own.
+/// test_loading.cpp covers the cache, prefetching and the memory budget.
+enum class Cache : uint8_t { Off, On };
+
 struct Fixture {
   ManualClock clock{1000.0};
   HeapAllocator heap;
@@ -43,7 +49,7 @@ struct Fixture {
   TempDir dir;
   std::unique_ptr<Engine> engine;
 
-  Fixture() {
+  explicit Fixture(Cache cache = Cache::Off) {
     EngineConfig config;
     config.physicalMemoryBytes = 16ull << 30;
     config.allocator = &heap;
@@ -52,6 +58,7 @@ struct Fixture {
     config.decodeExecutor = &decode;
     engine = makeEngine(config);
     engine->setViewport(1600, 1000, 2.0f);
+    engine->debugSetCacheEnabled(cache == Cache::On);
   }
   ~Fixture() {
     if (engine) engine->shutdown();
@@ -233,7 +240,8 @@ TEST_CASE("Switching files: leading-edge debounce, ends stop, final display matc
   }
 }
 
-TEST_CASE("One decode at a time and at most two clouds in memory", "[navigation][loading]") {
+TEST_CASE("A new request does not wait for the one it replaced; the replaced one returns its memory",
+          "[navigation][loading]") {
   Fixture f;
   for (int i = 1; i <= 4; ++i) writeCloud(f.file("f" + std::to_string(i) + ".pcd"), 1000);
   REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
@@ -245,18 +253,19 @@ TEST_CASE("One decode at a time and at most two clouds in memory", "[navigation]
   REQUIRE(f.decode.pending() == 1);
   CHECK(f.heap.liveCount() == 4);  // shown + requested
   f.clock.advance(1.0);
-  f.engine->selectFile(f.idOf("f3.pcd"), false);  // f2 is cancelled, f3 waits for it to end
-  CHECK(f.decode.pending() == 1);
-  CHECK(f.heap.liveCount() == 4);
+  f.engine->selectFile(f.idOf("f3.pcd"), false);  // f2 is cancelled; f3 starts at once (SPEC 8.4)
+  CHECK(f.decode.pending() == 2);
+  CHECK(f.heap.liveCount() == 6);
   CHECK(f.impl().loadInFlight());
+  CHECK(f.impl().loadStateOf(f.idOf("f2.pcd")) == LoadState::Cancelled);
+  CHECK(f.impl().loadStateOf(f.idOf("f3.pcd")) == LoadState::Decoding);
 
-  f.decode.runNext();  // f2's job ends (cancelled) and returns its memory; f3 starts
+  f.decode.runNext();  // f2's job ends (cancelled) and returns its memory
   f.process();
-  CHECK(f.decode.pending() == 1);
   CHECK(f.heap.liveCount() == 4);
   f.pump();
   CHECK(f.displayed() == f.idOf("f3.pcd"));
-  CHECK(f.heap.liveCount() == 2);  // the old cloud was released
+  CHECK(f.heap.liveCount() == 2);  // without the cache the old cloud is released
 }
 
 TEST_CASE("Stale results are dropped: new workspace, new request, changed file", "[navigation][race]") {
@@ -641,7 +650,11 @@ TEST_CASE("Esc cancels the current load and keeps the old cloud", "[navigation][
   CHECK(s.hud.displayed == f.idOf("1.pcd"));
   CHECK(s.hud.selected == f.idOf("2.pcd"));
   CHECK(f.heap.liveCount() == 2);
-  CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).dimmed == false);
+  // SPEC 8.4: the old cloud stays dimmed; the screen does not show the selected file.
+  CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).dimmed);
+  // Selecting the shown file again brings it back to full brightness.
+  f.engine->selectFile(f.idOf("1.pcd"), false);
+  CHECK_FALSE(buildRenderSnapshot(*f.engine).clouds.at(0).dimmed);
 }
 
 TEST_CASE("Reload Folder in single-file mode notices a deleted file", "[navigation][refresh]") {

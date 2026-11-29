@@ -18,6 +18,7 @@ enum class TimerKind : uint8_t {
   RotateHold,         // ← / → held for 200 ms: start rotating continuously
   PickTimeout,        // a pick got no answer from the GPU
   PivotMarkerFade,    // the pivot marker starts / finishes fading out
+  LoadProgress,       // a load has taken 300 ms: show (and then refresh) its progress
   Count,
 };
 

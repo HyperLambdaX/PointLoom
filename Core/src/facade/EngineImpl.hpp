@@ -13,6 +13,9 @@
 #include "data/IndexMap.hpp"
 #include "data/SyntheticCloud.hpp"
 #include "io/PcdDecoder.hpp"
+#include "loading/CloudCache.hpp"
+#include "loading/DisplayCloud.hpp"
+#include "loading/MemoryLedger.hpp"
 #include "pointloom/Clock.hpp"
 #include "pointloom/Facade.hpp"
 #include "pointloom/backend/EngineBackend.hpp"
@@ -30,6 +33,10 @@ namespace pointloom {
 
 /// The pivot marker fades out over this long after its hold (SPEC 8.7).
 inline constexpr double kPivotMarkerFadeSeconds = 0.300;
+/// A load that takes longer than this shows its progress (SPEC 8.4).
+inline constexpr double kLoadProgressDelaySeconds = 0.300;
+/// How often the progress shown is refreshed meanwhile.
+inline constexpr double kLoadProgressRefreshSeconds = 0.100;
 
 /// What the camera does when a switched-to cloud appears (SPEC 8.7).
 enum class SwitchCamera : uint8_t {
@@ -43,38 +50,68 @@ constexpr SwitchCamera mergeSwitchCamera(SwitchCamera earlier, SwitchCamera late
   return earlier == SwitchCamera::Fit || later == SwitchCamera::Fit ? SwitchCamera::Fit : later;
 }
 
-/// A display cloud (RenderCloud in SPEC 8.2) together with where it came from.
-struct DisplayCloud {
-  enum class State : uint8_t { Publishing, Ready };
-  FileId file = 0;      // 0 for the synthetic debug cloud
-  uint64_t epoch = 0;   // workspace it belongs to
+/// Where a load job stands (SPEC 8.4: discovered -> metadataReady ->
+/// decoding -> publishing -> ready, or failed / cancelled / stale).
+enum class LoadState : uint8_t { Discovered, MetadataReady, Decoding, Publishing, Ready, Failed, Cancelled, Stale };
+
+/// Output buffers of a decode, one allocation per attribute.
+struct CloudBuffers {
   AllocationId positions = 0;
   AllocationId intensity = 0;  // 0 when absent
   AllocationId rgba = 0;
   AllocationId label = 0;
-  /// CPU view of the positions, for turning a pick id into coordinates. Valid
-  /// while the allocation lives (shared memory, MemoryModel::Unified).
-  const PackedPosition* positionData = nullptr;
-  uint64_t pointCount = 0;
-  CloudStats stats;
-  IndexMap indexMap;
-  io::FileRevision revision;  // of the file when it was decoded
-  double generateMs = 0.0;    // decoding (or generating) time
-  State state = State::Publishing;
+  PackedPosition* positionsPtr = nullptr;
+  IntensityValue* intensityPtr = nullptr;
+  Rgba8* rgbaPtr = nullptr;
+  LabelValue* labelPtr = nullptr;
 
-  std::vector<AllocationId> allocations() const;
+  std::vector<AllocationId> ids() const {
+    std::vector<AllocationId> out;
+    for (AllocationId id : {positions, intensity, rgba, label}) {
+      if (id != 0) out.push_back(id);
+    }
+    return out;
+  }
+};
+
+/// One file being loaded: for the user's request or by prefetch (SPEC 8.4).
+struct LoadJob {
+  enum class Role : uint8_t { Request, Prefetch };
+  enum class Phase : uint8_t {
+    Header,            // the header is read again first (reload, earlier failure, not scanned yet)
+    WaitingForMemory,  // admitted, waits until memory being freed is gone
+    Decoding,          // on a decode thread
+    Shrinking,         // copying into right-sized buffers (many invalid points, ADR-021)
+    Publishing,        // handed to the GPU backend ("上传中")
+  };
+
+  uint64_t id = 0;
+  FileId file = 0;  // 0 for the synthetic debug cloud
+  uint64_t epoch = 0;
+  Role role = Role::Request;
+  Phase phase = Phase::Header;
+  int rank = -1;  // prefetch priority (0 = best)
+  SwitchCamera camera = SwitchCamera::Policy;  // once shown
+  bool cancelled = false;  // superseded or Esc; the result is dropped
+  bool retriedStale = false;
+  std::shared_ptr<std::atomic<bool>> cancel;
+  std::shared_ptr<std::atomic<uint64_t>> progress;  // source records decoded
+  std::shared_ptr<const io::PcdHeader> header;
+  io::DecodePlan plan;
+  uint64_t peakBytes = 0;  // reserved before decoding (SPEC 8.4)
+  CloudBuffers buffers;
+  CloudBuffers shrunk;  // Shrinking: the right-sized copies
+  std::optional<DisplayCloud> cloud;  // decoded: shrinking or publishing
+  std::unordered_set<AllocationId> unpublished;
+  double decodedAt = 0.0;
+
+  bool running() const noexcept { return phase == Phase::Decoding || phase == Phase::Shrinking; }
 };
 
 // ---- Events produced off the main thread ----------------------------------
 
 struct GenerationFinished {
-  uint64_t workspaceEpoch = 0;
-  uint64_t viewRequestId = 0;
-  AllocationId positions = 0;
-  AllocationId intensity = 0;
-  AllocationId rgba = 0;
-  AllocationId label = 0;
-  const PackedPosition* positionData = nullptr;
+  uint64_t jobId = 0;
   uint64_t pointCount = 0;
   bool cancelled = false;
   std::optional<CloudStats> stats;
@@ -126,13 +163,26 @@ struct StatChecked {
   io::ReadError error;
 };
 
+/// The decoded points were copied into right-sized buffers.
+struct ShrinkFinished {
+  uint64_t jobId = 0;
+};
+
 /// A pick window read back by the GPU backend.
 struct PickReadbackEvent {
   PickReadback readback;
 };
 
+/// A frame reached the screen (time read from the engine's clock when the
+/// backend reported it).
+struct FramePresentedEvent {
+  uint64_t frameId = 0;
+  double at = 0.0;
+};
+
 using CoreEvent = std::variant<GenerationFinished, AllocationPublishedEvent, AllocationReleasedEvent, ScanListed,
-                               HeadersRead, LoadHeaderRead, LoadFinished, StatChecked, PickReadbackEvent>;
+                               HeadersRead, LoadHeaderRead, LoadFinished, ShrinkFinished, StatChecked,
+                               PickReadbackEvent, FramePresentedEvent>;
 
 // ---- Engine implementation --------------------------------------------------
 
@@ -147,6 +197,8 @@ struct Engine::Impl final : BackendEventSink {
   void allocationReleased(AllocationId id, size_t bytes) noexcept override;
   /// deliverPickReadback() (any thread): enqueues only.
   void pickReadbackDelivered(PickReadback readback) noexcept;
+  /// deliverFramePresented() (any thread): reads the clock and enqueues only.
+  void framePresented(uint64_t frameId) noexcept;
 
   // Facade operations (main thread). These may throw; Engine wraps them.
   OpenResult openFolder(const char* utf8Path);
@@ -159,13 +211,14 @@ struct Engine::Impl final : BackendEventSink {
   void setSwitchPolicy(SwitchPolicy policy);
   void setLabelPalette(LabelPalette palette);
   void debugLoadSyntheticCloud(uint32_t pointCount);
+  void debugSetCacheEnabled(bool enabled);
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale);
   bool handleKey(const KeyEvent& event, Focus focus);
   void handlePointer(const PointerEvent& event);
   void releaseAllInputs() noexcept;
   bool wantsContinuousRedraw() const noexcept;
   double nextDeadline() const noexcept;
-  void onMemoryPressure(int32_t level) noexcept;
+  void onMemoryPressure(int32_t level);
   void setEventCallback(EventCallback callback, void* context) noexcept;
   void processPendingEvents();
   UiSnapshot snapshot() const;
@@ -189,8 +242,15 @@ struct Engine::Impl final : BackendEventSink {
   const workspace::Workspace& workspace() const noexcept { return workspace_; }
   FileId selectedFile() const noexcept { return selected_; }
   FileId requestedFile() const noexcept { return requested_; }
-  bool loadInFlight() const noexcept { return job_.has_value(); }
-  size_t liveAllocationCount() const noexcept { return liveAllocations_.size(); }
+  /// A load that is not cancelled is in flight (request or prefetch).
+  bool loadInFlight() const noexcept;
+  size_t liveAllocationCount() const noexcept { return ledger_.liveCount(); }
+  const loading::MemoryLedger& ledger() const noexcept { return ledger_; }
+  const loading::CloudCache& cache() const noexcept { return cache_; }
+  const std::vector<std::unique_ptr<LoadJob>>& jobs() const noexcept { return jobs_; }
+  LoadState loadStateOf(FileId file) const;
+  void setMemoryBudget(uint64_t bytes) noexcept { ledger_.setBudget(bytes); }
+  void setPointBudget(uint64_t points) noexcept { pointBudget_ = points; }
   bool pickingPivot() const noexcept { return pickingPivot_; }
   bool pickPending() const noexcept { return pick_.has_value(); }
   bool awaitingAutoPick() const noexcept { return deferred_.has_value(); }
@@ -254,24 +314,6 @@ struct Engine::Impl final : BackendEventSink {
     double startAt = 0.0;
   };
 
-  struct LoadJob {
-    uint64_t id = 0;
-    FileId file = 0;
-    uint64_t epoch = 0;
-    SwitchCamera camera = SwitchCamera::Policy;  // once shown
-    bool decoding = false;   // false while the header is read first
-    bool cancelled = false;  // superseded or Esc; the result is dropped
-    bool retriedStale = false;
-    std::shared_ptr<std::atomic<bool>> cancel;
-    std::shared_ptr<const io::PcdHeader> header;
-    AllocationId positions = 0, intensity = 0, rgba = 0, label = 0;
-    const PackedPosition* positionData = nullptr;
-  };
-  struct NextLoad {
-    FileId file = 0;
-    SwitchCamera camera = SwitchCamera::Policy;
-    bool reload = false;
-  };
   /// Browse Enclosing Folder keeps the cloud on screen while the folder is scanned.
   struct Carry {
     std::string relativePath;
@@ -287,6 +329,10 @@ struct Engine::Impl final : BackendEventSink {
   Allocation allocateTracked(size_t bytes, AllocationKind kind);
   void releaseTracked(AllocationId id) noexcept;
   void releaseCloud(DisplayCloud& cloud) noexcept;
+  /// Allocates output buffers for `capacity` points (main thread). Throws
+  /// std::bad_alloc after releasing what it allocated.
+  CloudBuffers allocateBuffers(uint64_t capacity, bool intensity, bool rgba, bool label);
+  void releaseBuffers(CloudBuffers& buffers) noexcept;
 
   // Workspace (EngineWorkspace.cpp)
   /// Replaces the workspace (SPEC 8.3). `keepDisplayed` keeps the cloud on
@@ -308,26 +354,67 @@ struct Engine::Impl final : BackendEventSink {
   void handleEvent(HeadersRead& event);
   void handleEvent(StatChecked& event);
 
-  // Loading (EngineLoading.cpp)
+  // Loading, cache and memory (EngineLoading.cpp)
+  /// Loads `file` for the user's request: shows it from the cache, takes over
+  /// a prefetch of it, or starts a job.
   void requestLoad(FileId file, SwitchCamera camera, bool reload);
-  void startLoad(FileId file, SwitchCamera camera, bool reload);
-  void startHeaderPhase(LoadJob job);
-  void startDecode();
-  void startNext();
-  void cancelJob() noexcept;
+  /// Starts a job. A request reads the header first when needed; a prefetch
+  /// uses the scanned header and is admitted at once (or not at all).
+  LoadJob* startJob(FileId file, LoadJob::Role role, int rank, SwitchCamera camera, bool reload);
+  void startHeaderPhase(LoadJob& job);
+  /// SPEC 8.4: reserve the decode's peak, evicting cached clouds or loading a
+  /// subset as allowed. False if the job was dropped (prefetch that does not
+  /// fit, or a file over budget).
+  bool admit(LoadJob& job);
+  void tryStartWaiting();
+  void startDecode(LoadJob& job);
+  void beginPublish(LoadJob& job);
+  void completePublish(uint64_t jobId);
+  LoadJob* findJob(uint64_t id) noexcept;
+  LoadJob* liveJobFor(FileId file) noexcept;  // not cancelled, this workspace
+  LoadJob* requestJob() noexcept;
+  LoadJob* prefetchJob() noexcept;
+  void cancelJob(LoadJob& job) noexcept;
+  /// Removes cancelled jobs that no worker holds any more, releasing their memory.
+  void sweepJobs() noexcept;
+  /// Removes a job and releases everything it holds.
+  void retireJob(uint64_t id) noexcept;
+  void jobEnded();
+  uint64_t jobBytes(const LoadJob& job) const noexcept;
+  /// Memory that is on its way out: released allocations and cancelled jobs.
+  uint64_t transientBytes() const noexcept;
+  uint64_t cloudBytes(const DisplayCloud& cloud) const noexcept;
+  /// The selection moved to `target`: requests for other files become
+  /// prefetches when they are in the new prefetch window, else are cancelled;
+  /// prefetches outside it are cancelled (SPEC 8.3 / 8.4).
+  void retargetJobs(FileId target);
+  std::vector<FileId> prefetchWindow(FileId around) const;
+  void schedulePrefetch();
+  bool cacheable(const DisplayCloud& cloud) const noexcept;
+  void cacheCloud(DisplayCloud cloud, bool shown);
+  void evictCached(FileId file) noexcept;
+  /// Drops cached clouds: every one, or only the prefetched ones never shown.
+  void dropCache(bool prefetchedOnly) noexcept;
+  std::vector<loading::EvictionCandidate> evictionCandidates(FileId around) const;
+  /// Puts `cloud` on screen; the cloud there until now goes to the cache.
+  void showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromCache);
+  void stashDisplayed(FileId incoming);
+  bool showFromCache(FileId file, SwitchCamera camera);
+  void cancelRequests() noexcept;
   bool cancelLoad();
   void dropLoadRequests() noexcept;
-  void releaseJobAllocations(LoadJob& job) noexcept;
-  void failRequest(FileId file, FileError error);
-  void finishPublish();
+  void failRequest(FileId file, FileError error, uint64_t requiredBytes = 0);
+  void stopProgress() noexcept;
   void startStatCheck(FileId file, bool fromReload);
   void handleEvent(LoadHeaderRead& event);
   void handleEvent(LoadFinished& event);
+  void handleEvent(ShrinkFinished& event);
 
   // Synthetic debug cloud, backend events and timers (EngineImpl.cpp)
   void handleEvent(GenerationFinished& event);
   void handleEvent(const AllocationPublishedEvent& event);
   void handleEvent(const AllocationReleasedEvent& event);
+  void handleEvent(const FramePresentedEvent& event);
   void onTimer(TimerKind kind);
   bool canPerform(Action action) const noexcept;
 
@@ -354,6 +441,7 @@ struct Engine::Impl final : BackendEventSink {
   void advanceAnimations(double t);
   void showPivotMarker();
   float pivotMarkerAlpha(double t) const noexcept;
+  void fillInspector(InspectorInfo& inspector) const;
 
   // Input (EngineInput.cpp)
   bool handleArrowKey(const KeyEvent& event, Focus focus);
@@ -383,7 +471,7 @@ struct Engine::Impl final : BackendEventSink {
   const Clock* clock_ = nullptr;
   std::unique_ptr<HeapAllocator> ownedAllocator_;
   GpuAllocator* allocator_ = nullptr;
-  uint64_t memoryBudgetBytes_ = 0;
+  loading::MemoryLedger ledger_;
 
   Notifier notifier_;
   EventQueue<CoreEvent> events_;
@@ -407,31 +495,40 @@ struct Engine::Impl final : BackendEventSink {
   uint32_t pendingHeaderReads_ = 0;
   std::optional<Carry> carry_;
 
-  // Selection and loading: at most one decode at a time, at most two clouds
-  // (the one on screen and the one requested), no cache (M2).
+  // Selection, loading and the cache (SPEC 8.3 / 8.4)
   FileId selected_ = 0;
   FileId requested_ = 0;
-  std::optional<LoadJob> job_;
-  std::optional<NextLoad> next_;
+  std::vector<std::unique_ptr<LoadJob>> jobs_;
+  loading::CloudCache cache_;
+  bool cacheEnabled_ = true;
+  int lastDirection_ = 1;                    // the last move in the list: +1 down, -1 up
+  std::unordered_set<FileId> prefetchSkipped_;  // did not fit; tried again after the next switch
+  std::unordered_map<FileId, LoadState> outcomes_;  // a job that ended cancelled or stale
   FileId debounceFile_ = 0;
   SwitchCamera debounceCamera_ = SwitchCamera::Policy;
   double lastSwitchAt_ = -1.0e9;
-  double switchedAt_ = 0.0;  // for PerfInfo::lastLoadMs
+  double switchedAt_ = 0.0;  // for PerfInfo::lastLoadMs and the switch-to-frame time
   uint64_t nextJobId_ = 1;
   bool firstInWorkspace_ = true;
   bool cancelledStatus_ = false;
   FileId failedFile_ = 0;
   FileError failure_ = FileError::None;
-  std::optional<DisplayCloud> publishing_;
-  std::unordered_set<AllocationId> unpublished_;
-  SwitchCamera publishingCamera_ = SwitchCamera::Policy;
+  uint64_t failureBytes_ = 0;  // ExceedsMemoryBudget: what the file needs
+  bool showProgress_ = false;  // the request has taken more than 300 ms
   std::optional<DisplayCloud> displayed_;
-  std::unordered_map<AllocationId, size_t> liveAllocations_;
-  std::unordered_map<AllocationId, size_t> releasingAllocations_;
   std::shared_ptr<std::atomic<bool>> syntheticCancel_;
   bool syntheticLoading_ = false;
   double lastLoadMs_ = 0.0;
-  double lastDecodeMs_ = 0.0;
+  io::DecodeTimings lastTimings_;
+  double lastPublishMs_ = 0.0;
+  // Switch -> first frame on screen (SPEC 11 performance targets).
+  bool awaitingFirstFrame_ = false;
+  bool firstFrameFromCache_ = false;
+  uint64_t firstFrameId_ = 0;
+  double lastSwitchToFrameMs_ = -1.0;
+  bool lastSwitchFromCache_ = false;
+  uint64_t switchSamples_ = 0;
+  double lastPickMs_ = -1.0;
 
   // Camera and input
   CameraState camera_;
@@ -452,6 +549,7 @@ struct Engine::Impl final : BackendEventSink {
 
   // Picking
   bool pickingPivot_ = false;
+  double pickRequestedAt_ = 0.0;
   std::optional<PendingPick> pick_;
   uint64_t nextPickId_ = 1;
   std::optional<DeferredMotion> deferred_;
@@ -463,6 +561,9 @@ struct Engine::Impl final : BackendEventSink {
   LabelPalette labelPalette_ = LabelPalette::Categorical;
   float pointSizePt_ = 2.0f;
   bool hudVisible_ = true;
+  bool inspectorVisible_ = false;
+  bool perfVisible_ = false;
+  uint64_t pointBudget_ = 0;  // set from render::kDefaultPointBudget
   uint64_t frameId_ = 0;
   uint64_t lastFramePoints_ = 0;
 

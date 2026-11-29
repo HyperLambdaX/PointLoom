@@ -122,6 +122,7 @@ TEST_CASE("Metal allocator defers release until in-flight frames complete", "[me
   RecordingSink sink;
   allocator.setEventSink(&sink);
   const Allocation a = allocator.allocate(64, AllocationKind::Positions);
+  allocator.publish(a.id);
   const uint64_t frame1 = allocator.beginFrame();  // frame 1 may read the buffer
   allocator.release(a.id);
   REQUIRE(allocator.buffer(a.id) == nullptr);  // no longer usable for new frames
@@ -133,6 +134,7 @@ TEST_CASE("Metal allocator defers release until in-flight frames complete", "[me
 
   // Frames begun after the release do not hold it back.
   const Allocation b = allocator.allocate(64, AllocationKind::Positions);
+  allocator.publish(b.id);
   const uint64_t frame2 = allocator.beginFrame();
   allocator.release(b.id);
   const uint64_t frame3 = allocator.beginFrame();
@@ -140,6 +142,23 @@ TEST_CASE("Metal allocator defers release until in-flight frames complete", "[me
   REQUIRE(allocator.pendingReleaseCount() == 0);
   allocator.frameCompleted(frame3);
   allocator.waitForAllFrames();
+  allocator.setEventSink(nullptr);
+}
+
+TEST_CASE("Metal allocator frees a buffer that was never published at once", "[metal][allocator]") {
+  // A cancelled load, or buffers replaced by right-sized ones before
+  // publishing (ADR-021): no frame can have used them (SPEC 8.4).
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  RecordingSink sink;
+  allocator.setEventSink(&sink);
+  const Allocation a = allocator.allocate(64, AllocationKind::Positions);
+  const uint64_t frame = allocator.beginFrame();
+  allocator.release(a.id);
+  REQUIRE(allocator.pendingReleaseCount() == 0);
+  REQUIRE(sink.released == std::vector<AllocationId>{a.id});
+  REQUIRE(allocator.liveBytes() == 0);
+  allocator.frameCompleted(frame);
   allocator.setEventSink(nullptr);
 }
 
