@@ -26,6 +26,7 @@ final class DebugBench {
         var peakBytes: UInt64 = 0      // highest committed memory seen
         var budgetBytes: UInt64 = 0
         var latencies: [Double] = []   // switch to first frame, ms
+        var pickLatencies: [Double] = []  // ⇧P until the pivot was set, ms (while loading)
         var error: String?
 
         var text: String {
@@ -37,6 +38,7 @@ final class DebugBench {
                 Highest committed memory \(Formatting.bytes(peakBytes)) of a \(Formatting.bytes(budgetBytes)) budget\
                 \(peakBytes > budgetBytes ? " — OVER BUDGET" : "")
                 Switch to first frame: \(DebugBench.percentiles(latencies))
+                Pick (⇧P) until applied, during the run: \(DebugBench.percentiles(pickLatencies))
                 """
         }
     }
@@ -70,6 +72,7 @@ final class DebugBench {
         var peak: UInt64 = 0
         var latencies: [Double] = []
         var samples = model.snapshot.perf.switchSamples
+        var lastPick = model.snapshot.perf.lastPickMs
         let cancelEvery = max(1, switches / max(1, cancels))
         var cancelled = 0
         for step in 0..<switches {
@@ -91,6 +94,10 @@ final class DebugBench {
             if p.switchSamples != samples {
                 samples = p.switchSamples
                 latencies.append(p.lastSwitchToFrameMs)
+            }
+            if p.lastPickMs >= 0 && p.lastPickMs != lastPick {
+                lastPick = p.lastPickMs
+                result.pickLatencies.append(p.lastPickMs)
             }
         }
         select(row: 0)
@@ -153,6 +160,9 @@ final class DebugBench {
         guard begin() else { return "A measurement is already running." }
         defer { running = false }
         guard model.snapshot.hasData else { return "Load a cloud first." }
+        let perfWasVisible = model.snapshot.perfVisible
+        if !perfWasVisible { model.perform(.TogglePerf) }  // keeps the frame's numbers current
+        defer { if !perfWasVisible { model.perform(.TogglePerf) } }
         var key = pointloom.KeyEvent()
         key.key = .Right
         key.down = true
@@ -163,11 +173,16 @@ final class DebugBench {
         key.down = false
         _ = model.handleKey(key, focus: .Viewport)
         let loaded = model.snapshot.hud.loadedPointCount
+        var viewport = ""
+        if let window = NSApp.windows.first(where: { $0.isVisible }), let content = window.contentView {
+            let scale = window.backingScaleFactor
+            viewport = " · window content \(Int(content.bounds.width)) × \(Int(content.bounds.height)) pt at \(scale.formatted())×"
+        }
         return """
             Rotation (→ held for \(seconds.formatted()) s): \(frames.framesPerSecond.formatted(.number.precision(.fractionLength(1)))) fps, \
             frame interval \(PerfOverlay.ms(frames.frameIntervalMs)), GPU \(PerfOverlay.ms(frames.gpuMs)) per frame \
             over the last \(frames.frames) frames
-            Points: \(points.formatted(.number)) drawn per frame of \(loaded.formatted(.number)) loaded
+            Points: \(points.formatted(.number)) drawn per frame of \(loaded.formatted(.number)) loaded\(viewport)
             """
     }
 

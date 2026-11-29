@@ -207,6 +207,8 @@ final class EngineModel {
         // Building the snapshot advances clock-driven animations, which may
         // have just finished (centring) or need the next deadline.
         scheduleDeadline()
+        // The performance panel shows what the frame drew (points within the budget).
+        if snapshot.perfVisible { refreshSnapshot() }
         viewport?.setContinuousRedraw(engine.wantsContinuousRedraw())
         return drawn
     }

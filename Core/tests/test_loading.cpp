@@ -565,11 +565,15 @@ TEST_CASE("every operation that keeps the camera changing draws within the point
   REQUIRE(snap.clouds.size() == 1);
   CHECK(snap.clouds[0].pointCount == 4000);  // still: every point
 
+  const uint64_t revision = f.snap().revision;
   f.pointer(PointerKind::LeftDown, 800, 500);
   f.pointer(PointerKind::LeftDrag, 820, 500, 20, 0);
   snap = f.frame();
   CHECK(snap.clouds[0].pointCount == 1000);  // a prefix while rotating
   CHECK(snap.clouds[0].pickPointCount == 4000);
+  // The performance panel learns it: the snapshot changed.
+  CHECK(f.snap().revision != revision);
+  CHECK(f.snap().perf.lastFramePoints == 1000);
   f.pointer(PointerKind::LeftUp, 820, 500);
   f.clock.advance(0.151);
   f.engine->processPendingEvents();

@@ -496,6 +496,7 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
   snap.interacting = interacting_;
   snap.viewRotation = toColumnMajor(camera::viewRotation(camera_));
   snap.projection = toColumnMajor(camera::projection(camera_, viewport_));
+  const uint64_t previousFramePoints = lastFramePoints_;
   lastFramePoints_ = 0;
   if (!viewport_.valid()) return snap;
 
@@ -559,6 +560,7 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     render::appendAxisGizmo(snap.overlay, camera_, viewport_);
   }
   submitPick(snap);
+  if (lastFramePoints_ != previousFramePoints) markUiChanged();  // the performance panel shows it
   // The new cloud's first frame: its arrival on screen ends the switch measurement.
   if (awaitingFirstFrame_ && firstFrameId_ == 0 && !snap.clouds.empty()) firstFrameId_ = snap.frameId;
   return snap;
