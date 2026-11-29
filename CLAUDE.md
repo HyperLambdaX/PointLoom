@@ -10,7 +10,7 @@ Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcode
 
 ## 常用命令
 
-以下命令在 M3 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+以下命令在 M4 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
 
 ```sh
 # 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
@@ -27,7 +27,8 @@ build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链
 build/Core/cloudinfo --scan "$CLOUD_SAMPLE_DIR" --next   # 用 Engine 打开文件夹：扫描文件头、第一个和下一个文件就绪的耗时
 build/Core/pcdgen /tmp/big.pcd 10000000 binary xyzi   # 生成大的合成 PCD 测性能（只在测试构建里有；文件不要提交）
 build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）：平均值和 p50 / p95，平均值对应连续旋转时的帧率
-build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时
+build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时（15×15 和 61×61）
+build/Metal/render_bench 10000000 2880 1800 120 4 --pick --load /tmp/big.pcd   # 后台两个线程反复解码这个文件时的帧时间和拾取耗时
 
 # 只构建核心（不带 Metal）
 cmake -S Core -B build-core-only
@@ -52,6 +53,7 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 
 - CI 额外加了 `-DPOINTLOOM_WERROR=ON`（警告视为错误），本地提交前建议也这样构建一次。
 - Debug 版 App 支持启动参数 `-PointloomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
+- Debug 菜单里的 Run Navigation Stress Test、Measure File Switching、Measure Rotation Frame Rate 也可以用启动参数 `-PointloomBench stress|switching|rotation`（加 `-PointloomBenchQuit YES` 测完退出，结果打印到标准输出）。测加载耗时要用 Release 构建（Debug 构建的原生库是 -O0）：`xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Release -derivedDataPath build-xcode-release SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build`，再 `open -n -a "$PWD/build-xcode-release/Build/Products/Release/Pointloom.app" --stdout <日志> <文件夹> --args -PointloomBench switching -PointloomBenchQuit YES`。
 - Xcode 构建 App 时，聚合目标 `PointloomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
 - `xcodebuild test` 会跑两个测试目标：`PointloomTests` 不托管，直接编译桥接层和用到的 App 源文件，在测试自己开的窗口里驱动 SwiftUI 视图；`PointloomAppTests` 托管在 Pointloom.app 里，测试时会启动 App，走真实的菜单、KeyboardRouter 和引擎。两者都在进程内发送 NSEvent，不需要辅助功能权限。
 
