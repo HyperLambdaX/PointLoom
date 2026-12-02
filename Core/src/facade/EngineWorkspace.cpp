@@ -342,7 +342,6 @@ void Engine::Impl::adoptCarry() {
   displayed_ = std::move(carry.cloud);
   firstInWorkspace_ = false;
   startStatCheck(id, false);  // it may have changed meanwhile
-  workspace_.touch();
   markUiChanged();
   requestRedraw();
 }
@@ -389,7 +388,6 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   failedFile_ = 0;
   failureBytes_ = 0;
   prefetchSkipped_.clear();
-  workspace_.touch();
   markUiChanged();
   requestRedraw();
   const double t = now();
@@ -448,7 +446,6 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
 std::vector<FileRow> Engine::Impl::fileRows() const {
   std::vector<FileRow> rows;
   rows.reserve(workspace_.navigation().size());
-  const FileId shown = displayed_ ? displayed_->file : 0;
   for (FileId id : workspace_.navigation()) {
     const workspace::FileEntry* e = workspace_.find(id);
     if (e == nullptr) continue;
@@ -459,24 +456,49 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.pointCount = e->header ? e->header->pointCount : 0;
     row.fileBytes = e->fileBytes;
     row.matches = e->matches;
-    // Only the file the user asked for spins; prefetches load quietly (SPEC 9.4).
-    if (id == requested_) {
-      row.state = RowState::Loading;
-    } else if (e->loadFailed) {
-      row.state = RowState::Failed;
-      row.error = toFileError(e->loadError);
-    } else if (e->meta == workspace::MetaState::Failed) {
-      row.state = RowState::Failed;
-      row.error = toFileError(e->metaError);
-    } else if (id == shown || cache_.contains(id)) {
-      row.state = RowState::Ready;
-    }
-    row.active = id == selected_;
-    row.visible = row.active;  // single mode: only the active cloud is visible
+    row.state = rowState(*e, row.error);
+    row.visible = false;  // single mode has no display toggles (overlay mode: M5)
     row.precisionWarning = e->precisionWarning;
     rows.push_back(std::move(row));
   }
   return rows;
+}
+
+RowState Engine::Impl::rowState(const workspace::FileEntry& e, FileError& error) const {
+  error = FileError::None;
+  // Only the file the user asked for spins; prefetches load quietly (SPEC 9.4).
+  if (e.id == requested_) return RowState::Loading;
+  if (e.loadFailed) {
+    error = toFileError(e.loadError);
+    return RowState::Failed;
+  }
+  if (e.meta == workspace::MetaState::Failed) {
+    error = toFileError(e.metaError);
+    return RowState::Failed;
+  }
+  if ((displayed_ && displayed_->file == e.id) || cache_.contains(e.id)) return RowState::Ready;
+  return RowState::Unloaded;
+}
+
+uint64_t Engine::Impl::rowsRevision() const noexcept {
+  // The entries' content has its own revision; the states are folded into a
+  // digest, so whatever changes a row (and only that) moves the revision.
+  uint64_t key = 0xcbf29ce484222325ull ^ workspace_.revision();
+  auto mix = [&key](uint64_t v) {
+    key ^= v + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+  };
+  for (FileId id : workspace_.navigation()) {
+    const workspace::FileEntry* e = workspace_.find(id);
+    if (e == nullptr) continue;
+    FileError error = FileError::None;
+    const RowState state = rowState(*e, error);
+    mix(id * 64 + static_cast<uint64_t>(state) * 16 + static_cast<uint64_t>(error));
+  }
+  if (key != rowsKey_) {
+    rowsKey_ = key;
+    ++rowsRevision_;
+  }
+  return rowsRevision_;
 }
 
 }  // namespace pointloom

@@ -47,7 +47,7 @@ final class ReselectMonitor {
 
     private func handle(_ event: NSEvent) {
         guard isClickOnSelectedRow(event), let model else { return }
-        let selected = model.snapshot.hud.selected
+        let selected = model.selectedFile
         if selected != 0 { model.selectFile(selected, fitActive: false) }
     }
 }

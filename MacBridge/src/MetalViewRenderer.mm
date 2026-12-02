@@ -40,9 +40,9 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
       if (!snapshot.clouds.empty()) {
         std::shared_ptr<PresentGate> gate = impl.presentGate;
         const uint64_t frameId = snapshot.frameId;
-        const MTL::DrawablePresentedHandlerFunction onPresented = [gate, frameId](MTL::Drawable*) {
+        const MTL::DrawablePresentedHandlerFunction onPresented = [gate, frameId](MTL::Drawable* drawable) {
           try {
-            gate->framePresented(frameId);
+            gate->framePresented(frameId, drawable->presentedTime() > 0.0);
           } catch (...) {
           }
         };

@@ -201,7 +201,6 @@ LoadJob* Engine::Impl::startJob(FileId file, LoadJob::Role role, int rank, Switc
   job.progress = std::make_shared<std::atomic<uint64_t>>(0);
   jobs_.push_back(std::move(owned));
   outcomes_.erase(file);
-  workspace_.touch();
   markUiChanged();
   const uint64_t id = job.id;
   // The header from the scan is enough unless the file is being reloaded,
@@ -595,7 +594,6 @@ void Engine::Impl::completePublish(uint64_t jobId) {
   } else {
     releaseCloud(cloud);
   }
-  workspace_.touch();
   markUiChanged();
   jobEnded();
 }
@@ -670,6 +668,11 @@ void Engine::Impl::showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromC
     lastTimings_ = displayed_->timings;
     lastPublishMs_ = displayed_->publishMs;
   }
+  // The first frame after a switch is drawn like an interaction frame: within
+  // the point budget, every point 150 ms later (SPEC 8.6). It reaches the
+  // screen sooner.
+  interacting_ = true;
+  timers_.schedule(TimerKind::InteractionSettle, now() + kInteractionSettleSeconds);
   // Measured until this cloud's first frame reaches the screen.
   awaitingFirstFrame_ = displayed_->file != 0;
   firstFrameFromCache_ = fromCache;
@@ -677,7 +680,6 @@ void Engine::Impl::showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromC
   // A pending pick refers to the cloud that was replaced.
   if (pick_ && pick_->submitted) abandonPick();
   applySwitchCamera(camera, hadPrevious, previousFile, previousBounds);
-  workspace_.touch();
   markUiChanged();
   requestRedraw();
   schedulePrefetch();
@@ -790,7 +792,6 @@ bool Engine::Impl::cancelLoad() {
   dropLoadRequests();
   requested_ = 0;
   cancelledStatus_ = true;
-  workspace_.touch();
   markUiChanged();
   requestRedraw();
   jobEnded();
@@ -805,7 +806,6 @@ void Engine::Impl::failRequest(FileId file, FileError error, uint64_t requiredBy
     failureBytes_ = requiredBytes;
     stopProgress();
   }
-  workspace_.touch();
   markUiChanged();
   requestRedraw();
 }

@@ -8,7 +8,6 @@
 namespace pointloom {
 namespace {
 
-constexpr double kInteractionSettleSeconds = 0.150;
 constexpr double kRotateRadiansPerPoint = degToRad(0.3);
 constexpr double kWheelZoomPerLine = 0.12;
 constexpr double kArrowStepRadians = degToRad(5.0);  // SPEC 8.5: a press turns 5 degrees

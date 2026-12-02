@@ -184,6 +184,9 @@ struct Toast {
 
 enum class ErrorCode : uint8_t { None, OutOfMemory, Internal };
 
+/// One row of the navigation list. Rows carry what the list shows, not the
+/// selection: the selected file is HudInfo::selected, so switching files does
+/// not change the rows (UiSnapshot::rowsRevision stays).
 struct FileRow {
   FileId id = 0;
   std::string name;
@@ -193,8 +196,7 @@ struct FileRow {
   std::vector<MatchRange> matches;
   RowState state = RowState::Unloaded;
   FileError error = FileError::None;  // when state == Failed
-  bool visible = false;
-  bool active = false;
+  bool visible = false;  // overlay mode's display toggle (M5); false in single mode
   bool precisionWarning = false;
   bool pinned = false;
 };
@@ -316,13 +318,16 @@ struct PerfInfo {
   /// before the first measurement. `switchSamples` counts measurements.
   double lastSwitchToFrameMs = -1.0;
   bool lastSwitchFromCache = false;
+  bool lastSwitchOnScreen = true;  // false: the frame was not actually shown (see deliverFramePresented)
   uint64_t switchSamples = 0;
   double lastPickMs = -1.0;   // from a pick request until its result was applied
 };
 
 struct UiSnapshot {
   uint64_t revision = 0;      // increments only when the content changes
-  uint64_t rowsRevision = 0;  // increments when Engine::fileRows() would change
+  /// Increments only when Engine::fileRows() would change (the files, the
+  /// search, a row's state); a file switch alone leaves it.
+  uint64_t rowsRevision = 0;
   WorkspaceKind workspaceKind = WorkspaceKind::None;
   std::string workspaceName;  // folder or file name, for the window title
   uint32_t totalFiles = 0;    // files in the workspace

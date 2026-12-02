@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import PointloomBridge
 import XCTest
 
@@ -91,6 +92,40 @@ final class LoadingUiTests: XCTestCase {
         frames.framesPerSecond = 59.94
         frames.gpuMs = 6.27
         XCTAssertEqual(PerfOverlay.lines(model.snapshot, frames: frames).first, "59.9 fps · GPU 6.3 ms")
+    }
+
+    /// A file switch changes the selection, not the rows or the menus: the
+    /// List is not diffed and the main menu is not rebuilt for it.
+    func testASwitchChangesTheSelectionButNotTheRowsOrTheMenus() throws {
+        let folder = try makeFolder()
+        for name in ["a.pcd", "b.pcd", "c.pcd"] {
+            try Self.binaryPCD(count: 300).write(to: folder.appendingPathComponent(name))
+        }
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        model.setViewport(widthPx: 1200, heightPx: 800, backingScale: 2)
+        XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
+        // a on screen, b and c prefetched (rows do not show "ready").
+        XCTAssertTrue(spin {
+            model.snapshot.hasData && !model.snapshot.scanning && model.snapshot.perf.cachedClouds == 2
+        })
+        let rows = model.rows
+        XCTAssertEqual(model.selectedFile, rows[0].id)
+        var rowsAssigned = false
+        var menusAssigned = false
+        var toolbarAssigned = false
+        withObservationTracking { _ = model.rows } onChange: { rowsAssigned = true }
+        withObservationTracking { _ = model.menuState } onChange: { menusAssigned = true }
+        withObservationTracking { _ = model.toolbarState } onChange: { toolbarAssigned = true }
+        var down = pointloom.KeyEvent()
+        down.key = .Down
+        XCTAssertTrue(model.handleKey(down, focus: .List))  // b, from the cache
+        XCTAssertTrue(spin { model.snapshot.hud.displayed == rows[1].id })
+        XCTAssertEqual(model.selectedFile, rows[1].id)
+        XCTAssertFalse(rowsAssigned, "the rows did not change")
+        XCTAssertFalse(menusAssigned, "the menus did not change")
+        XCTAssertFalse(toolbarAssigned, "the toolbar did not change")
+        XCTAssertEqual(model.rows, rows)
     }
 
     // MARK: - Helpers

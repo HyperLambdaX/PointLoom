@@ -17,26 +17,31 @@ struct ContentView: View {
                 // The viewport stays below the toolbar: extending its dark
                 // background under the toolbar made the title unreadable in the
                 // light appearance and let the toolbar cover the HUD.
+                // The layout reads ContentState only; the overlays that show
+                // snapshot values (HUD, progress, failure, performance) read
+                // the snapshot themselves, so a file switch does not rebuild
+                // the window around them.
+                let state = model.contentState
                 if model.hasMetal {
-                    ViewportView(model: model, pickingPivot: model.snapshot.pickingPivot)
+                    ViewportView(model: model, pickingPivot: state.pickingPivot)
                 } else {
                     Color(red: 0.086, green: 0.094, blue: 0.114)
                     Text(model.engineAvailable ? "Metal is not available on this Mac" : "The engine could not be started")
                         .foregroundStyle(.secondary)
                 }
-                if model.snapshot.workspaceKind == .None && !model.snapshot.hasData {
+                if !state.hasWorkspace && !state.hasData {
                     EmptyStateView()
-                } else if !model.snapshot.hasData && model.snapshot.scanning {
+                } else if !state.hasData && state.scanning {
                     CenteredHint(text: "Scanning…")
-                } else if !model.snapshot.hasData && model.snapshot.hud.status == .Failed {
+                } else if state.failedWithNothingShown {
                     // Nothing on screen to dim: the viewport says why (SPEC 8.4).
-                    CenteredHint(text: Formatting.hudLines(model.snapshot).first ?? "")
+                    FailureHint(model: model)
                 }
-                if model.snapshot.hud.showProgress {
-                    LoadProgressView(fraction: model.snapshot.hud.loadProgress)
+                if state.showProgress {
+                    LoadProgressOverlay(model: model)
                 }
                 HudView(model: model)
-                if model.snapshot.perfVisible {
+                if state.perfVisible {
                     VStack {
                         HStack {
                             Spacer()
@@ -55,7 +60,7 @@ struct ContentView: View {
             }
         }
         .inspector(isPresented: inspectorShown) {
-            InspectorView(model: model)
+            InspectorColumn(model: model)
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .navigationTitle(windowTitle)
@@ -70,19 +75,49 @@ struct ContentView: View {
 
     /// The core keeps whether the Inspector is shown (⌥⌘I, the toolbar button).
     private var inspectorShown: Binding<Bool> {
-        Binding(get: { model.snapshot.inspectorVisible },
-                set: { shown in if shown != model.snapshot.inspectorVisible { model.perform(.ToggleInspector) } })
+        Binding(get: { model.contentState.inspectorVisible },
+                set: { shown in if shown != model.contentState.inspectorVisible { model.perform(.ToggleInspector) } })
     }
 
-    private var windowTitle: String {
-        let name = String(model.snapshot.workspaceName)
-        return name.isEmpty ? "Pointloom" : name
-    }
+    private var windowTitle: String { model.contentState.title }
 }
 
 struct EmptyStateView: View {
     var body: some View {
         CenteredHint(text: "Open a folder (⌘O) or a PCD file (⇧⌘O)")
+    }
+}
+
+/// The Inspector's column. SwiftUI keeps an inspector's content alive while
+/// it is hidden, so the Inspector (which reads the whole snapshot) is built
+/// only while it is shown: hidden, it must not be updated on every switch.
+struct InspectorColumn: View {
+    let model: EngineModel
+
+    var body: some View {
+        if model.contentState.inspectorVisible {
+            InspectorView(model: model)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// Why the selected file could not be read, when no cloud is on screen.
+struct FailureHint: View {
+    let model: EngineModel
+
+    var body: some View {
+        CenteredHint(text: Formatting.hudLines(model.snapshot).first ?? "")
+    }
+}
+
+/// The progress ring with the decoded fraction from the snapshot.
+struct LoadProgressOverlay: View {
+    let model: EngineModel
+
+    var body: some View {
+        LoadProgressView(fraction: model.snapshot.hud.loadProgress)
     }
 }
 

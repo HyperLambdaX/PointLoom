@@ -64,7 +64,10 @@ void deliverPickReadback(Engine& engine, PickReadback readback) noexcept;
 /// Tells the core that frame `frameId` (RenderSceneSnapshot::frameId) reached
 /// the screen. Callable from any thread (a drawable's presented handler): it
 /// reads the engine's clock and enqueues only. Used to measure the time from
-/// a file switch to its first frame on screen.
-void deliverFramePresented(Engine& engine, uint64_t frameId) noexcept;
+/// a file switch to its first frame on screen. `onScreen` is false when the
+/// system reports that the frame was not actually shown (presented time 0:
+/// the window was hidden, the display asleep); the handler then runs right
+/// after the GPU finished, so the measurement does not include the display.
+void deliverFramePresented(Engine& engine, uint64_t frameId, bool onScreen = true) noexcept;
 
 }  // namespace pointloom

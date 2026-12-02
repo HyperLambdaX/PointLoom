@@ -37,6 +37,11 @@ struct PointloomApp: App {
         // synthetic cloud at launch (used for screenshots and manual checks).
         let points = UserDefaults.standard.integer(forKey: "PointloomSyntheticPoints")
         if points > 0 { model.loadSyntheticCloud(points: UInt32(clamping: points)) }
+        // `-PointloomOpen <path>` opens a folder or file at launch, for
+        // measurements started without `open` (e.g. `xctrace record --launch`).
+        if let path = UserDefaults.standard.string(forKey: "PointloomOpen") {
+            _ = opener.open(URL(fileURLWithPath: path))
+        }
         // `-PointloomBench stress|switching|rotation` runs a Debug menu
         // measurement once a cloud is on screen and prints the result;
         // `-PointloomBenchQuit YES` quits afterwards (docs/perf.md).
@@ -48,7 +53,9 @@ struct PointloomApp: App {
                     if Date().timeIntervalSince(start) > 120 { break }
                     try? await Task.sleep(for: .milliseconds(100))
                 }
-                try? await Task.sleep(for: .seconds(1))
+                // `-PointloomBenchDelay <s>` leaves time to attach a profiler first.
+                let delay = max(1, UserDefaults.standard.double(forKey: "PointloomBenchDelay"))
+                try? await Task.sleep(for: .seconds(delay))
                 let result: String
                 switch which {
                 case "stress": result = await bench.runStressTest().text
