@@ -21,9 +21,9 @@ struct PresentGate {
   std::mutex mutex;
   Engine* engine = nullptr;
 
-  void framePresented(uint64_t frameId) {
+  void framePresented(uint64_t frameId, bool onScreen) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (engine != nullptr) deliverFramePresented(*engine, frameId);
+    if (engine != nullptr) deliverFramePresented(*engine, frameId, onScreen);
   }
   void close() {
     std::lock_guard<std::mutex> lock(mutex);

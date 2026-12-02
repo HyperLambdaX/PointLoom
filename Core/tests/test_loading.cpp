@@ -594,6 +594,58 @@ TEST_CASE("every operation that keeps the camera changing draws within the point
   CHECK(f.frame().clouds[0].pointCount == 4000);
 }
 
+TEST_CASE("the first frame after a file switch is drawn within the point budget, every point 150 ms later",
+          "[loading][budget]") {
+  LoadFixture f(3, 4000);
+  f.openFolder();
+  f.settleTimers();
+  f.impl().setPointBudget(1000);
+  REQUIRE(f.frame().clouds[0].pointCount == 4000);
+  f.clock.advance(1.0);
+  REQUIRE(f.key(Key::Down, true, 0, Focus::List));  // f2, from the cache: shown at once
+  REQUIRE(f.snap().hud.displayed == f.f(2));
+  CHECK(f.frame().clouds[0].pointCount == 1000);
+  f.clock.advance(0.149);
+  f.engine->processPendingEvents();
+  CHECK(f.frame().clouds[0].pointCount == 1000);
+  f.clock.advance(0.002);
+  f.engine->processPendingEvents();
+  CHECK(f.frame().clouds[0].pointCount == 4000);
+  // A cloud that arrives by loading is treated the same way.
+  f.engine->debugSetCacheEnabled(false);
+  f.clock.advance(1.0);
+  f.engine->selectFile(f.f(1), false);
+  f.pump();
+  REQUIRE(f.snap().hud.displayed == f.f(1));
+  CHECK(f.frame().clouds[0].pointCount == 1000);
+  f.settleTimers();
+  CHECK(f.frame().clouds[0].pointCount == 4000);
+}
+
+TEST_CASE("the rows' revision follows the list's content, not the selection", "[loading][rows]") {
+  LoadFixture f(4, 1000);
+  f.openFolder();  // f1 on screen, f2 and f3 prefetched
+  const uint64_t settled = f.snap().rowsRevision;
+  CHECK(f.snap().rowsRevision == settled);  // reading again changes nothing
+  f.clock.advance(1.0);
+  REQUIRE(f.key(Key::Down, true, 0, Focus::List));  // f2 from the cache: every row looks the same
+  CHECK(f.snap().hud.selected == f.f(2));
+  CHECK(f.snap().rowsRevision == settled);
+  f.engine->selectFile(f.f(2), false);  // selected again: the file is checked on disk, rows stay
+  CHECK(f.snap().rowsRevision == settled);
+  // A prefetch that completes makes a row ready: the rows change.
+  f.pump();
+  CHECK(f.snap().rowsRevision != settled);
+  // A load the user waits for shows its spinner: the rows change.
+  f.engine->debugSetCacheEnabled(false);
+  f.pump();
+  const uint64_t beforeLoad = f.snap().rowsRevision;
+  f.clock.advance(1.0);
+  f.engine->selectFile(f.f(4), false);
+  CHECK(f.engine->fileRows()[3].state == RowState::Loading);
+  CHECK(f.snap().rowsRevision != beforeLoad);
+}
+
 TEST_CASE("an automatic pick renders the 61 x 61 window, a user pick 15 x 15", "[loading][pick]") {
   LoadFixture f(1, 4000);
   f.openFolder();

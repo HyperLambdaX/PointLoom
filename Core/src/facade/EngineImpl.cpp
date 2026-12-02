@@ -73,9 +73,9 @@ void Engine::Impl::allocationReleased(AllocationId id, size_t bytes) noexcept {
   }
 }
 
-void Engine::Impl::framePresented(uint64_t frameId) noexcept {
+void Engine::Impl::framePresented(uint64_t frameId, bool onScreen) noexcept {
   try {
-    events_.push(FramePresentedEvent{frameId, clock_->nowSeconds()});
+    events_.push(FramePresentedEvent{frameId, clock_->nowSeconds(), onScreen});
     notifier_.signalPendingWork();
   } catch (...) {
     // Out of memory while enqueuing: this measurement is lost.
@@ -401,6 +401,7 @@ void Engine::Impl::handleEvent(const FramePresentedEvent& event) {
   awaitingFirstFrame_ = false;
   lastSwitchToFrameMs_ = (event.at - switchedAt_) * 1000.0;
   lastSwitchFromCache_ = firstFrameFromCache_;
+  lastSwitchOnScreen_ = event.onScreen;
   ++switchSamples_;
   markUiChanged();
 }

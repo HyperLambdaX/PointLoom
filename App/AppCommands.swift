@@ -28,10 +28,10 @@ struct AppCommands: Commands {
             Divider()
             // ⇧⌘↑ goes through the KeyboardRouter, so no shortcut is registered here.
             Button("Browse Enclosing Folder") { model.perform(.BrowseEnclosingFolder) }
-                .disabled(!model.snapshot.canBrowseEnclosingFolder)
+                .disabled(!model.menuState.canBrowseEnclosingFolder)
             Button("Reload Folder") { model.perform(.ReloadFolder) }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.snapshot.workspaceKind == .None)
+                .disabled(!model.menuState.hasWorkspace)
         }
 
         CommandGroup(replacing: .textEditing) {
@@ -42,7 +42,9 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(after: .toolbar) {
-            let s = model.snapshot
+            // The menus read only MenuState: the whole snapshot changes on every
+            // file switch, and each change would rebuild the main menu.
+            let s = model.menuState
             Divider()
             Button("Fit Active") { model.perform(.FitActive) }
                 .disabled(!s.hasData)
@@ -85,7 +87,7 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Navigate") {
-            let hasFiles = model.snapshot.matchingFiles > 0
+            let hasFiles = model.menuState.hasFiles
             Button("Next File") { model.perform(.Next) }
                 .disabled(!hasFiles)
             Button("Previous File") { model.perform(.Previous) }
@@ -96,7 +98,7 @@ struct AppCommands: Commands {
                 .disabled(!hasFiles)
             Divider()
             Button("Cancel Loading") { model.perform(.CancelLoad) }
-                .disabled(model.snapshot.hud.status != .Loading)
+                .disabled(!model.menuState.loading)
         }
 
         CommandMenu("Debug") {
@@ -106,35 +108,35 @@ struct AppCommands: Commands {
             Button("Run Navigation Stress Test") {
                 Task { @MainActor in DebugBench.report(await bench.runStressTest().text, quit: false) }
             }
-            .disabled(model.rows.count < 2)
+            .disabled(model.menuState.rowCount < 2)
             Button("Measure File Switching") {
                 Task { @MainActor in DebugBench.report(await bench.measureSwitching(), quit: false) }
             }
-            .disabled(model.rows.count < 2)
+            .disabled(model.menuState.rowCount < 2)
             Button("Measure Rotation Frame Rate") {
                 Task { @MainActor in DebugBench.report(await bench.measureRotation(), quit: false) }
             }
-            .disabled(!model.snapshot.hasData)
+            .disabled(!model.menuState.hasData)
         }
     }
 
     /// A colour mode with a checkmark when it is the active cloud's mode.
     private func colorToggle(_ title: String, _ mode: pointloom.ColorMode, _ action: pointloom.Action,
                              enabled: Bool) -> some View {
-        Toggle(title, isOn: Binding(get: { model.snapshot.hasData && model.snapshot.colorMode == mode },
+        Toggle(title, isOn: Binding(get: { model.menuState.hasData && model.menuState.colorMode == mode.rawValue },
                                     set: { _ in model.perform(action) }))
             .disabled(!enabled)
     }
 
     private var switchPolicy: Binding<UInt8> {
-        Binding(get: { model.snapshot.switchPolicy.rawValue },
+        Binding(get: { model.menuState.switchPolicy },
                 set: { raw in
                     if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
                 })
     }
 
     private var labelPalette: Binding<UInt8> {
-        Binding(get: { model.snapshot.labelPalette.rawValue },
+        Binding(get: { model.menuState.labelPalette },
                 set: { raw in
                     if let palette = pointloom.LabelPalette(rawValue: raw) { model.setLabelPalette(palette) }
                 })

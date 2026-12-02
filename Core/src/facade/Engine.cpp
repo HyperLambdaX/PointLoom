@@ -161,6 +161,8 @@ void deliverPickReadback(Engine& engine, PickReadback readback) noexcept {
   engineImpl(engine).pickReadbackDelivered(std::move(readback));
 }
 
-void deliverFramePresented(Engine& engine, uint64_t frameId) noexcept { engineImpl(engine).framePresented(frameId); }
+void deliverFramePresented(Engine& engine, uint64_t frameId, bool onScreen) noexcept {
+  engineImpl(engine).framePresented(frameId, onScreen);
+}
 
 }  // namespace pointloom

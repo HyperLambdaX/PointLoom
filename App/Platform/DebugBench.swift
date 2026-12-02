@@ -53,7 +53,7 @@ final class DebugBench {
             result.error = "A measurement is already running."
             return result
         }
-        defer { running = false }
+        defer { end() }
         guard model.rows.count >= 2 else {
             result.error = "Open a folder with at least two PCD files first."
             return result
@@ -121,18 +121,27 @@ final class DebugBench {
     /// Steps through up to `count` files: first with the cache and prefetching
     /// off (every switch misses the cache), then with them on, waiting before
     /// each step until the next file was prefetched (every switch hits it).
-    /// Measures each switch until its first frame is on screen.
+    /// Measures each switch until its first frame is on screen, and how long
+    /// the main thread stays busy with the switch's consequences (the engine
+    /// call, SwiftUI's update and the Core Animation commit) before it could
+    /// take the next event.
     func measureSwitching(count: Int = 20) async -> String {
         guard begin() else { return "A measurement is already running." }
-        defer { running = false }
+        defer { end() }
         let n = min(count, model.rows.count - 1)
         guard n >= 1 else { return "Open a folder with at least two PCD files first." }
         model.setCacheEnabled(false)
         select(row: 0)
         guard await waitUntilIdle() else { return "The first file did not load." }
         var misses: [Double] = []
+        var missCPU: [Double] = []
+        var hitCPU: [Double] = []
+        var offScreen = 0  // frames the system reported as not shown: left out
         for _ in 0..<n {
-            if let ms = await switchAndMeasure(.Next) { misses.append(ms) }
+            if let (ms, ui) = await switchAndMeasure(.Next) {
+                missCPU.append(ui.cpu)
+                if model.snapshot.perf.lastSwitchOnScreen { misses.append(ms) } else { offScreen += 1 }
+            }
         }
         model.setCacheEnabled(true)
         select(row: 0)
@@ -140,15 +149,28 @@ final class DebugBench {
         var hits: [Double] = []
         var notCached = 0
         for i in 0..<n {
-            _ = await waitUntil(timeout: 10) { self.model.rows.count > i + 1 && self.model.rows[i + 1].state == .Ready }
-            if let ms = await switchAndMeasure(.Next) {
-                if model.snapshot.perf.lastSwitchFromCache { hits.append(ms) } else { notCached += 1 }
+            _ = await waitUntil(timeout: 10) {
+                self.model.rows.count > i + 1 && self.model.coreRowState(self.model.rows[i + 1].id) == .Ready
+            }
+            if let (ms, ui) = await switchAndMeasure(.Next) {
+                hitCPU.append(ui.cpu)
+                if !model.snapshot.perf.lastSwitchOnScreen {
+                    offScreen += 1
+                } else if model.snapshot.perf.lastSwitchFromCache {
+                    hits.append(ms)
+                } else {
+                    notCached += 1
+                }
             }
         }
         return """
             File switching over \(n) files (from the switch until the new cloud's first frame is on screen)
             Cache misses: \(Self.percentiles(misses))
-            Cache hits:   \(Self.percentiles(hits))\(notCached > 0 ? " (\(notCached) switches were not cached)" : "")
+            Cache hits:   \(Self.percentiles(hits))\(notCached > 0 ? " (\(notCached) switches were not cached)" : "")\
+            \(offScreen > 0 ? "\n\(offScreen) switches left out: their first frame was not shown on screen" : "")
+            Main thread busy before the redraw request is handled (engine call, SwiftUI update, commit; thread CPU time):
+              cache misses \(Self.percentiles(missCPU))
+              cache hits   \(Self.percentiles(hitCPU))
             """
     }
 
@@ -158,7 +180,7 @@ final class DebugBench {
     /// (bridge-side frame timing) and the points per frame.
     func measureRotation(seconds: Double = 6) async -> String {
         guard begin() else { return "A measurement is already running." }
-        defer { running = false }
+        defer { end() }
         guard model.snapshot.hasData else { return "Load a cloud first." }
         let perfWasVisible = model.snapshot.perfVisible
         if !perfWasVisible { model.perform(.TogglePerf) }  // keeps the frame's numbers current
@@ -191,7 +213,24 @@ final class DebugBench {
     private func begin() -> Bool {
         if running { return false }
         running = true
+        keepWindowInFront(true)
         return true
+    }
+
+    private func end() {
+        keepWindowInFront(false)
+        running = false
+    }
+
+    /// A covered window's frames are not composited (their presented time is
+    /// 0), which would leave the display out of the measurements: keep the
+    /// window above other windows while measuring.
+    private func keepWindowInFront(_ front: Bool) {
+        NSApp.activate()
+        for window in NSApp.windows where window.isVisible && window.contentView != nil {
+            window.level = front ? .floating : .normal
+            if front { window.orderFrontRegardless() }
+        }
     }
 
     private func select(row: Int) {
@@ -199,13 +238,40 @@ final class DebugBench {
         model.selectFile(model.rows[row].id, fitActive: false)
     }
 
-    private func switchAndMeasure(_ action: pointloom.Action) async -> Double? {
+    /// The switch's time to its first frame, and the main thread's busy time
+    /// after the call, both in ms.
+    private func switchAndMeasure(_ action: pointloom.Action) async -> (Double, (wall: Double, cpu: Double))? {
         let before = model.snapshot.perf.switchSamples
-        model.perform(action)
+        let busy = await mainThreadBusy { self.model.perform(action) }
         let arrived = await waitUntil(timeout: 20) { self.model.snapshot.perf.switchSamples != before }
         _ = await waitUntilIdle()
         try? await Task.sleep(for: .milliseconds(120))  // past the switch debounce
-        return arrived ? model.snapshot.perf.lastSwitchToFrameMs : nil
+        return arrived ? (model.snapshot.perf.lastSwitchToFrameMs, busy) : nil
+    }
+
+    /// Runs `action`, then measures until a block queued on the main queue
+    /// right after it runs. The engine's redraw request travels the same way
+    /// (its event callback queues it on the main queue), so this is how long
+    /// the request waits behind the switch's consequences on the main thread:
+    /// the rest of the engine call, SwiftUI's update and the Core Animation
+    /// commit.
+    private func mainThreadBusy(_ action: @escaping @MainActor () -> Void) async -> (wall: Double, cpu: Double) {
+        await withCheckedContinuation { (done: CheckedContinuation<(wall: Double, cpu: Double), Never>) in
+            let start = Date()
+            let cpuStart = Self.threadCPUSeconds()
+            action()
+            DispatchQueue.main.async {
+                done.resume(returning: (Date().timeIntervalSince(start) * 1000, (Self.threadCPUSeconds() - cpuStart) * 1000))
+            }
+        }
+    }
+
+    /// CPU time of the calling thread: what the main thread actually spent,
+    /// unaffected by waiting.
+    nonisolated static func threadCPUSeconds() -> Double {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
     }
 
     /// Waits until the memory in use stopped changing for 200 ms (released

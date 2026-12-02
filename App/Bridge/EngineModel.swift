@@ -22,10 +22,62 @@ struct FileItem: Identifiable, Equatable {
     let pointCount: UInt64
     let fileBytes: UInt64
     let matches: [Range<Int>]  // UTF-8 byte ranges of the search matches in `name`
+    /// What the row shows: Loading (spinner), Failed (warning) or Unloaded
+    /// (nothing). Ready reads as Unloaded: the list does not show it, and a
+    /// prefetch that completes must not make SwiftUI diff the list.
     let state: pointloom.RowState
     let error: pointloom.FileError
-    let active: Bool
     let precisionWarning: Bool
+}
+
+/// What the file list's header shows (SidebarView).
+struct ListState: Equatable {
+    var hasWorkspace = false
+    var totalFiles: UInt32 = 0
+    var matchingFiles: UInt32 = 0
+    var scanning = false
+}
+
+/// What the menus enable, check and title (AppCommands).
+struct MenuState: Equatable {
+    var hasData = false
+    var hasFiles = false        // the navigation list is not empty
+    var rowCount = 0
+    var hasWorkspace = false
+    var canBrowseEnclosingFolder = false
+    var pickingPivot = false
+    var loading = false
+    var colorMode: UInt8 = 0    // pointloom.ColorMode raw value
+    var hasIntensity = false
+    var hasColors = false
+    var hasLabels = false
+    var labelPalette: UInt8 = 0
+    var switchPolicy: UInt8 = 0
+    var hudVisible = true
+    var inspectorVisible = false
+    var perfVisible = false
+}
+
+/// What the toolbar shows (ViewToolbar).
+struct ToolbarState: Equatable {
+    var colorMode = ColorModeControl.State()
+    var pointSize = 2
+    var switchPolicy: UInt8 = 0
+    var inspectorVisible = false
+}
+
+/// What the window's layout depends on (ContentView); the overlays read the
+/// snapshot themselves.
+struct ContentState: Equatable {
+    var hasWorkspace = false
+    var hasData = false
+    var scanning = false
+    var failedWithNothingShown = false
+    var showProgress = false
+    var perfVisible = false
+    var inspectorVisible = false
+    var pickingPivot = false
+    var title = ""
 }
 
 /// Receives engine events on any thread and forwards them to the model on the
@@ -44,8 +96,18 @@ final class EngineEventRelay: @unchecked Sendable {
 final class EngineModel {
     /// Latest structured state from the core. Views format it into text.
     private(set) var snapshot = pointloom.UiSnapshot()
-    /// The navigation list; refreshed only when the snapshot's rowsRevision changes.
+    /// The navigation list; fetched only when the snapshot's rowsRevision
+    /// changes and assigned only when it differs, so a file switch leaves the
+    /// list alone (SwiftUI diffs a List whenever its data is assigned).
     private(set) var rows: [FileItem] = []
+    /// The selected file (0: none), apart from the rows: a switch changes only this.
+    private(set) var selectedFile: UInt64 = 0
+    // Narrow states, each assigned only when it changes, so a view is updated
+    // only when what it shows changes (the snapshot changes on every switch).
+    private(set) var listState = ListState()
+    private(set) var menuState = MenuState()
+    private(set) var toolbarState = ToolbarState()
+    private(set) var contentState = ContentState()
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
 
@@ -157,6 +219,13 @@ final class EngineModel {
         afterEngineCall()
     }
 
+    /// The core's state of one row, Ready included (measurements wait for a
+    /// prefetch with it; the list itself does not show Ready).
+    func coreRowState(_ id: UInt64) -> pointloom.RowState {
+        guard let engine else { return .Unloaded }
+        return engine.fileRows().first { $0.id == id }?.state ?? .Unloaded
+    }
+
     /// Frame rate of the last second of continuous drawing, measured by the
     /// bridge when frames complete (the performance panel polls it).
     func frameStats() -> pointloom.mac.FrameStats {
@@ -258,9 +327,10 @@ final class EngineModel {
         let rowsChanged = latest.rowsRevision != snapshot.rowsRevision
         if latest.revision != snapshot.revision || rowsChanged {
             snapshot = latest
+            updateNarrowStates()
         }
         if rowsChanged {
-            rows = engine.fileRows().map { row in
+            let fresh = engine.fileRows().map { row in
                 FileItem(
                     id: row.id,
                     name: String(row.name),
@@ -268,12 +338,58 @@ final class EngineModel {
                     pointCount: row.pointCount,
                     fileBytes: row.fileBytes,
                     matches: row.matches.map { Int($0.begin)..<Int($0.end) },
-                    state: row.state,
+                    state: row.state == .Ready ? .Unloaded : row.state,
                     error: row.error,
-                    active: row.active,
                     precisionWarning: row.precisionWarning)
             }
+            if fresh != rows {
+                rows = fresh
+                if menuState.rowCount != rows.count { menuState.rowCount = rows.count }
+            }
         }
+    }
+
+    /// Derives the narrow states from the snapshot, assigning each only when
+    /// it changed (Observation notifies on every assignment).
+    private func updateNarrowStates() {
+        let s = snapshot
+        if selectedFile != s.hud.selected { selectedFile = s.hud.selected }
+        let list = ListState(hasWorkspace: s.workspaceKind != .None, totalFiles: s.totalFiles,
+                             matchingFiles: s.matchingFiles, scanning: s.scanning)
+        if list != listState { listState = list }
+        var menu = MenuState()
+        menu.hasData = s.hasData
+        menu.hasFiles = s.matchingFiles > 0
+        menu.rowCount = rows.count
+        menu.hasWorkspace = s.workspaceKind != .None
+        menu.canBrowseEnclosingFolder = s.canBrowseEnclosingFolder
+        menu.pickingPivot = s.pickingPivot
+        menu.loading = s.hud.status == .Loading
+        menu.colorMode = s.colorMode.rawValue
+        menu.hasIntensity = s.hasIntensity
+        menu.hasColors = s.hasColors
+        menu.hasLabels = s.hasLabels
+        menu.labelPalette = s.labelPalette.rawValue
+        menu.switchPolicy = s.switchPolicy.rawValue
+        menu.hudVisible = s.hudVisible
+        menu.inspectorVisible = s.inspectorVisible
+        menu.perfVisible = s.perfVisible
+        if menu != menuState { menuState = menu }
+        let toolbar = ToolbarState(colorMode: ColorModeControl.State(s), pointSize: Int(s.pointSizePt.rounded()),
+                                   switchPolicy: s.switchPolicy.rawValue, inspectorVisible: s.inspectorVisible)
+        if toolbar != toolbarState { toolbarState = toolbar }
+        var content = ContentState()
+        content.hasWorkspace = s.workspaceKind != .None
+        content.hasData = s.hasData
+        content.scanning = s.scanning
+        content.failedWithNothingShown = !s.hasData && s.hud.status == .Failed
+        content.showProgress = s.hud.showProgress
+        content.perfVisible = s.perfVisible
+        content.inspectorVisible = s.inspectorVisible
+        content.pickingPivot = s.pickingPivot
+        let name = String(s.workspaceName)
+        content.title = name.isEmpty ? "Pointloom" : name
+        if content != contentState { contentState = content }
     }
 
     /// Re-arms the single one-shot timer for the engine's next deadline.

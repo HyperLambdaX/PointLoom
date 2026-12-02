@@ -135,7 +135,7 @@ TEST_CASE("Opening a folder scans it, lists the files and shows the first one", 
   CHECK(s.hasData);
   const std::vector<FileRow> rows = f.engine->fileRows();
   CHECK(rows[0].state == RowState::Ready);
-  CHECK(rows[0].active);
+  CHECK_FALSE(rows[0].visible);  // single mode: no display toggles
   CHECK(rows[0].subfolder == "sub");
   CHECK(rows[1].state == RowState::Unloaded);
   CHECK(rows[2].pointCount == 100);  // from the header, read during the scan

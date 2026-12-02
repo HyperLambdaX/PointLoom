@@ -19,7 +19,6 @@ constexpr double kPivotMarkerHoldSeconds = 1.0;       // SPEC 8.7: shown for 1 s
 constexpr double kHoldRotationRadiansPerSecond = degToRad(90.0);  // SPEC 8.5
 constexpr double kMaxAnimationStepSeconds = 0.100;    // a stalled frame does not jump
 constexpr size_t kLegendRampSamples = 32;
-constexpr double kInteractionSettleAfterAnimation = 0.150;  // as after any other camera motion (SPEC 8.6)
 
 LoadTimings toLoadTimings(const io::DecodeTimings& t, double publishMs) {
   LoadTimings out;
@@ -294,7 +293,7 @@ void Engine::Impl::advanceAnimations(double t) {
       camera_.eyeWorld = centering_->from + (centering_->to - centering_->from) * e;
       // Every operation that keeps the camera changing draws within the point budget (SPEC 8.6).
       interacting_ = true;
-      timers_.schedule(TimerKind::InteractionSettle, t + kInteractionSettleAfterAnimation);
+      timers_.schedule(TimerKind::InteractionSettle, t + kInteractionSettleSeconds);
     }
   }
   if (hold_ && hold_->continuous && !deferred_) {
@@ -323,7 +322,7 @@ float Engine::Impl::pivotMarkerAlpha(double t) const noexcept {
 UiSnapshot Engine::Impl::snapshot() const {
   UiSnapshot s;
   s.revision = uiRevision_;
-  s.rowsRevision = workspace_.revision();
+  s.rowsRevision = rowsRevision();
   s.workspaceKind = workspace_.kind();
   if (workspace_.kind() == WorkspaceKind::Folder) {
     s.workspaceName = workspace_.root().filename().string();
@@ -433,6 +432,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.perf.lastLoad = toLoadTimings(lastTimings_, lastPublishMs_);
   s.perf.lastSwitchToFrameMs = lastSwitchToFrameMs_;
   s.perf.lastSwitchFromCache = lastSwitchFromCache_;
+  s.perf.lastSwitchOnScreen = lastSwitchOnScreen_;
   s.perf.switchSamples = switchSamples_;
   s.perf.lastPickMs = lastPickMs_;
   return s;

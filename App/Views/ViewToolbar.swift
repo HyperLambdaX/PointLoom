@@ -14,7 +14,7 @@ struct ViewToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            ColorModeControl(state: ColorModeControl.State(model.snapshot)) { action in model.perform(action) }
+            ColorModeControl(state: model.toolbarState.colorMode) { action in model.perform(action) }
                 .help("Color Mode")
         }
         ToolbarItem(placement: .primaryAction) {
@@ -43,17 +43,17 @@ struct ViewToolbar: ToolbarContent {
             } label: {
                 Label("Inspector", systemImage: "sidebar.right")
             }
-            .help(model.snapshot.inspectorVisible ? "Hide Inspector" : "Show Inspector")
+            .help(model.toolbarState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
         }
     }
 
     private var pointSize: Binding<Int> {
-        Binding(get: { Int(model.snapshot.pointSizePt.rounded()) },
+        Binding(get: { model.toolbarState.pointSize },
                 set: { model.setPointSize(Float($0)) })
     }
 
     private var switchPolicy: Binding<UInt8> {
-        Binding(get: { model.snapshot.switchPolicy.rawValue },
+        Binding(get: { model.toolbarState.switchPolicy },
                 set: { raw in
                     if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
                 })

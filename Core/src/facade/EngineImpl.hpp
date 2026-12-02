@@ -33,6 +33,9 @@ namespace pointloom {
 
 /// The pivot marker fades out over this long after its hold (SPEC 8.7).
 inline constexpr double kPivotMarkerFadeSeconds = 0.300;
+/// Every point is drawn again this long after the camera stopped changing,
+/// or after a file switch put a new cloud on screen (SPEC 8.6).
+inline constexpr double kInteractionSettleSeconds = 0.150;
 /// A load that takes longer than this shows its progress (SPEC 8.4).
 inline constexpr double kLoadProgressDelaySeconds = 0.300;
 /// How often the progress shown is refreshed meanwhile.
@@ -178,6 +181,7 @@ struct PickReadbackEvent {
 struct FramePresentedEvent {
   uint64_t frameId = 0;
   double at = 0.0;
+  bool onScreen = true;
 };
 
 using CoreEvent = std::variant<GenerationFinished, AllocationPublishedEvent, AllocationReleasedEvent, ScanListed,
@@ -198,7 +202,7 @@ struct Engine::Impl final : BackendEventSink {
   /// deliverPickReadback() (any thread): enqueues only.
   void pickReadbackDelivered(PickReadback readback) noexcept;
   /// deliverFramePresented() (any thread): reads the clock and enqueues only.
-  void framePresented(uint64_t frameId) noexcept;
+  void framePresented(uint64_t frameId, bool onScreen) noexcept;
 
   // Facade operations (main thread). These may throw; Engine wraps them.
   OpenResult openFolder(const char* utf8Path);
@@ -442,6 +446,11 @@ struct Engine::Impl final : BackendEventSink {
   void showPivotMarker();
   float pivotMarkerAlpha(double t) const noexcept;
   void fillInspector(InspectorInfo& inspector) const;
+  /// The state a row shows (spinner, warning, ready) and its error.
+  RowState rowState(const workspace::FileEntry& entry, FileError& error) const;
+  /// Revision of the rows' content: the workspace's entries and the rows'
+  /// states, not the selection (SPEC 7.2).
+  uint64_t rowsRevision() const noexcept;
 
   // Input (EngineInput.cpp)
   bool handleArrowKey(const KeyEvent& event, Focus focus);
@@ -527,6 +536,7 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t firstFrameId_ = 0;
   double lastSwitchToFrameMs_ = -1.0;
   bool lastSwitchFromCache_ = false;
+  bool lastSwitchOnScreen_ = true;
   uint64_t switchSamples_ = 0;
   double lastPickMs_ = -1.0;
 
@@ -569,6 +579,8 @@ struct Engine::Impl final : BackendEventSink {
 
   // UI snapshot bookkeeping
   uint64_t uiRevision_ = 1;
+  mutable uint64_t rowsRevision_ = 1;
+  mutable uint64_t rowsKey_ = 0;
   Toast toast_;
   uint64_t toastSerial_ = 0;
   ErrorCode lastError_ = ErrorCode::None;
