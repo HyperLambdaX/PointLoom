@@ -23,6 +23,7 @@ add_library(PointloomCore STATIC
   src/facade/EngineImpl.cpp
   src/facade/EngineInput.cpp
   src/facade/EngineLoading.cpp
+  src/facade/EngineOverlay.cpp
   src/facade/EnginePicking.cpp
   src/facade/EngineView.cpp
   src/facade/EngineWorkspace.cpp
@@ -104,6 +105,7 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_loading.cpp
     tests/test_lzf.cpp
     tests/test_navigation.cpp
+    tests/test_overlay.cpp
     tests/test_pcd_decode.cpp
     tests/test_pcd_fixtures.cpp
     tests/test_pcd_header.cpp

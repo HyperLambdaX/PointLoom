@@ -42,7 +42,7 @@ struct PointloomApp: App {
         if let path = UserDefaults.standard.string(forKey: "PointloomOpen") {
             _ = opener.open(URL(fileURLWithPath: path))
         }
-        // `-PointloomBench stress|switching|rotation` runs a Debug menu
+        // `-PointloomBench stress|switching|overlay|rotation` runs a Debug menu
         // measurement once a cloud is on screen and prints the result;
         // `-PointloomBenchQuit YES` quits afterwards (docs/perf.md).
         if let which = UserDefaults.standard.string(forKey: "PointloomBench") {
@@ -60,6 +60,9 @@ struct PointloomApp: App {
                 switch which {
                 case "stress": result = await bench.runStressTest().text
                 case "switching": result = await bench.measureSwitching()
+                case "overlay":
+                    let clouds = UserDefaults.standard.integer(forKey: "PointloomBenchClouds")
+                    result = await bench.measureOverlay(clouds: clouds > 1 ? clouds : 3)
                 default: result = await bench.measureRotation()
                 }
                 DebugBench.report(result, quit: quit)

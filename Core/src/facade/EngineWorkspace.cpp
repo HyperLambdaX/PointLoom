@@ -101,6 +101,11 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
     releaseCloud(*displayed_);
     displayed_.reset();
   }
+  // A new workspace starts with no visible clouds; the mode stays (SPEC 8.3).
+  releaseOverlayClouds(/*keepInCache=*/false);
+  visible_.clear();
+  overlayVisible_.clear();
+  retryVisible_.clear();
   if (carry_ && carry_->cloud) releaseCloud(*carry_->cloud);
   carry_.reset();
 
@@ -245,21 +250,30 @@ void Engine::Impl::reloadFolder() {
 
 void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing) {
   const std::vector<FileId> oldNavigation = workspace_.navigation();
+  const std::vector<FileId> oldRows = rowOrder();
   const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing);
 
   // Removed and changed files: their cached clouds and loads are out of date.
   for (const std::vector<FileId>* ids : {&r.removed, &r.changed}) {
     for (FileId id : *ids) {
       evictCached(id);
+      releaseOverlayCloud(id, false);  // a changed visible cloud loads again
       if (LoadJob* job = liveJobFor(id); job != nullptr && id != requested_) cancelJob(*job);
     }
+  }
+  // Removed visible clouds leave the visible set (SPEC 8.3).
+  for (FileId id : r.removed) {
+    visible_.erase(id);
+    retryVisible_.erase(id);
   }
   sweepJobs();
   prefetchSkipped_.clear();
 
-  // The selected file disappeared: select its neighbour (SPEC 8.3).
+  // The selected file disappeared: select its neighbour (SPEC 8.3); in overlay
+  // mode the active cloud passes to the nearest visible one (SPEC 8.8).
   if (selected_ != 0 && contains(r.removed, selected_)) {
-    const FileId replacement = workspace_.replacementFor(selected_, oldNavigation, workspace_.navigation());
+    const FileId replacement = overlay() ? nearestVisible(oldRows, selected_)
+                                         : workspace_.replacementFor(selected_, oldNavigation, workspace_.navigation());
     if (replacement != 0) {
       navigate(replacement, SwitchCamera::Policy, /*debounce=*/false);
     } else {
@@ -337,6 +351,7 @@ void Engine::Impl::adoptCarry() {
   // The file stays on screen: no reload, no camera change.
   ++viewRequestId_;
   selected_ = id;
+  if (overlay()) visible_.insert(id);  // the active cloud is always visible
   carry.cloud->file = id;
   carry.cloud->epoch = workspaceEpoch_;
   displayed_ = std::move(carry.cloud);
@@ -356,8 +371,11 @@ void Engine::Impl::finishCarry() {
 
 void Engine::Impl::setQuery(const char* utf8) {
   workspace_.setQuery(utf8);
-  // Keep the current file if it still matches, else take the first result.
-  if ((selected_ == 0 || workspace_.navigationIndex(selected_) < 0) && !workspace_.navigation().empty()) {
+  // Single mode: keep the current file if it still matches, else take the
+  // first result. Overlay mode: the active cloud and the visible ones stay;
+  // the visible ones that do not match are pinned at the top (SPEC 8.3).
+  if (!overlay() && (selected_ == 0 || workspace_.navigationIndex(selected_) < 0) &&
+      !workspace_.navigation().empty()) {
     navigate(workspace_.navigation().front(), SwitchCamera::Policy);
   }
   markUiChanged();
@@ -367,10 +385,21 @@ void Engine::Impl::selectFile(FileId id, bool fitActive) {
   // Clicking the file that is already selected selects it again (SPEC 8.3): it
   // is checked on disk, or loaded at once when it is not on screen. That is not
   // a switch, so it neither waits for the debounce nor delays the next switch.
+  if (workspace_.find(id) == nullptr) return;
+  // Overlay mode: a hidden file becomes visible too, unless it cannot load in
+  // full next to the visible ones; then the active cloud stays (SPEC 8.8).
+  if (overlay() && !isVisible(id) && !visible_.empty() && !fitsAlongsideVisible(id)) {
+    raiseToast(ToastKind::NotEnoughMemory);
+    return;
+  }
   navigate(id, fitActive ? SwitchCamera::Fit : SwitchCamera::Policy, /*debounce=*/id != selected_);
 }
 
 void Engine::Impl::step(int direction, SwitchCamera camera) {
+  if (overlay()) {
+    overlayStep(direction, camera);
+    return;
+  }
   const FileId target = workspace_.neighbor(selected_, direction);
   if (target != 0 && target != selected_) navigate(target, camera);
 }
@@ -383,6 +412,7 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   if (from >= 0 && to >= 0 && from != to) lastDirection_ = to > from ? 1 : -1;
   ++viewRequestId_;
   abandonPick();  // a pick for the previous request must not change the new view (SPEC 7.3)
+  if (overlay() && visible_.insert(target).second) workspace_.touch();  // the active cloud is always visible
   selected_ = target;
   cancelledStatus_ = false;
   failedFile_ = 0;
@@ -416,10 +446,24 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   // Switches the engine makes itself neither wait nor delay the user's next one.
   const bool leadingEdge = !debounce || t - lastSwitchAt_ >= kSwitchDebounceSeconds;
   if (debounce) lastSwitchAt_ = t;
+  if (overlay()) {
+    // The cloud that was active stays drawn while it is visible (SPEC 8.8).
+    parkDisplayed();
+    if (auto it = overlayClouds_.find(target); it != overlayClouds_.end()) {
+      DisplayCloud cloud = std::move(it->second);
+      overlayClouds_.erase(it);
+      timers_.cancel(TimerKind::LoadDebounce);
+      debounceFile_ = 0;
+      showCloud(std::move(cloud), camera, true);
+      startStatCheck(target, false);
+      return;
+    }
+  }
   // Ready on the GPU side: shown at once, no debounce (SPEC 8.3).
   if (showFromCache(target, camera)) return;
-  // Already being prefetched: that load becomes the request, debounced or not.
-  if (LoadJob* job = liveJobFor(target); job != nullptr && job->role == LoadJob::Role::Prefetch) {
+  // Already being prefetched (or loaded for overlay mode): that load becomes
+  // the request, debounced or not.
+  if (LoadJob* job = liveJobFor(target); job != nullptr && job->role != LoadJob::Role::Request) {
     job->role = LoadJob::Role::Request;
     job->rank = -1;
     job->camera = camera;
@@ -445,8 +489,9 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
 
 std::vector<FileRow> Engine::Impl::fileRows() const {
   std::vector<FileRow> rows;
-  rows.reserve(workspace_.navigation().size());
-  for (FileId id : workspace_.navigation()) {
+  const std::vector<FileId> order = rowOrder();  // overlay mode: pinned rows first
+  rows.reserve(order.size());
+  for (FileId id : order) {
     const workspace::FileEntry* e = workspace_.find(id);
     if (e == nullptr) continue;
     FileRow row;
@@ -457,7 +502,8 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.fileBytes = e->fileBytes;
     row.matches = e->matches;
     row.state = rowState(*e, row.error);
-    row.visible = false;  // single mode has no display toggles (overlay mode: M5)
+    row.visible = isVisible(id);  // single mode has no display toggles
+    row.pinned = pinned(id);
     row.precisionWarning = e->precisionWarning;
     rows.push_back(std::move(row));
   }
@@ -467,7 +513,12 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
 RowState Engine::Impl::rowState(const workspace::FileEntry& e, FileError& error) const {
   error = FileError::None;
   // Only the file the user asked for spins; prefetches load quietly (SPEC 9.4).
+  // In overlay mode so does a visible cloud being loaded (SPEC 8.8).
   if (e.id == requested_) return RowState::Loading;
+  const bool visibleLoad = isVisible(e.id) && std::any_of(jobs_.begin(), jobs_.end(), [&](const auto& job) {
+                             return !job->cancelled && job->file == e.id && job->role == LoadJob::Role::Visible;
+                           });
+  if (visibleLoad) return RowState::Loading;
   if (e.loadFailed) {
     error = toFileError(e.loadError);
     return RowState::Failed;
@@ -476,7 +527,9 @@ RowState Engine::Impl::rowState(const workspace::FileEntry& e, FileError& error)
     error = toFileError(e.metaError);
     return RowState::Failed;
   }
-  if ((displayed_ && displayed_->file == e.id) || cache_.contains(e.id)) return RowState::Ready;
+  if (readyOnScreen(e.id) || cache_.contains(e.id)) return RowState::Ready;
+  // Visible and waiting for its turn to load.
+  if (isVisible(e.id) && e.id != selected_) return RowState::Loading;
   return RowState::Unloaded;
 }
 
@@ -487,12 +540,13 @@ uint64_t Engine::Impl::rowsRevision() const noexcept {
   auto mix = [&key](uint64_t v) {
     key ^= v + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
   };
-  for (FileId id : workspace_.navigation()) {
+  for (FileId id : rowOrder()) {
     const workspace::FileEntry* e = workspace_.find(id);
     if (e == nullptr) continue;
     FileError error = FileError::None;
     const RowState state = rowState(*e, error);
     mix(id * 64 + static_cast<uint64_t>(state) * 16 + static_cast<uint64_t>(error));
+    mix((isVisible(id) ? 1u : 0u) | (pinned(id) ? 2u : 0u));
   }
   if (key != rowsKey_) {
     rowsKey_ = key;

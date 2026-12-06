@@ -2,9 +2,9 @@ import AppKit
 import PointloomBridge
 import SwiftUI
 
-/// The window toolbar (SPEC 9.4): colour mode, point size, the camera policy
-/// for file switches and the Inspector toggle. Single / Overlay joins it in
-/// M5. Choices last for the session; Settings (M7) will keep them across
+/// The window toolbar (SPEC 9.4): Single / Overlay, colour mode, point size,
+/// the camera policy for file switches (single mode only) and the Inspector
+/// toggle. Choices last for the session; Settings (M7) will keep them across
 /// launches.
 struct ViewToolbar: ToolbarContent {
     let model: EngineModel
@@ -13,6 +13,15 @@ struct ViewToolbar: ToolbarContent {
     private static let pointSizes = [1, 2, 3, 4, 5, 6, 7, 8]
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Picker("Display Mode", selection: overlayMode) {
+                Text("Single").tag(false)
+                Text("Overlay").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help("Single or Overlay (O)")
+        }
         ToolbarItem(placement: .primaryAction) {
             ColorModeControl(state: model.toolbarState.colorMode) { action in model.perform(action) }
                 .help("Color Mode")
@@ -35,6 +44,8 @@ struct ViewToolbar: ToolbarContent {
             }
             .pickerStyle(.menu)
             .fixedSize()
+            // Overlay mode keeps the view when the active cloud changes (SPEC 8.8).
+            .disabled(model.toolbarState.overlay)
             .help("Camera on Switch")
         }
         ToolbarItem(placement: .primaryAction) {
@@ -45,6 +56,10 @@ struct ViewToolbar: ToolbarContent {
             }
             .help(model.toolbarState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
         }
+    }
+
+    private var overlayMode: Binding<Bool> {
+        Binding(get: { model.toolbarState.overlay }, set: { model.setOverlayMode($0) })
     }
 
     private var pointSize: Binding<Int> {

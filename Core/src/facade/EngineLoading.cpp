@@ -164,8 +164,9 @@ void Engine::Impl::requestLoad(FileId file, SwitchCamera camera, bool reload) {
   if (!reload && showFromCache(file, camera)) return;
   if (LoadJob* existing = liveJobFor(file)) {
     if (!reload) {
-      if (existing->role == LoadJob::Role::Prefetch) {
-        existing->role = LoadJob::Role::Request;  // the prefetch of this file becomes the request
+      if (existing->role != LoadJob::Role::Request) {
+        // The prefetch (or overlay load) of this file becomes the request.
+        existing->role = LoadJob::Role::Request;
         existing->rank = -1;
         existing->camera = camera;
       } else {
@@ -269,6 +270,13 @@ bool Engine::Impl::admit(LoadJob& job) {
       sweepJobs();
       plan = loading::planEviction(evictionCandidates(selected_), shortfall(fullPeak), -1);
     }
+    if (!plan.enough && othersVisible(job.file)) {
+      // Next to other visible clouds a file loads in full or not at all (SPEC 8.8).
+      const FileId file = job.file;
+      retireJob(id);
+      refuseVisible(file);
+      return false;
+    }
     for (FileId victim : plan.victims) evictCached(victim);
     if (plan.enough) {
       job.plan = full;
@@ -306,7 +314,7 @@ bool Engine::Impl::admit(LoadJob& job) {
 }
 
 void Engine::Impl::tryStartWaiting() {
-  for (const LoadJob::Role role : {LoadJob::Role::Request, LoadJob::Role::Prefetch}) {
+  for (const LoadJob::Role role : {LoadJob::Role::Request, LoadJob::Role::Prefetch, LoadJob::Role::Visible}) {
     std::vector<uint64_t> ready;
     for (const auto& job : jobs_) {
       if (job->cancelled || job->role != role || job->phase != LoadJob::Phase::WaitingForMemory) continue;
@@ -427,12 +435,14 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
     return;
   }
   if (r.stale()) {
-    // The file changed while it was read. A request reads the header again
-    // and retries once; a prefetch just stops.
+    // The file changed while it was read. A request (or a visible cloud's
+    // load) reads the header again and retries once; a prefetch just stops.
     entry->meta = workspace::MetaState::Pending;
     entry->header.reset();
     outcomes_[file] = LoadState::Stale;
-    if (job->role == LoadJob::Role::Request && file == requested_ && !job->retriedStale) {
+    const bool wanted = (job->role == LoadJob::Role::Request && file == requested_) ||
+                        (job->role == LoadJob::Role::Visible && isVisible(file));
+    if (wanted && !job->retriedStale) {
       releaseBuffers(job->buffers);
       job->retriedStale = true;
       job->progress->store(0, std::memory_order_relaxed);
@@ -589,6 +599,11 @@ void Engine::Impl::completePublish(uint64_t jobId) {
       debounceFile_ = 0;
     }
     showCloud(std::move(cloud), cam, false);
+  } else if (isVisible(cloud.file) && cloud.file != selected_) {
+    // A visible cloud that is not the active one: drawn at once, the camera stays (SPEC 8.8).
+    releaseOverlayCloud(cloud.file, false);
+    overlayClouds_.insert_or_assign(cloud.file, std::move(cloud));
+    requestRedraw();
   } else if (cacheable(cloud)) {
     cacheCloud(std::move(cloud), false);
   } else {
@@ -690,7 +705,10 @@ void Engine::Impl::stashDisplayed(FileId incoming) {
   DisplayCloud old = std::move(*displayed_);
   displayed_.reset();
   // The same file again (reloaded after it changed) replaces its old cloud.
-  if (old.file != incoming && cacheable(old)) {
+  // In overlay mode a cloud that is still visible stays drawn (SPEC 8.8).
+  if (old.file != incoming && old.file != 0 && isVisible(old.file) && old.epoch == workspaceEpoch_) {
+    overlayClouds_.insert_or_assign(old.file, std::move(old));
+  } else if (old.file != incoming && cacheable(old)) {
     cacheCloud(std::move(old), true);
   } else {
     releaseCloud(old);
@@ -711,12 +729,35 @@ bool Engine::Impl::showFromCache(FileId file, SwitchCamera camera) {
 // ---- Prefetch ---------------------------------------------------------------------------------
 
 std::vector<FileId> Engine::Impl::prefetchWindow(FileId around) const {
-  // Single mode only; overlay mode (M5) does not prefetch (SPEC 8.4).
-  if (!cacheEnabled_ || around == 0) return {};
+  // Single mode only; overlay mode does not prefetch (SPEC 8.4).
+  if (!cacheEnabled_ || around == 0 || overlay()) return {};
   return loading::prefetchOrder(workspace_.navigation(), around, lastDirection_, kPrefetchReach);
 }
 
 void Engine::Impl::retargetJobs(FileId target) {
+  if (overlay()) {
+    // Loads of visible clouds go on as overlay loads (in full only), others
+    // stop; one overlay load at a time, the one furthest along stays.
+    LoadJob* keep = nullptr;
+    for (auto& job : jobs_) {
+      if (job->cancelled || job->file == 0 || job->file == target) continue;
+      const bool subset = job->phase != LoadJob::Phase::Header && job->plan.subset;
+      if (!isVisible(job->file) || subset) {
+        cancelJob(*job);
+        continue;
+      }
+      job->role = LoadJob::Role::Visible;
+      job->rank = -1;
+      if (keep == nullptr || (job->running() && !keep->running())) keep = job.get();
+    }
+    for (auto& job : jobs_) {
+      if (!job->cancelled && job->role == LoadJob::Role::Visible && job->file != target && job.get() != keep) {
+        cancelJob(*job);
+      }
+    }
+    sweepJobs();
+    return;
+  }
   const std::vector<FileId> window = prefetchWindow(target);
   auto rankOf = [&](FileId file) {
     const auto it = std::find(window.begin(), window.end(), file);
@@ -750,6 +791,10 @@ void Engine::Impl::retargetJobs(FileId target) {
 }
 
 void Engine::Impl::schedulePrefetch() {
+  if (overlay()) {
+    scheduleVisibleLoads();  // the decode slot loads the visible clouds instead (SPEC 8.8)
+    return;
+  }
   if (!cacheEnabled_ || shutDown_ || memoryPressure_ > 0) return;
   if (selected_ == 0 || requested_ != 0 || !displayed_ || displayed_->file != selected_) return;
   if (requestJob() != nullptr || prefetchJob() != nullptr) return;
@@ -874,6 +919,8 @@ void Engine::Impl::handleEvent(StatChecked& e) {
       // Reload Folder in single-file mode: the file is gone.
       workspace_.remove(e.file);
       evictCached(e.file);
+      visible_.erase(e.file);
+      releaseOverlayCloud(e.file, false);
       if (selected_ == e.file) {
         dropLoadRequests();
         selected_ = 0;
@@ -890,6 +937,19 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     workspace_.touch();
     markUiChanged();
     requestRedraw();
+    return;
+  }
+  if (e.error.ok() && e.file != selected_) {
+    // A visible cloud that is not the active one changed on disk: load it again.
+    const auto it = overlayClouds_.find(e.file);
+    if (it == overlayClouds_.end() || e.revision == it->second.revision) return;
+    releaseOverlayCloud(e.file, false);
+    entry->meta = workspace::MetaState::Pending;
+    entry->header.reset();
+    raiseToast(ToastKind::FileReloaded);
+    workspace_.touch();
+    markUiChanged();
+    jobEnded();
     return;
   }
   if (!e.error.ok() || selected_ != e.file || requested_ != 0) return;

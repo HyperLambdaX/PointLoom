@@ -46,9 +46,15 @@ struct AppCommands: Commands {
             // file switch, and each change would rebuild the main menu.
             let s = model.menuState
             Divider()
+            // O goes through the KeyboardRouter, so no shortcut here (ADR-017).
+            Toggle("Overlay Mode", isOn: Binding(get: { model.menuState.overlay },
+                                                 set: { model.setOverlayMode($0) }))
+            Divider()
             Button("Fit Active") { model.perform(.FitActive) }
                 .disabled(!s.hasData)
             Button("Fit Active (Full Extent)") { model.perform(.FitActiveFullExtent) }
+                .disabled(!s.hasData)
+            Button("Fit Visible") { model.perform(.FitVisible) }
                 .disabled(!s.hasData)
             Button("Reset View") { model.perform(.ResetView) }
                 .disabled(!s.hasData)
@@ -63,6 +69,7 @@ struct AppCommands: Commands {
                 Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
                 Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
             }
+            .disabled(s.overlay)  // overlay mode keeps the view (SPEC 8.8)
             Divider()
             Menu("Color") {
                 colorToggle("Height", .Height, .ColorHeight, enabled: s.hasData)
@@ -88,9 +95,11 @@ struct AppCommands: Commands {
 
         CommandMenu("Navigate") {
             let hasFiles = model.menuState.hasFiles
-            Button("Next File") { model.perform(.Next) }
+            // Overlay mode: ↑ / ↓ move the active cloud among the visible ones (SPEC 8.8).
+            let overlay = model.menuState.overlay
+            Button(overlay ? "Next Visible Cloud" : "Next File") { model.perform(.Next) }
                 .disabled(!hasFiles)
-            Button("Previous File") { model.perform(.Previous) }
+            Button(overlay ? "Previous Visible Cloud" : "Previous File") { model.perform(.Previous) }
                 .disabled(!hasFiles)
             Button("Next File, Keep View") { model.perform(.NextKeepView) }
                 .disabled(!hasFiles)
@@ -111,6 +120,10 @@ struct AppCommands: Commands {
             .disabled(model.menuState.rowCount < 2)
             Button("Measure File Switching") {
                 Task { @MainActor in DebugBench.report(await bench.measureSwitching(), quit: false) }
+            }
+            .disabled(model.menuState.rowCount < 2)
+            Button("Measure Overlay (3 Clouds)") {
+                Task { @MainActor in DebugBench.report(await bench.measureOverlay(), quit: false) }
             }
             .disabled(model.menuState.rowCount < 2)
             Button("Measure Rotation Frame Rate") {

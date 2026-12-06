@@ -39,7 +39,8 @@ final class ReselectMonitor {
               let content = window.contentView,
               let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
                                             ?? event.locationInWindow),
-              hit.isDescendant(of: table)
+              hit.isDescendant(of: table),
+              !(hit is NSButton)  // a row's display toggle (overlay mode) is not a click on the row
         else { return false }
         let row = table.row(at: table.convert(event.locationInWindow, from: nil))
         return row >= 0 && row == table.selectedRow

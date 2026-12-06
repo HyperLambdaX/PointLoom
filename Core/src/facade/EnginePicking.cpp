@@ -179,11 +179,8 @@ Vec3d Engine::Impl::autoPickFallback() const noexcept {
   const Vec3d eye = camera_.eyeWorld;
   double distance = 0.0;
   // Level 3: the robust centre of the visible cloud nearest to the view line,
-  // when it is in view (single mode: the cloud on screen).
-  if (displayed_ && !displayed_->stats.robustBounds.empty()) {
-    const Vec3d c = displayed_->stats.robustBounds.center();
-    if (camera::isInFrustum(camera_, viewport_, c)) distance = length(c - eye);
-  }
+  // when it is in view.
+  if (const DisplayCloud* c = nearestDrawnToViewLine()) distance = length(c->stats.robustBounds.center() - eye);
   // Level 4: the distance of the old pivot.
   if (!(distance > camera::kNearPlane)) distance = length(camera_.pivotWorld - eye);
   if (!std::isfinite(distance) || distance <= camera::kNearPlane) distance = 10.0;

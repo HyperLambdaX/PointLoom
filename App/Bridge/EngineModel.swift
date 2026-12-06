@@ -32,6 +32,11 @@ struct FileItem: Identifiable, Equatable {
     let state: pointloom.RowState
     let error: pointloom.FileError
     let precisionWarning: Bool
+    /// Overlay mode: the display toggle is on (always false in single mode).
+    var visible = false
+    /// Overlay mode: visible but not matching the search, listed in the
+    /// "Visible" group at the top (pinned rows come first).
+    var pinned = false
 }
 
 /// What the file list's header shows (SidebarView).
@@ -40,6 +45,7 @@ struct ListState: Equatable {
     var totalFiles: UInt32 = 0
     var matchingFiles: UInt32 = 0
     var scanning = false
+    var overlay = false  // rows show display toggles
 }
 
 /// What the menus enable, check and title (AppCommands).
@@ -60,6 +66,7 @@ struct MenuState: Equatable {
     var hudVisible = true
     var inspectorVisible = false
     var perfVisible = false
+    var overlay = false
 }
 
 /// What the toolbar shows (ViewToolbar).
@@ -68,6 +75,7 @@ struct ToolbarState: Equatable {
     var pointSize = 2
     var switchPolicy: UInt8 = 0
     var inspectorVisible = false
+    var overlay = false
 }
 
 /// What the window's layout depends on (ContentView); the overlays read the
@@ -189,6 +197,17 @@ final class EngineModel {
     func selectFile(_ id: UInt64, fitActive: Bool) {
         engine?.selectFile(id, fitActive)
         afterEngineCall()
+    }
+
+    /// Overlay mode's display toggle of a row (SPEC 8.8).
+    func setVisible(_ id: UInt64, _ visible: Bool) {
+        engine?.setVisible(id, visible)
+        afterEngineCall()
+    }
+
+    /// Single or Overlay (the toolbar's control); O toggles through the core.
+    func setOverlayMode(_ overlay: Bool) {
+        if (snapshot.mode == .Overlay) != overlay { perform(.ToggleOverlayMode) }
     }
 
     // MARK: - Commands
@@ -361,7 +380,9 @@ final class EngineModel {
                     matches: row.matches.map { Int($0.begin)..<Int($0.end) },
                     state: row.state == .Ready ? .Unloaded : row.state,
                     error: row.error,
-                    precisionWarning: row.precisionWarning)
+                    precisionWarning: row.precisionWarning,
+                    visible: row.visible,
+                    pinned: row.pinned)
             }
             if fresh != rows {
                 rows = fresh
@@ -376,8 +397,9 @@ final class EngineModel {
         let s = snapshot
         displayedFile = s.hud.displayed
         if selectedFile != s.hud.selected { selectedFile = s.hud.selected }
+        let overlay = s.mode == .Overlay
         let list = ListState(hasWorkspace: s.workspaceKind != .None, totalFiles: s.totalFiles,
-                             matchingFiles: s.matchingFiles, scanning: s.scanning)
+                             matchingFiles: s.matchingFiles, scanning: s.scanning, overlay: overlay)
         if list != listState { listState = list }
         var menu = MenuState()
         menu.hasData = s.hasData
@@ -396,9 +418,11 @@ final class EngineModel {
         menu.hudVisible = s.hudVisible
         menu.inspectorVisible = s.inspectorVisible
         menu.perfVisible = s.perfVisible
+        menu.overlay = overlay
         if menu != menuState { menuState = menu }
         let toolbar = ToolbarState(colorMode: ColorModeControl.State(s), pointSize: Int(s.pointSizePt.rounded()),
-                                   switchPolicy: s.switchPolicy.rawValue, inspectorVisible: s.inspectorVisible)
+                                   switchPolicy: s.switchPolicy.rawValue, inspectorVisible: s.inspectorVisible,
+                                   overlay: overlay)
         if toolbar != toolbarState { toolbarState = toolbar }
         var content = ContentState()
         content.hasWorkspace = s.workspaceKind != .None

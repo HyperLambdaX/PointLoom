@@ -77,9 +77,10 @@ struct CloudBuffers {
   }
 };
 
-/// One file being loaded: for the user's request or by prefetch (SPEC 8.4).
+/// One file being loaded: for the user's request, by prefetch (single mode)
+/// or for a visible cloud that is not the active one (overlay mode, SPEC 8.8).
 struct LoadJob {
-  enum class Role : uint8_t { Request, Prefetch };
+  enum class Role : uint8_t { Request, Prefetch, Visible };
   enum class Phase : uint8_t {
     Header,            // the header is read again first (reload, earlier failure, not scanned yet)
     WaitingForMemory,  // admitted, waits until memory being freed is gone
@@ -209,6 +210,7 @@ struct Engine::Impl final : BackendEventSink {
   OpenResult openFile(const char* utf8Path);
   void setQuery(const char* utf8);
   void selectFile(FileId id, bool fitActive);
+  void setVisible(FileId id, bool visible);
   std::vector<FileRow> fileRows() const;
   void perform(Action action);
   void setPointSize(float pointSizePt);
@@ -243,6 +245,11 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t workspaceEpoch() const noexcept { return workspaceEpoch_; }
   size_t queuedEventCount() const { return events_.size(); }
   const DisplayCloud* displayedCloud() const noexcept { return displayed_ ? &*displayed_ : nullptr; }
+  DisplayMode mode() const noexcept { return mode_; }
+  const std::unordered_set<FileId>& visibleFiles() const noexcept { return visible_; }
+  const std::unordered_set<FileId>& overlayVisibleFiles() const noexcept { return overlayVisible_; }
+  /// Overlay mode: the ready visible clouds other than the active one.
+  const std::unordered_map<FileId, DisplayCloud>& overlayClouds() const noexcept { return overlayClouds_; }
   const workspace::Workspace& workspace() const noexcept { return workspace_; }
   FileId selectedFile() const noexcept { return selected_; }
   FileId requestedFile() const noexcept { return requested_; }
@@ -414,6 +421,53 @@ struct Engine::Impl final : BackendEventSink {
   void handleEvent(LoadFinished& event);
   void handleEvent(ShrinkFinished& event);
 
+  // Overlay mode (EngineOverlay.cpp, SPEC 8.8)
+  bool overlay() const noexcept { return mode_ == DisplayMode::Overlay; }
+  bool isVisible(FileId file) const noexcept { return overlay() && visible_.count(file) != 0; }
+  /// The order the list shows: in overlay mode the pinned rows (visible, not
+  /// matching the search) first, then the navigation list.
+  std::vector<FileId> rowOrder() const;
+  /// Sort key of a file in rowOrder(), without building it.
+  int64_t rowRank(FileId file) const noexcept;
+  bool pinned(FileId file) const noexcept;
+  /// The visible files in row order.
+  std::vector<FileId> visibleInRowOrder() const;
+  void toggleOverlayMode();
+  void enterOverlayMode();
+  void leaveOverlayMode();
+  /// ↑ / ↓ in overlay mode: the next visible cloud in row order (stops at the ends).
+  void overlayStep(int direction, SwitchCamera camera);
+  /// Turns a toggle off; the active cloud passes to the nearest visible one.
+  void hideCloud(FileId file);
+  /// The visible file nearest to `from` in rows of `order` (the row order
+  /// taken before `from` left), a tie going down; 0 when none is left.
+  FileId nearestVisible(const std::vector<FileId>& order, FileId from) const noexcept;
+  /// A cloud that cannot be loaded in full next to the other visible clouds.
+  void refuseVisible(FileId file);
+  /// Whether `file` loads in full next to the other visible clouds (SPEC 8.8);
+  /// true when its header is not known yet (decided when its load starts).
+  bool fitsAlongsideVisible(FileId file) const;
+  /// Estimated memory of the visible clouds that are not loaded yet, apart from `except`.
+  uint64_t queuedVisibleBytes(FileId except) const;
+  /// Whether the clouds visible next to `file` leave no room for a subset.
+  bool othersVisible(FileId file) const noexcept;
+  bool readyOnScreen(FileId file) const noexcept;
+  /// The active cloud leaves the screen: it stays drawn when still visible.
+  void parkDisplayed();
+  /// Moves a cached cloud of a visible file onto the screen.
+  bool adoptVisibleFromCache(FileId file);
+  void releaseOverlayCloud(FileId file, bool keepInCache) noexcept;
+  void releaseOverlayClouds(bool keepInCache) noexcept;
+  LoadJob* visibleJob() noexcept;
+  /// Loads the next visible cloud that is not ready, one at a time in row order.
+  void scheduleVisibleLoads();
+  bool fitVisible();
+  /// The drawn cloud whose robust centre is in view and nearest to the view
+  /// line (SPEC 8.7 fallbacks); null when none is in view.
+  const DisplayCloud* nearestDrawnToViewLine() const noexcept;
+  /// By Cloud legend lines (overlay mode, SPEC 8.8).
+  void fillCloudLegend(LegendInfo& legend) const;
+
   // Synthetic debug cloud, backend events and timers (EngineImpl.cpp)
   void handleEvent(GenerationFinished& event);
   void handleEvent(const AllocationPublishedEvent& event);
@@ -524,7 +578,13 @@ struct Engine::Impl final : BackendEventSink {
   FileError failure_ = FileError::None;
   uint64_t failureBytes_ = 0;  // ExceedsMemoryBudget: what the file needs
   bool showProgress_ = false;  // the request has taken more than 300 ms
-  std::optional<DisplayCloud> displayed_;
+  std::optional<DisplayCloud> displayed_;  // the active cloud on screen (single mode: also the dimmed old one)
+  // Overlay mode (SPEC 8.8)
+  DisplayMode mode_ = DisplayMode::Single;
+  std::unordered_set<FileId> visible_;         // overlay mode's toggles; empty in single mode
+  std::unordered_set<FileId> overlayVisible_;  // saved when leaving overlay mode
+  std::unordered_map<FileId, DisplayCloud> overlayClouds_;  // ready visible clouds but the active one
+  std::unordered_set<FileId> retryVisible_;    // failed files turned on again: read once more
   std::shared_ptr<std::atomic<bool>> syntheticCancel_;
   bool syntheticLoading_ = false;
   double lastLoadMs_ = 0.0;
