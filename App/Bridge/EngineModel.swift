@@ -34,6 +34,8 @@ struct FileItem: Identifiable, Equatable {
     let precisionWarning: Bool
     /// Overlay mode: the display toggle is on (always false in single mode).
     var visible = false
+    /// The cloud's By Cloud colour as 0xRRGGBB; the display toggle is drawn in it.
+    var color: UInt32 = 0
     /// Overlay mode: visible but not matching the search, listed in the
     /// "Visible" group at the top (pinned rows come first).
     var pinned = false
@@ -382,6 +384,7 @@ final class EngineModel {
                     error: row.error,
                     precisionWarning: row.precisionWarning,
                     visible: row.visible,
+                    color: UInt32(row.color.r) << 16 | UInt32(row.color.g) << 8 | UInt32(row.color.b),
                     pinned: row.pinned)
             }
             if fresh != rows {

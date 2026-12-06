@@ -617,6 +617,12 @@ TEST_CASE("By Cloud legend: overlay mode only, at most 12 lines with the active 
   CHECK_FALSE(legend.clouds[1].active);
   CHECK(legend.clouds[1].color.r == color::cloudColor(f.f(2)).r);
   CHECK(legend.moreClouds == 0);
+  // The rows carry the same colour: the display toggles are drawn in it.
+  for (const FileRow& r : f.engine->fileRows()) {
+    CHECK(r.color.r == color::cloudColor(r.id).r);
+    CHECK(r.color.g == color::cloudColor(r.id).g);
+    CHECK(r.color.b == color::cloudColor(r.id).b);
+  }
 
   for (int i = 3; i <= 14; ++i) f.show(i);
   f.click(14);  // the active cloud is the last row

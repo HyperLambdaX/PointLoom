@@ -117,10 +117,10 @@ struct FileRowView: View {
         HStack(spacing: 6) {
             if overlay, let model {
                 // Only shows or hides the cloud; it does not select the row (SPEC 8.8).
-                VisibilityToggle(visible: row.visible, name: row.name) { [id = row.id] visible in
+                VisibilityToggle(visible: row.visible, name: row.name, color: row.color) { [id = row.id] visible in
                     model.setVisible(id, visible)
                 }
-                .frame(width: 18, height: 18)
+                .frame(width: 16, height: 16)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(Formatting.highlighted(row.name, ranges: row.matches))
@@ -149,46 +149,41 @@ struct FileRowView: View {
                 EmptyView()
             }
         }
-        // Visible rows that are not the active one are marked more quietly
-        // than the selection (the active row) (SPEC 9.4).
-        .padding(.horizontal, overlay ? 4 : 0)
-        .padding(.vertical, overlay ? 1 : 0)
-        .background {
-            if overlay && row.visible {
-                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.14))
-            }
-        }
         .background(FileListAnchor(monitor: reselect))
     }
 }
 
-/// The eye button of a row in overlay mode. An AppKit button: a click on it
-/// stays with it, so the List does not select the row (and ReselectMonitor
-/// leaves the click alone).
+/// The display toggle of a row in overlay mode: a checkbox in the cloud's By
+/// Cloud colour, like the calendar list in Calendar (SPEC 9.4). Checked, the
+/// cloud is drawn. An AppKit button: a click on it stays with it, so the List
+/// does not select the row (and ReselectMonitor leaves the click alone).
 struct VisibilityToggle: NSViewRepresentable {
     let visible: Bool
     let name: String
+    let color: UInt32  // 0xRRGGBB
     let onChange: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
-        let button = EyeButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
+        let button = CheckboxButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
+        // Drawn entirely by CheckboxButton (the system checkbox would draw its own mark).
+        button.setButtonType(.toggle)
         button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.imagePosition = .imageOnly
-        button.setButtonType(.momentaryChange)
+        button.imagePosition = .noImage
+        button.setAccessibilityRole(.checkBox)
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.visible = visible
         context.coordinator.onChange = onChange
-        let symbol = visible ? "eye.fill" : "eye.slash"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        button.contentTintColor = visible ? .controlAccentColor : .tertiaryLabelColor
+        button.state = visible ? .on : .off
+        if let checkbox = button as? CheckboxButton { checkbox.color = color }
         button.toolTip = visible ? "Hide" : "Show"
-        button.setAccessibilityLabel(visible ? "Hide \(name)" : "Show \(name)")
+        button.setAccessibilityLabel(name)
+        button.setAccessibilityValue(visible ? 1 : 0)
+        button.needsDisplay = true
     }
 
     final class Coordinator: NSObject {
@@ -198,8 +193,55 @@ struct VisibilityToggle: NSViewRepresentable {
         @objc func clicked(_ sender: NSButton) { onChange(!visible) }
     }
 
-    /// Takes the first click in an inactive window too, like the list's rows.
-    final class EyeButton: NSButton {
+    /// A rounded square filled with the cloud's colour and a check mark when
+    /// on, outlined in it when off.
+    final class CheckboxButton: NSButton {
+        var color: UInt32 = 0
+
+        /// Takes the first click in an inactive window too, like the list's rows.
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var intrinsicContentSize: NSSize { NSSize(width: 16, height: 16) }
+        /// The cloud's colour exactly as in the viewport: no sidebar vibrancy.
+        override var allowsVibrancy: Bool { false }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let r = CGFloat((color >> 16) & 0xFF) / 255
+            let g = CGFloat((color >> 8) & 0xFF) / 255
+            let b = CGFloat(color & 0xFF) / 255
+            let alpha: CGFloat = isHighlighted ? 0.7 : 1
+            let fill = NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+            let side: CGFloat = 13
+            let box = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+            if state == .on {
+                NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill(with: fill)
+                // A dark check mark on light colours, white on the others.
+                let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                let mark = NSBezierPath()
+                let flipped = isFlipped
+                func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                    NSPoint(x: box.minX + x * side, y: flipped ? box.minY + y * side : box.maxY - y * side)
+                }
+                mark.move(to: point(0.24, 0.52))
+                mark.line(to: point(0.43, 0.71))
+                mark.line(to: point(0.77, 0.31))
+                mark.lineWidth = 1.8
+                mark.lineCapStyle = .round
+                mark.lineJoinStyle = .round
+                (luminance > 0.65 ? NSColor.black.withAlphaComponent(0.75) : NSColor.white).withAlphaComponent(alpha).setStroke()
+                mark.stroke()
+            } else {
+                let outline = NSBezierPath(roundedRect: box.insetBy(dx: 0.75, dy: 0.75), xRadius: 3, yRadius: 3)
+                outline.lineWidth = 1.5
+                fill.setStroke()
+                outline.stroke()
+            }
+        }
+    }
+}
+
+private extension NSBezierPath {
+    func fill(with color: NSColor) {
+        color.setFill()
+        fill()
     }
 }

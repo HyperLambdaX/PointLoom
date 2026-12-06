@@ -200,6 +200,9 @@ struct FileRow {
   RowState state = RowState::Unloaded;
   FileError error = FileError::None;  // when state == Failed
   bool visible = false;  // overlay mode's display toggle (M5); false in single mode
+  /// The cloud's By Cloud colour, the same in the viewport and the legend;
+  /// overlay mode's display toggle is drawn in it (SPEC 9.4).
+  Color8 color;
   bool precisionWarning = false;
   /// Overlay mode: visible but not matching the search, so it is listed in
   /// the "Visible" group at the top (pinned rows come first, SPEC 8.3).
