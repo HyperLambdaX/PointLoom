@@ -2,6 +2,7 @@
 
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <memory>
@@ -32,9 +33,15 @@ struct PresentGate {
 };
 
 /// Completed frames, for the performance panel's frame rate (platform
-/// timing, not core logic: SPEC 3.2). Written on Metal's completion thread.
+/// timing, not core logic: SPEC 3.2), and the frames still on the GPU (the
+/// viewport draws a switch's first frame at once only while there is at most
+/// one, ADR-023). Written on Metal's completion thread.
 class FrameTimes {
  public:
+  void submitted() noexcept { inFlight_.fetch_add(1, std::memory_order_relaxed); }
+  void finished() noexcept { inFlight_.fetch_sub(1, std::memory_order_relaxed); }
+  uint32_t inFlight() const noexcept { return inFlight_.load(std::memory_order_relaxed); }
+
   void completed(double gpuMs) {
     const double now = seconds();
     std::lock_guard<std::mutex> lock(mutex_);
@@ -74,6 +81,7 @@ class FrameTimes {
   }
   mutable std::mutex mutex_;
   std::deque<Frame> frames_;
+  std::atomic<uint32_t> inFlight_{0};
 };
 
 struct EngineHost::Impl {

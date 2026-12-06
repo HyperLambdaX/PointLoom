@@ -17,9 +17,14 @@ final class PointloomMetalView: MTKView {
     // animates. MetalKit's internal scheduling stopped drawing for good when
     // the App was launched by opening a folder from Finder or `open` (the
     // viewport stayed blank), so the viewport does not depend on it.
+    // A file switch's first frame does not wait for the link: the model asks
+    // for it right after the engine call, before SwiftUI updates the window
+    // (ADR-023).
 
     /// Frames drawn by this view (for tests).
     private(set) var framesDrawn = 0
+    /// Frames drawn at once rather than by the display link (for tests).
+    private(set) var immediateFrames = 0
     private var redrawPending = false
     private var continuous = false
     /// Read in deinit, which is not on the main actor; touched only on the main thread.
@@ -56,6 +61,10 @@ final class PointloomMetalView: MTKView {
             frameLink?.isPaused = true
             return
         }
+        drawFrame()
+    }
+
+    private func drawFrame() {
         redrawPending = false
         draw()  // MTKView.draw(): calls the delegate's draw(in:)
         framesDrawn += 1
@@ -161,6 +170,18 @@ extension PointloomMetalView: ViewportRedrawing {
         self.continuous = continuous
         if !continuous { redrawPending = true }  // the frame that shows where the animation ended
         updateFrameLink()
+    }
+
+    @discardableResult
+    func drawPendingFrameNow() -> Bool {
+        // Also while animating (the pivot marker fades after every switch):
+        // the link's next frame would wait behind SwiftUI's update. The model
+        // asks only for a switch's first frame and only while at most one
+        // frame is on the GPU, so frames do not pile up.
+        guard redrawPending || continuous, window != nil else { return false }
+        drawFrame()
+        immediateFrames += 1
+        return true
     }
 }
 

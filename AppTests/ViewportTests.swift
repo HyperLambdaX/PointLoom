@@ -87,6 +87,42 @@ final class ViewportTests: XCTestCase {
         XCTAssertTrue(settle(view), "drawing stops once the rotation and the pivot marker are done")
     }
 
+    /// ADR-023: a switch to a file the GPU already holds draws its first frame
+    /// before the call returns, ahead of SwiftUI's update of the window. Other
+    /// redraws wait for the display link.
+    func testAFileSwitchDrawsItsFirstFrameBeforeTheCallReturns() throws {
+        let folder = try makeFolder()
+        for name in ["a", "b", "c"] {
+            try Self.pcd(count: 200, intensity: false).write(to: folder.appendingPathComponent("\(name).pcd"))
+        }
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = show(ViewportView(model: model))
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first })
+        XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
+        XCTAssertTrue(spin { model.rows.count == 3 && model.snapshot.hasData && model.snapshot.hud.status == .Idle })
+        let a = model.rows[0].id, b = model.rows[1].id
+        XCTAssertTrue(spin { model.coreRowState(b) == .Ready }, "the next file is prefetched")
+        XCTAssertTrue(settle(view))
+
+        let before = view.framesDrawn
+        let immediate = view.immediateFrames
+        model.selectFile(b, fitActive: false)
+        XCTAssertEqual(model.snapshot.hud.displayed, b, "a cache hit is shown within the call")
+        XCTAssertEqual(view.framesDrawn, before + 1, "its first frame is drawn before the call returns")
+        XCTAssertEqual(view.immediateFrames, immediate + 1)
+
+        model.selectFile(a, fitActive: false)  // right after a switch: may wait for the debounce
+        XCTAssertTrue(spin { model.snapshot.hud.displayed == a && view.framesDrawn >= before + 2 })
+        XCTAssertTrue(settle(view))
+
+        let idle = view.framesDrawn
+        model.perform(.PointSizeUp)
+        XCTAssertEqual(view.framesDrawn, idle, "a redraw that is not a switch waits for the display link")
+        XCTAssertTrue(spin { view.framesDrawn > idle })
+    }
+
     func testTheColorModeControlFollowsTheActiveCloudAndSwitchesModes() throws {
         let folder = try makeFolder()
         try Self.pcd(count: 20, intensity: true).write(to: folder.appendingPathComponent("a.pcd"))

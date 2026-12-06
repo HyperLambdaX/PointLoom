@@ -124,6 +124,8 @@ FrameStats EngineHost::frameStats() const noexcept {
   }
 }
 
+uint32_t EngineHost::framesInFlight() const noexcept { return impl_->frameTimes->inFlight(); }
+
 void EngineHost::setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept {
   impl_->engine->setViewport(widthPx, heightPx, backingScale);
 }

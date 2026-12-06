@@ -74,8 +74,10 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
           }
         }
         allocator->frameCompleted(serial);
+        frameTimes->finished();
       };
       commandBuffer->addCompletedHandler(onCompleted);
+      impl.frameTimes->submitted();
       commandBuffer->commit();
       committed = true;
     }
