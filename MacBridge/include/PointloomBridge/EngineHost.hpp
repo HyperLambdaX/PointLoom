@@ -69,6 +69,8 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
 
   /// Frame rate of the last second of continuous drawing (bridge-side timing).
   FrameStats frameStats() const noexcept;
+  /// Frames submitted to the GPU that have not completed yet (bridge-side).
+  uint32_t framesInFlight() const noexcept;
 
   // Diagnostics for tests.
   /// The camera of the next frame as plain numbers, for tests that check that

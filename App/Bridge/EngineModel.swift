@@ -11,6 +11,10 @@ import QuartzCore
 protocol ViewportRedrawing: AnyObject {
     func setNeedsRedraw()
     func setContinuousRedraw(_ continuous: Bool)
+    /// Draws a pending redraw now instead of at the next screen refresh, when
+    /// the view can (ADR-023). Returns whether it drew.
+    @discardableResult
+    func drawPendingFrameNow() -> Bool
 }
 
 /// One row of the file list, converted from the core's FileRow once per
@@ -117,6 +121,8 @@ final class EngineModel {
     @ObservationIgnored private var relay: Unmanaged<EngineEventRelay>?
     @ObservationIgnored private var deadlineTimer: DispatchSourceTimer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// The file on screen (HudInfo::displayed); a change is a file switch.
+    @ObservationIgnored private var displayedFile: UInt64 = 0
     @ObservationIgnored weak var viewport: ViewportRedrawing?
 
     /// True while a deadline timer is armed (for tests).
@@ -288,6 +294,14 @@ final class EngineModel {
     private static let eventCallback: pointloom.EventCallback = { context, kind in
         guard let context else { return }
         let relay = Unmanaged<EngineEventRelay>.fromOpaque(context).takeUnretainedValue()
+        // A redraw request raised by a call on the main thread is marked at
+        // once, so a file switch's first frame can be drawn when the call
+        // returns (ADR-023). Only the flag is set here: the engine is still
+        // inside that call.
+        if kind == .NeedsRedraw && Thread.isMainThread {
+            MainActor.assumeIsolated { relay.model?.viewport?.setNeedsRedraw() }
+            return
+        }
         let rawKind = kind.rawValue
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
@@ -314,10 +328,17 @@ final class EngineModel {
     }
 
     private func afterEngineCall() {
+        let displayedBefore = displayedFile
         refreshSnapshot()
         scheduleDeadline()
-        if let engine {
-            viewport?.setContinuousRedraw(engine.wantsContinuousRedraw())
+        guard let engine else { return }
+        viewport?.setContinuousRedraw(engine.wantsContinuousRedraw())
+        // A file switch draws its first frame now, ahead of SwiftUI's update
+        // of the window, unless two or more frames are on the GPU (with one,
+        // one of the layer's three drawables is free, so acquiring it does
+        // not block); other redraws wait for the display link (ADR-023).
+        if displayedFile != 0 && displayedFile != displayedBefore && engine.framesInFlight() <= 1 {
+            viewport?.drawPendingFrameNow()
         }
     }
 
@@ -353,6 +374,7 @@ final class EngineModel {
     /// it changed (Observation notifies on every assignment).
     private func updateNarrowStates() {
         let s = snapshot
+        displayedFile = s.hud.displayed
         if selectedFile != s.hud.selected { selectedFile = s.hud.selected }
         let list = ListState(hasWorkspace: s.workspaceKind != .None, totalFiles: s.totalFiles,
                              matchingFiles: s.matchingFiles, scanning: s.scanning)
