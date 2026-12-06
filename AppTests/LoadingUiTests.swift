@@ -96,6 +96,11 @@ final class LoadingUiTests: XCTestCase {
         frames.framesPerSecond = 59.94
         frames.gpuMs = 6.27
         XCTAssertEqual(PerfOverlay.lines(model.snapshot, frames: frames).first, "59.9 fps · GPU 6.3 ms")
+        // A short burst has no rate (FrameTimes): no fps figure.
+        var burst = pointloom.mac.FrameStats()
+        burst.frames = 2
+        burst.gpuMs = 140
+        XCTAssertEqual(PerfOverlay.lines(model.snapshot, frames: burst).first, "Idle · GPU 140 ms")
     }
 
     func testTheProgressRingShowsTheDecodedPercentage() {

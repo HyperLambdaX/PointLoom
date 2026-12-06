@@ -201,10 +201,13 @@ final class EngineModel {
         afterEngineCall()
     }
 
-    /// Overlay mode's display toggle of a row (SPEC 8.8).
-    func setVisible(_ id: UInt64, _ visible: Bool) {
+    /// Overlay mode's display toggle of a row (SPEC 8.8). Returns whether the
+    /// cloud is visible afterwards: a refused toggle leaves it as it was.
+    @discardableResult
+    func setVisible(_ id: UInt64, _ visible: Bool) -> Bool {
         engine?.setVisible(id, visible)
         afterEngineCall()
+        return rows.first { $0.id == id }?.visible ?? false
     }
 
     /// Single or Overlay (the toolbar's control); O toggles through the core.
