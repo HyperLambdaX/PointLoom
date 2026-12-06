@@ -2,7 +2,9 @@ import PointloomBridge
 import SwiftUI
 
 /// Viewport HUD (SPEC 9.4). Formats the core's structured HudInfo into text
-/// (SPEC 3.2: the core never produces sentences).
+/// (SPEC 3.2: the core never produces sentences). The file name and status
+/// at the top-left are HudInfoPanel, laid out with the performance panel
+/// (HudTopRow).
 struct HudView: View {
     /// The model, not its snapshot: a view stores only Swift values or
     /// references, never the C++ snapshot itself (SwiftUI compares stored view
@@ -19,10 +21,6 @@ struct HudView: View {
         ZStack {
             if snapshot.hudVisible {
                 VStack {
-                    HStack(alignment: .top) {
-                        infoPanel
-                        Spacer()
-                    }
                     Spacer()
                     HStack(alignment: .bottom) {
                         if snapshot.hasData {
@@ -63,30 +61,6 @@ struct HudView: View {
         .onAppear { showHints() }
     }
 
-    @ViewBuilder
-    private var infoPanel: some View {
-        let hud = snapshot.hud
-        let name = hud.displayed != 0 ? String(hud.displayedName) : String(hud.selectedName)
-        let lines = Formatting.hudLines(snapshot)
-        if !name.isEmpty || !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                if !name.isEmpty {
-                    Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
-                }
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    Text(line)
-                        .font(.callout)
-                        .monospacedDigit()
-                        .foregroundStyle(index == 0 && snapshot.hasData ? .primary : .secondary)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-            .frame(maxWidth: 520, alignment: .leading)
-        }
-    }
-
     private func showToast(serial: UInt64) {
         guard let text = Formatting.toast(snapshot.hud.toast.kind, hud: snapshot.hud) else { return }
         toastSerial = serial
@@ -106,6 +80,88 @@ struct HudView: View {
             try? await Task.sleep(for: .seconds(3))
             if hintGeneration == generation { withAnimation(.easeIn(duration: 0.4)) { hintsVisible = false } }
         }
+    }
+}
+
+/// The HUD's top-left panel: the file name, then counts and size, then the
+/// status (loading, failure, subset, ...). Hidden with the HUD (H).
+struct HudInfoPanel: View {
+    let model: EngineModel
+
+    var body: some View {
+        let snapshot = model.snapshot
+        let hud = snapshot.hud
+        let name = hud.displayed != 0 ? String(hud.displayedName) : String(hud.selectedName)
+        let lines = Formatting.hudLines(snapshot)
+        if snapshot.hudVisible && (!name.isEmpty || !lines.isEmpty) {
+            VStack(alignment: .leading, spacing: 2) {
+                if !name.isEmpty {
+                    Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
+                }
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    Text(line)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(index == 0 && snapshot.hasData ? .primary : .secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: 520, alignment: .leading)
+        }
+    }
+}
+
+/// The top of the viewport: the HUD's panel at the top-left and the
+/// performance panel at the top-right; when the two do not fit side by side
+/// (a narrow window, the Inspector open), the performance panel goes under
+/// the HUD's, still at the right, so neither covers the other.
+struct HudTopRow: Layout {
+    var spacing: CGFloat = 8
+
+    struct Arrangement: Equatable {
+        var leading: CGRect
+        var trailing: CGRect
+        var size: CGSize
+    }
+
+    /// Where the panels go within `width`, given the sizes they take there.
+    /// An empty leading panel (the HUD hidden) leaves the top to the trailing one.
+    static func arrange(leading: CGSize, trailing: CGSize, width: CGFloat, spacing: CGFloat) -> Arrangement {
+        let hasLeading = leading.width > 0 && leading.height > 0
+        let sideBySide = !hasLeading || leading.width + spacing + trailing.width <= width
+        let trailingY = sideBySide ? 0 : leading.height + spacing
+        return Arrangement(
+            leading: CGRect(origin: .zero, size: leading),
+            trailing: CGRect(x: width - trailing.width, y: trailingY, width: trailing.width, height: trailing.height),
+            size: CGSize(width: width, height: max(leading.height, trailingY + trailing.height)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // Never taller than offered: text wrapped at a minimum-size proposal
+        // must not ask for more room than the viewport has.
+        let size = measure(proposal.width, subviews).size
+        return CGSize(width: size.width, height: min(size.height, proposal.height ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let a = measure(bounds.width, subviews)
+        for (index, rect) in [a.leading, a.trailing].enumerated() where index < subviews.count {
+            subviews[index].place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                                  proposal: ProposedViewSize(width: rect.width, height: rect.height))
+        }
+    }
+
+    private func measure(_ proposedWidth: CGFloat?, _ subviews: Subviews) -> Arrangement {
+        let natural = (0..<2).map { $0 < subviews.count ? subviews[$0].sizeThatFits(.unspecified) : .zero }
+        let width = proposedWidth ?? (natural[0].width + spacing + natural[1].width)
+        // Each panel at its natural width, at most the row's; its height at that width.
+        let fitted = (0..<2).map { index -> CGSize in
+            guard index < subviews.count else { return .zero }
+            return subviews[index].sizeThatFits(ProposedViewSize(width: min(natural[index].width, width), height: nil))
+        }
+        return Self.arrange(leading: fitted[0], trailing: fitted[1], width: width, spacing: spacing)
     }
 }
 

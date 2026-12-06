@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import PointloomBridge
+import SwiftUI
 import XCTest
 
 /// App-side M4 checks: the Inspector, the performance panel and the HUD lines
@@ -9,8 +10,11 @@ import XCTest
 @MainActor
 final class LoadingUiTests: XCTestCase {
     private var folders: [URL] = []
+    private var windows: [NSWindow] = []
 
     override func tearDown() {
+        windows.forEach { $0.close() }
+        windows.removeAll()
         folders.forEach { try? FileManager.default.removeItem(at: $0) }
         folders.removeAll()
         super.tearDown()
@@ -94,6 +98,58 @@ final class LoadingUiTests: XCTestCase {
         XCTAssertEqual(PerfOverlay.lines(model.snapshot, frames: frames).first, "59.9 fps · GPU 6.3 ms")
     }
 
+    func testTheProgressRingShowsTheDecodedPercentage() {
+        XCTAssertEqual(LoadProgressView.percentText(0), "0%")
+        XCTAssertEqual(LoadProgressView.percentText(0.891), "89%")
+        XCTAssertEqual(LoadProgressView.percentText(0.996), "99%", "100% only once the decode is done")
+        XCTAssertEqual(LoadProgressView.percentText(1), "100%")
+        XCTAssertEqual(LoadProgressView.percentText(1.5), "100%")
+    }
+
+    func testThePerformancePanelGoesUnderTheHudOnlyWhenTheyDoNotFit() {
+        let hud = CGSize(width: 300, height: 60), perf = CGSize(width: 250, height: 90)
+        var a = HudTopRow.arrange(leading: hud, trailing: perf, width: 800, spacing: 8)
+        XCTAssertEqual(a.trailing, CGRect(x: 550, y: 0, width: 250, height: 90), "side by side, at the top-right")
+        XCTAssertEqual(a.size.height, 90)
+        a = HudTopRow.arrange(leading: hud, trailing: perf, width: 500, spacing: 8)
+        XCTAssertEqual(a.trailing, CGRect(x: 250, y: 68, width: 250, height: 90), "under the HUD, still at the right")
+        XCTAssertEqual(a.size.height, 158)
+        a = HudTopRow.arrange(leading: .zero, trailing: perf, width: 500, spacing: 8)
+        XCTAssertEqual(a.trailing.minY, 0, "the HUD hidden (H): the panel keeps the top")
+    }
+
+    /// The real panels, with a failure (the longest HUD) and the performance
+    /// panel: in a viewport as narrow as with the sidebar and the Inspector
+    /// open, the panel must not cover the file name or the failure.
+    func testThePerformancePanelDoesNotCoverTheHud() throws {
+        let folder = try makeFolder()
+        try Self.binaryPCD(count: 300).write(to: folder.appendingPathComponent("a.pcd"))
+        var broken = Self.binaryPCD(count: 300)
+        broken.removeLast(600)
+        try broken.write(to: folder.appendingPathComponent("b_scan_with_a_rather_long_file_name.pcd"))
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        model.setViewport(widthPx: 1200, heightPx: 800, backingScale: 2)
+        XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
+        XCTAssertTrue(spin { model.snapshot.hasData && !model.snapshot.scanning && model.snapshot.hud.status == .Idle })
+        model.selectFile(model.rows[1].id, fitActive: false)
+        XCTAssertTrue(spin { model.snapshot.hud.status == .Failed })
+        model.perform(.TogglePerf)
+
+        for width in [560.0, 1400.0] {
+            let frames = PanelFrames()
+            show(TopRowProbe(model: model, frames: frames).frame(width: width, height: 400))
+            XCTAssertTrue(spin { frames.hud.width > 0 && frames.perf.width > 0 }, "width \(width)")
+            XCTAssertFalse(frames.hud.intersects(frames.perf), "width \(width): \(frames.hud) vs \(frames.perf)")
+            XCTAssertEqual(frames.perf.maxX, width, accuracy: 0.5, "at the right edge")
+            if width > 1000 {
+                XCTAssertEqual(frames.perf.minY, 0, accuracy: 0.5, "room for both: side by side")
+            } else {
+                XCTAssertGreaterThan(frames.perf.minY, frames.hud.maxY, "no room: under the HUD")
+            }
+        }
+    }
+
     /// A file switch changes the selection, not the rows or the menus: the
     /// List is not diffed and the main menu is not rebuilt for it.
     func testASwitchChangesTheSelectionButNotTheRowsOrTheMenus() throws {
@@ -129,6 +185,40 @@ final class LoadingUiTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private final class PanelFrames {
+        var hud = CGRect.zero
+        var perf = CGRect.zero
+    }
+
+    /// The viewport's top row as ContentView builds it, reporting where the panels went.
+    private struct TopRowProbe: View {
+        let model: EngineModel
+        let frames: PanelFrames
+
+        var body: some View {
+            VStack {
+                HudTopRow {
+                    HudInfoPanel(model: model)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames.hud = $0 }
+                    PerfOverlay(model: model)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames.perf = $0 }
+                }
+                .coordinateSpace(.named("row"))
+                Spacer()
+            }
+        }
+    }
+
+    private func show<V: View>(_ view: V) {
+        let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 400, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.setContentSize(window.contentView?.fittingSize ?? .zero)
+        window.orderFrontRegardless()
+        windows.append(window)
+    }
 
     private func spin(timeout: TimeInterval = 20, until condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
