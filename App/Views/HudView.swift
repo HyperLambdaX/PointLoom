@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Viewport HUD (SPEC 9.4). Formats the core's structured HudInfo into text
 /// (SPEC 3.2: the core never produces sentences). The file name and status
-/// at the top-left are HudInfoPanel, laid out with the performance panel
-/// (HudTopRow).
+/// at the top-left (HudInfoPanel) and the toast (HudToast) are laid out with
+/// the performance panel by HudTopRow.
 struct HudView: View {
     /// The model, not its snapshot: a view stores only Swift values or
     /// references, never the C++ snapshot itself (SwiftUI compares stored view
@@ -12,8 +12,6 @@ struct HudView: View {
     /// crashed that comparison in Xcode previews).
     let model: EngineModel
     private var snapshot: pointloom.UiSnapshot { model.snapshot }
-    @State private var toastText: String?
-    @State private var toastSerial: UInt64 = 0
     @State private var hintsVisible = true
     @State private var hintGeneration = 0
 
@@ -41,34 +39,12 @@ struct HudView: View {
                         }
                     }
                 }
-                if let toastText {
-                    VStack {
-                        Text(toastText)
-                            .font(.callout)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .transition(.opacity)
-                        Spacer()
-                    }
-                }
             }
         }
         .padding(12)
         .allowsHitTesting(false)
-        .onChange(of: snapshot.hud.toast.serial) { _, serial in showToast(serial: serial) }
         .onChange(of: snapshot.hud.selected) { _, _ in showHints() }
         .onAppear { showHints() }
-    }
-
-    private func showToast(serial: UInt64) {
-        guard let text = Formatting.toast(snapshot.hud.toast.kind, hud: snapshot.hud) else { return }
-        toastSerial = serial
-        withAnimation(.easeOut(duration: 0.15)) { toastText = text }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            if toastSerial == serial { withAnimation(.easeIn(duration: 0.3)) { toastText = nil } }
-        }
     }
 
     /// Key hints fade out after 3 seconds without switching files.
@@ -113,29 +89,90 @@ struct HudInfoPanel: View {
     }
 }
 
-/// The top of the viewport: the HUD's panel at the top-left and the
-/// performance panel at the top-right; when the two do not fit side by side
-/// (a narrow window, the Inspector open), the performance panel goes under
-/// the HUD's, still at the right, so neither covers the other.
+/// The short notice at the top-centre of the viewport (SPEC 9.4), faded out
+/// after 2 seconds; hidden with the HUD. HudTopRow moves it under the panels
+/// when it would cover them.
+struct HudToast: View {
+    let model: EngineModel
+    @State private var text: String?
+    @State private var serial: UInt64 = 0
+
+    var body: some View {
+        let snapshot = model.snapshot
+        ZStack {
+            if let text, snapshot.hudVisible {
+                Text(text)
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: snapshot.hud.toast.serial) { _, serial in show(serial: serial) }
+    }
+
+    private func show(serial: UInt64) {
+        let hud = model.snapshot.hud
+        guard let text = Formatting.toast(hud.toast.kind, hud: hud) else { return }
+        self.serial = serial
+        withAnimation(.easeOut(duration: 0.15)) { self.text = text }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if self.serial == serial { withAnimation(.easeIn(duration: 0.3)) { self.text = nil } }
+        }
+    }
+}
+
+/// Which part of the viewport's top row a view is (HudTopRow).
+enum HudTopRowSlot {
+    case info, toast, performance
+}
+
+private struct HudTopRowSlotKey: LayoutValueKey {
+    static let defaultValue = HudTopRowSlot.info
+}
+
+extension View {
+    func hudTopRowSlot(_ slot: HudTopRowSlot) -> some View {
+        layoutValue(key: HudTopRowSlotKey.self, value: slot)
+    }
+}
+
+/// The top of the viewport: the HUD's panel at the top-left, the performance
+/// panel at the top-right and the toast at the top-centre. When the panels do
+/// not fit side by side (a narrow window, the Inspector open), the
+/// performance panel goes under the HUD's, still at the right; the toast goes
+/// under whichever panel it would cover. Nothing covers anything else.
 struct HudTopRow: Layout {
     var spacing: CGFloat = 8
 
     struct Arrangement: Equatable {
-        var leading: CGRect
-        var trailing: CGRect
+        var info: CGRect
+        var toast: CGRect
+        var performance: CGRect
         var size: CGSize
     }
 
-    /// Where the panels go within `width`, given the sizes they take there.
-    /// An empty leading panel (the HUD hidden) leaves the top to the trailing one.
-    static func arrange(leading: CGSize, trailing: CGSize, width: CGFloat, spacing: CGFloat) -> Arrangement {
-        let hasLeading = leading.width > 0 && leading.height > 0
-        let sideBySide = !hasLeading || leading.width + spacing + trailing.width <= width
-        let trailingY = sideBySide ? 0 : leading.height + spacing
-        return Arrangement(
-            leading: CGRect(origin: .zero, size: leading),
-            trailing: CGRect(x: width - trailing.width, y: trailingY, width: trailing.width, height: trailing.height),
-            size: CGSize(width: width, height: max(leading.height, trailingY + trailing.height)))
+    /// Where the parts go within `width`, given the sizes they take there.
+    /// An empty part (the HUD hidden, no toast) takes no room.
+    static func arrange(info: CGSize, toast: CGSize = .zero, performance: CGSize, width: CGFloat,
+                        spacing: CGFloat) -> Arrangement {
+        let hasInfo = info.width > 0 && info.height > 0
+        let sideBySide = !hasInfo || info.width + spacing + performance.width <= width
+        let infoRect = CGRect(origin: .zero, size: info)
+        let performanceRect = CGRect(origin: CGPoint(x: width - performance.width, y: sideBySide ? 0 : info.height + spacing),
+                                     size: performance)
+        var toastRect = CGRect(origin: CGPoint(x: max(0, (width - toast.width) / 2), y: 0), size: toast)
+        if toast.width > 0 {
+            for panel in [infoRect, performanceRect].sorted(by: { $0.minY < $1.minY })
+            where panel.width > 0 && panel.height > 0 && toastRect.intersects(panel.insetBy(dx: -spacing, dy: -spacing)) {
+                toastRect.origin.y = panel.maxY + spacing
+            }
+        }
+        let height = [infoRect, toastRect, performanceRect].map(\.maxY).max() ?? 0
+        return Arrangement(info: infoRect, toast: toastRect, performance: performanceRect,
+                           size: CGSize(width: width, height: height))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -147,21 +184,29 @@ struct HudTopRow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let a = measure(bounds.width, subviews)
-        for (index, rect) in [a.leading, a.trailing].enumerated() where index < subviews.count {
-            subviews[index].place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
-                                  proposal: ProposedViewSize(width: rect.width, height: rect.height))
+        for subview in subviews {
+            let rect = switch subview[HudTopRowSlotKey.self] {
+            case .info: a.info
+            case .toast: a.toast
+            case .performance: a.performance
+            }
+            subview.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                          proposal: ProposedViewSize(width: rect.width, height: rect.height))
         }
     }
 
     private func measure(_ proposedWidth: CGFloat?, _ subviews: Subviews) -> Arrangement {
-        let natural = (0..<2).map { $0 < subviews.count ? subviews[$0].sizeThatFits(.unspecified) : .zero }
-        let width = proposedWidth ?? (natural[0].width + spacing + natural[1].width)
-        // Each panel at its natural width, at most the row's; its height at that width.
-        let fitted = (0..<2).map { index -> CGSize in
-            guard index < subviews.count else { return .zero }
-            return subviews[index].sizeThatFits(ProposedViewSize(width: min(natural[index].width, width), height: nil))
+        func natural(_ slot: HudTopRowSlot) -> CGSize {
+            subviews.first { $0[HudTopRowSlotKey.self] == slot }?.sizeThatFits(.unspecified) ?? .zero
         }
-        return Self.arrange(leading: fitted[0], trailing: fitted[1], width: width, spacing: spacing)
+        let width = proposedWidth ?? (natural(.info).width + spacing + natural(.performance).width)
+        // Each part at its natural width, at most the row's; its height at that width.
+        func fitted(_ slot: HudTopRowSlot) -> CGSize {
+            guard let subview = subviews.first(where: { $0[HudTopRowSlotKey.self] == slot }) else { return .zero }
+            return subview.sizeThatFits(ProposedViewSize(width: min(subview.sizeThatFits(.unspecified).width, width), height: nil))
+        }
+        return Self.arrange(info: fitted(.info), toast: fitted(.toast), performance: fitted(.performance),
+                            width: width, spacing: spacing)
     }
 }
 

@@ -52,7 +52,8 @@ struct ContentView: View {
             .overlay(alignment: .topLeading) {
                 HudTopRow {
                     HudInfoPanel(model: model)
-                    if model.contentState.perfVisible { PerfOverlay(model: model) }
+                    HudToast(model: model).hudTopRowSlot(.toast)
+                    if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
                 }
                 .padding(12)
                 .allowsHitTesting(false)

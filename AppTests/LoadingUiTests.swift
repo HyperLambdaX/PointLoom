@@ -108,20 +108,33 @@ final class LoadingUiTests: XCTestCase {
 
     func testThePerformancePanelGoesUnderTheHudOnlyWhenTheyDoNotFit() {
         let hud = CGSize(width: 300, height: 60), perf = CGSize(width: 250, height: 90)
-        var a = HudTopRow.arrange(leading: hud, trailing: perf, width: 800, spacing: 8)
-        XCTAssertEqual(a.trailing, CGRect(x: 550, y: 0, width: 250, height: 90), "side by side, at the top-right")
+        var a = HudTopRow.arrange(info: hud, performance: perf, width: 800, spacing: 8)
+        XCTAssertEqual(a.performance, CGRect(x: 550, y: 0, width: 250, height: 90), "side by side, at the top-right")
         XCTAssertEqual(a.size.height, 90)
-        a = HudTopRow.arrange(leading: hud, trailing: perf, width: 500, spacing: 8)
-        XCTAssertEqual(a.trailing, CGRect(x: 250, y: 68, width: 250, height: 90), "under the HUD, still at the right")
+        a = HudTopRow.arrange(info: hud, performance: perf, width: 500, spacing: 8)
+        XCTAssertEqual(a.performance, CGRect(x: 250, y: 68, width: 250, height: 90), "under the HUD, still at the right")
         XCTAssertEqual(a.size.height, 158)
-        a = HudTopRow.arrange(leading: .zero, trailing: perf, width: 500, spacing: 8)
-        XCTAssertEqual(a.trailing.minY, 0, "the HUD hidden (H): the panel keeps the top")
+        a = HudTopRow.arrange(info: .zero, performance: perf, width: 500, spacing: 8)
+        XCTAssertEqual(a.performance.minY, 0, "the HUD hidden (H): the panel keeps the top")
     }
 
-    /// The real panels, with a failure (the longest HUD) and the performance
-    /// panel: in a viewport as narrow as with the sidebar and the Inspector
-    /// open, the panel must not cover the file name or the failure.
-    func testThePerformancePanelDoesNotCoverTheHud() throws {
+    func testTheToastGoesUnderThePanelsItWouldCover() {
+        let hud = CGSize(width: 300, height: 60), perf = CGSize(width: 250, height: 90), toast = CGSize(width: 120, height: 24)
+        var a = HudTopRow.arrange(info: hud, toast: toast, performance: perf, width: 800, spacing: 8)
+        XCTAssertEqual(a.toast, CGRect(x: 340, y: 0, width: 120, height: 24), "room between the panels: top-centre")
+        a = HudTopRow.arrange(info: hud, toast: toast, performance: .zero, width: 400, spacing: 8)
+        XCTAssertEqual(a.toast, CGRect(x: 140, y: 68, width: 120, height: 24), "under the HUD")
+        a = HudTopRow.arrange(info: hud, toast: toast, performance: perf, width: 500, spacing: 8)
+        XCTAssertEqual(a.toast, CGRect(x: 190, y: 166, width: 120, height: 24), "under the HUD and the panel below it")
+        XCTAssertEqual(a.size.height, 190)
+        a = HudTopRow.arrange(info: .zero, toast: toast, performance: .zero, width: 400, spacing: 8)
+        XCTAssertEqual(a.toast.minY, 0)
+    }
+
+    /// The real panels, with a failure (the longest HUD), the performance
+    /// panel and a toast: in a viewport as narrow as with the sidebar and the
+    /// Inspector open, nothing covers the file name, the failure or the toast.
+    func testThePerformancePanelAndTheToastDoNotCoverTheHud() throws {
         let folder = try makeFolder()
         try Self.binaryPCD(count: 300).write(to: folder.appendingPathComponent("a.pcd"))
         var broken = Self.binaryPCD(count: 300)
@@ -147,6 +160,11 @@ final class LoadingUiTests: XCTestCase {
             } else {
                 XCTAssertGreaterThan(frames.perf.minY, frames.hud.maxY, "no room: under the HUD")
             }
+            model.perform(.ColorIntensity)  // "This file has no intensity"
+            XCTAssertTrue(spin { frames.toast.width > 0 }, "width \(width): the toast")
+            XCTAssertFalse(frames.toast.intersects(frames.hud), "width \(width): \(frames.toast) vs \(frames.hud)")
+            XCTAssertFalse(frames.toast.intersects(frames.perf), "width \(width): \(frames.toast) vs \(frames.perf)")
+            XCTAssertEqual(frames.toast.midX, width / 2, accuracy: 0.5, "centred")
         }
     }
 
@@ -189,6 +207,7 @@ final class LoadingUiTests: XCTestCase {
     private final class PanelFrames {
         var hud = CGRect.zero
         var perf = CGRect.zero
+        var toast = CGRect.zero
     }
 
     /// The viewport's top row as ContentView builds it, reporting where the panels went.
@@ -201,8 +220,12 @@ final class LoadingUiTests: XCTestCase {
                 HudTopRow {
                     HudInfoPanel(model: model)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames.hud = $0 }
+                    HudToast(model: model)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames.toast = $0 }
+                        .hudTopRowSlot(.toast)
                     PerfOverlay(model: model)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { frames.perf = $0 }
+                        .hudTopRowSlot(.performance)
                 }
                 .coordinateSpace(.named("row"))
                 Spacer()
