@@ -41,22 +41,21 @@ struct ContentView: View {
                     LoadProgressOverlay(model: model)
                 }
                 HudView(model: model)
-                if state.perfVisible {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            PerfOverlay(model: model)
-                        }
-                        Spacer()
-                    }
-                    .padding(12)
-                }
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: 3)
                         .padding(6)
                         .allowsHitTesting(false)
                 }
+            }
+            // An overlay, so the panels' text never sizes the window.
+            .overlay(alignment: .topLeading) {
+                HudTopRow {
+                    HudInfoPanel(model: model)
+                    if model.contentState.perfVisible { PerfOverlay(model: model) }
+                }
+                .padding(12)
+                .allowsHitTesting(false)
             }
         }
         .inspector(isPresented: inspectorShown) {
@@ -109,36 +108,6 @@ struct FailureHint: View {
 
     var body: some View {
         CenteredHint(text: Formatting.hudLines(model.snapshot).first ?? "")
-    }
-}
-
-/// The progress ring with the decoded fraction from the snapshot.
-struct LoadProgressOverlay: View {
-    let model: EngineModel
-
-    var body: some View {
-        LoadProgressView(fraction: model.snapshot.hud.loadProgress)
-    }
-}
-
-/// A load that has taken more than 300 ms (SPEC 8.4): a small ring in the
-/// middle of the viewport, filled as the file is decoded when that is known.
-struct LoadProgressView: View {
-    let fraction: Float
-
-    var body: some View {
-        Group {
-            if fraction >= 0 {
-                ProgressView(value: Double(fraction))
-            } else {
-                ProgressView()
-            }
-        }
-        .progressViewStyle(.circular)
-        .controlSize(.small)
-        .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .allowsHitTesting(false)
     }
 }
 
