@@ -10,3 +10,11 @@ target_link_libraries(PointloomMacBridge PUBLIC PointloomMetal PointloomCore)
 pointloom_target_defaults(PointloomMacBridge)
 # __bridge casts are C-style casts by definition.
 target_compile_options(PointloomMacBridge PRIVATE -fobjc-arc -Wno-old-style-cast)
+
+if(POINTLOOM_BUILD_TESTS)
+  add_executable(PointloomMacBridgeTests tests/test_frame_times.cpp)
+  target_link_libraries(PointloomMacBridgeTests PRIVATE PointloomCore PointloomCatch2)
+  target_include_directories(PointloomMacBridgeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  pointloom_target_defaults(PointloomMacBridgeTests)
+  add_test(NAME bridge_tests COMMAND PointloomMacBridgeTests --order rand --warn NoAssertions)
+endif()

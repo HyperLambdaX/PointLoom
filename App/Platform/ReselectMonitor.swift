@@ -54,8 +54,9 @@ final class ReselectMonitor {
 }
 
 /// Placed in each row of the file list so ReselectMonitor knows which
-/// NSTableView SwiftUI uses for the list (SwiftUI does not expose it). It takes
-/// no clicks and is not an accessibility element.
+/// NSTableView SwiftUI uses for the list (SwiftUI does not expose it), and so
+/// the table's type-select can be turned off. It takes no clicks and is not an
+/// accessibility element.
 struct FileListAnchor: NSViewRepresentable {
     let monitor: ReselectMonitor
 
@@ -80,7 +81,12 @@ struct FileListAnchor: NSViewRepresentable {
             guard window != nil else { return }
             var view = superview
             while let current = view, !(current is NSTableView) { view = current.superview }
-            if let table = view as? NSTableView { monitor?.table = table }
+            guard let table = view as? NSTableView else { return }
+            monitor?.table = table
+            // Letters in the focused list are shortcuts (SPEC 8.5, 9.4): the
+            // table's type-select would also act on them (F selecting a file
+            // starting with "f"), even though the KeyboardRouter swallows the key.
+            table.allowsTypeSelect = false
         }
     }
 }

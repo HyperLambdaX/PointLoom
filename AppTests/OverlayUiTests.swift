@@ -66,6 +66,35 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertTrue(spin { self.checkboxIfAny(row: 0, in: table) == nil })
     }
 
+    func testARefusedCheckboxOrRowClickShowsWhatTheCoreKept() throws {
+        // A memory budget (12 % of 48 MiB: a 4 MiB read chunk and a little more)
+        // that holds a, but not a and b together: b is refused, not loaded as a
+        // subset (SPEC 8.8).
+        let model = try openFolder(["a.pcd": 3, "b.pcd": 200_000], physicalMemory: 48 << 20)
+        defer { model.shutdown() }
+        model.setOverlayMode(true)
+        let (table, reselect) = try showSidebar(model)
+        defer { reselect.uninstall() }
+        XCTAssertTrue(spin { table.selectedRow == 0 })
+        let a = model.rows[0].id
+
+        // b's checkbox: refused, and it stays unchecked.
+        click(try checkbox(row: 1, in: table))
+        XCTAssertEqual(model.snapshot.hud.toast.kind, .NotEnoughMemory)
+        XCTAssertFalse(model.rows[1].visible)
+        XCTAssertEqual(try checkbox(row: 1, in: table).state, .off)
+        XCTAssertEqual(try checkbox(row: 1, in: table).accessibilityValue() as? Int, 0)
+
+        // A click on b's row: refused, and the list selects a again.
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        XCTAssertTrue(spin { model.snapshot.hud.toast.kind == .NotEnoughMemory && table.selectedRow == 0 })
+        XCTAssertEqual(model.selectedFile, a)
+        _ = spin(timeout: 0.3) { false }  // and stays so
+        XCTAssertEqual(table.selectedRow, 0)
+        XCTAssertEqual(model.selectedFile, a)
+        XCTAssertEqual(checkboxStates(table), ["a.pcd on", "b.pcd off"])
+    }
+
     func testVisibleCloudsThatDoNotMatchTheSearchArePinnedUnderVisible() throws {
         let model = try openFolder(["a.pcd": 3, "b.pcd": 5, "c.pcd": 7])
         defer { model.shutdown() }
@@ -147,12 +176,12 @@ final class OverlayUiTests: XCTestCase {
     }
 
     /// Opens a new folder with binary PCD files of the given point counts.
-    private func openFolder(_ files: [String: Int]) throws -> EngineModel {
+    private func openFolder(_ files: [String: Int], physicalMemory: UInt64 = 16 << 30) throws -> EngineModel {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pointloom-overlay-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folders.append(folder)
         for (name, count) in files { try binaryPCD(count: count).write(to: folder.appendingPathComponent(name)) }
-        let model = EngineModel(physicalMemory: 16 << 30)
+        let model = EngineModel(physicalMemory: physicalMemory)
         model.setViewport(widthPx: 1200, heightPx: 800, backingScale: 2)
         XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
         XCTAssertTrue(spin {

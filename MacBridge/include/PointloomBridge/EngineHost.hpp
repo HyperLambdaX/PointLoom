@@ -29,8 +29,8 @@ namespace pointloom::mac {
 
 /// Frame rate of the viewport while it draws continuously (performance panel).
 struct FrameStats {
-  double framesPerSecond = 0.0;  // 0 when idle
-  double frameIntervalMs = 0.0;  // mean time between completed frames
+  double framesPerSecond = 0.0;  // 0 when idle or the run is too short for a rate
+  double frameIntervalMs = 0.0;  // mean time between completed frames (0 likewise)
   double gpuMs = 0.0;            // mean GPU time per frame
   uint32_t frames = 0;           // frames the numbers cover
 };

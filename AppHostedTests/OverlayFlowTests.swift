@@ -23,7 +23,8 @@ final class OverlayFlowTests: XCTestCase {
         let view = try XCTUnwrap(Self.metalView(in: window))
         let table = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? NSTableView }.first })
 
-        // "a_wire" (a line) over "b_raw" (the scan around it), "c_tower" elsewhere.
+        // "a_wire" (a line) over "b_raw" (the scan around it), "c_tower" and
+        // "f_far" elsewhere ("f_far" is what the list's type-select would pick for F).
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pointloom-overlay-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         self.folder = folder
@@ -31,11 +32,12 @@ final class OverlayFlowTests: XCTestCase {
         try Self.gridPCD(x: base.x + 20, y: base.y, columns: 40, rows: 1, z: 30).write(to: folder.appendingPathComponent("a_wire.pcd"))
         try Self.gridPCD(x: base.x, y: base.y, columns: 80, rows: 40, z: 0).write(to: folder.appendingPathComponent("b_raw.pcd"))
         try Self.gridPCD(x: base.x + 5000, y: base.y, columns: 10, rows: 10, z: 0).write(to: folder.appendingPathComponent("c_tower.pcd"))
+        try Self.gridPCD(x: base.x + 9000, y: base.y, columns: 10, rows: 10, z: 0).write(to: folder.appendingPathComponent("f_far.pcd"))
         let opened: pointloom.OpenResult = .Opened
         XCTAssertEqual(model.openFolder(path: folder.path), opened)
         XCTAssertTrue(spin {
             !model.snapshot.scanning && model.snapshot.hasData && model.snapshot.hud.status == .Idle
-                && String(model.snapshot.hud.displayedName) == "a_wire.pcd" && table.numberOfRows == 3
+                && String(model.snapshot.hud.displayedName) == "a_wire.pcd" && table.numberOfRows == 4
         })
         defer {
             model.setQuery("")
@@ -54,9 +56,15 @@ final class OverlayFlowTests: XCTestCase {
         XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
         XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
 
-        // F frames the wire; rotating goes round it.
-        XCTAssertTrue(window.makeFirstResponder(view))
+        // A click on the wire's row, then F with the list focused: F frames the
+        // wire (rotating goes round it); the list's type-select does not pick f_far.
+        click(try XCTUnwrap(table.rowView(atRow: 0, makeIfNecessary: false)))
+        XCTAssertTrue(window.makeFirstResponder(table))
         press("f", keyCode: 3, in: window)
+        _ = spin(timeout: 0.5) { false }  // the List reports a selection change a few run-loop turns later
+        XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
+        XCTAssertEqual(model.rows.filter(\.visible).map(\.name), ["a_wire.pcd", "b_raw.pcd"])
+        XCTAssertEqual(table.selectedRow, 0)
         XCTAssertEqual(model.snapshot.hud.pivotSource, .ActiveCenter)
         XCTAssertEqual(model.snapshot.hud.pivotWorld.z, 30, accuracy: 1e-6)  // the wire's height
         let framed = model.cameraDigest()

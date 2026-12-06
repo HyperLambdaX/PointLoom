@@ -10,6 +10,11 @@ struct SidebarView: View {
     let searchFocus: SearchFocus
     @State private var query = ""
     @FocusState private var listFocused: Bool
+    /// A row the core refused to make active (overlay mode: the cloud does not
+    /// fit, SPEC 8.8), read as the selection for one update. The List keeps
+    /// showing a clicked row selected until the selection it reads changes, so
+    /// it reads that row and then the active one again.
+    @State private var refusedRow: UInt64?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -61,6 +66,9 @@ struct SidebarView: View {
                 .onChange(of: model.selectedFile) { _, id in
                     if id != 0 { proxy.scrollTo(id) }
                 }
+                .onChange(of: refusedRow) { _, id in
+                    if id != nil { refusedRow = nil }
+                }
                 .onAppear {
                     // After the first layout, so the row exists to scroll to.
                     let id = model.selectedFile
@@ -85,13 +93,16 @@ struct SidebarView: View {
     private var selection: Binding<UInt64?> {
         Binding(
             get: {
+                if let refusedRow { return refusedRow }
                 let id = model.selectedFile
                 return id == 0 ? nil : id
             },
             set: { id in
                 // Only changes arrive here. A click on the row that is already
                 // selected is not reported by the List; ReselectMonitor handles it.
-                if let id, id != model.selectedFile { model.selectFile(id, fitActive: false) }
+                guard let id, id != model.selectedFile else { return }
+                model.selectFile(id, fitActive: false)
+                if model.selectedFile != id { refusedRow = id }
             })
     }
 
@@ -161,7 +172,8 @@ struct VisibilityToggle: NSViewRepresentable {
     let visible: Bool
     let name: String
     let color: UInt32  // 0xRRGGBB
-    let onChange: (Bool) -> Void
+    /// Asks for the new state; returns the state the cloud has afterwards.
+    let onChange: (Bool) -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -188,9 +200,18 @@ struct VisibilityToggle: NSViewRepresentable {
 
     final class Coordinator: NSObject {
         var visible = false
-        var onChange: (Bool) -> Void = { _ in }
+        var onChange: (Bool) -> Bool = { $0 }
 
-        @objc func clicked(_ sender: NSButton) { onChange(!visible) }
+        /// The click has toggled the button already; it shows what the core
+        /// decided. Refused (the cloud does not fit, SPEC 8.8), the row does
+        /// not change, so SwiftUI would not update the button.
+        @objc func clicked(_ sender: NSButton) {
+            visible = onChange(!visible)
+            sender.state = visible ? .on : .off
+            sender.toolTip = visible ? "Hide" : "Show"
+            sender.setAccessibilityValue(visible ? 1 : 0)
+            sender.needsDisplay = true
+        }
     }
 
     /// A rounded square filled with the cloud's colour and a check mark when

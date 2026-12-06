@@ -28,7 +28,7 @@ struct PerfOverlay: View {
     static func lines(_ s: pointloom.UiSnapshot, frames: pointloom.mac.FrameStats) -> [String] {
         let p = s.perf
         var lines: [String] = []
-        if frames.frames >= 2 {
+        if frames.framesPerSecond > 0 {
             lines.append("\(frames.framesPerSecond.formatted(.number.precision(.fractionLength(1)))) fps · "
                          + "GPU \(ms(frames.gpuMs))")
         } else {
