@@ -19,7 +19,9 @@ final class KeyboardRouter {
     func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            MainActor.assumeIsolated { self?.route(event) ?? event }
+            // Not `self?.route(event) ?? event`: a swallowed key (nil) would
+            // come back as the event and still reach the focused view.
+            MainActor.assumeIsolated { self.map { $0.route(event) } ?? event }
         }
     }
 

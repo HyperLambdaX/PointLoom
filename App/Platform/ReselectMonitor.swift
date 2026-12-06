@@ -83,9 +83,9 @@ struct FileListAnchor: NSViewRepresentable {
             while let current = view, !(current is NSTableView) { view = current.superview }
             guard let table = view as? NSTableView else { return }
             monitor?.table = table
-            // Letters in the focused list are shortcuts (SPEC 8.5, 9.4): the
-            // table's type-select would also act on them (F selecting a file
-            // starting with "f"), even though the KeyboardRouter swallows the key.
+            // Letters in the focused list are shortcuts (SPEC 8.5, 9.4) or
+            // nothing: the table's type-select must not pick a file with them
+            // (F selecting a file starting with "f").
             table.allowsTypeSelect = false
         }
     }
