@@ -24,7 +24,7 @@ final class OverlayUiTests: XCTestCase {
         super.tearDown()
     }
 
-    func testTheEyeShowsAndHidesACloudWithoutSelectingItsRow() throws {
+    func testTheCheckboxShowsAndHidesACloudWithoutSelectingItsRow() throws {
         let model = try openFolder(["a.pcd": 3, "b.pcd": 5, "c.pcd": 7])
         defer { model.shutdown() }
         model.setOverlayMode(true)
@@ -35,35 +35,35 @@ final class OverlayUiTests: XCTestCase {
         let a = model.rows[0].id
         let b = model.rows[1].id
 
-        // b's eye: b is drawn too; a stays active and its row selected.
-        // A click on the selected row's eye is not a click on the row (no reselect).
-        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseDown(on: try eye(row: 0, in: table))))
-        click(try eye(row: 1, in: table))
+        // b's checkbox: b is drawn too; a stays active and its row selected.
+        // A click on the selected row's checkbox is not a click on the row (no reselect).
+        XCTAssertFalse(reselect.isClickOnSelectedRow(mouseDown(on: try checkbox(row: 0, in: table))))
+        click(try checkbox(row: 1, in: table))
         XCTAssertTrue(spin { model.rows[1].visible && model.snapshot.hud.requested == 0 && model.rows[1].state != .Loading })
         XCTAssertEqual(model.selectedFile, a)
         XCTAssertEqual(table.selectedRow, 0)
         XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
         XCTAssertTrue(Formatting.hudLines(model.snapshot).contains("Alignment not verified"))
 
-        // The active row's eye hides it: b, the nearest visible one, becomes active.
-        click(try eye(row: 0, in: table))
+        // The active row's checkbox hides it: b, the nearest visible one, becomes active.
+        click(try checkbox(row: 0, in: table))
         XCTAssertTrue(spin { model.selectedFile == b && table.selectedRow == 1 })
         XCTAssertFalse(model.rows[0].visible)
         XCTAssertFalse(model.snapshot.hud.alignmentNotVerified)
 
         // The last one off: nothing is visible, nothing selected.
-        click(try eye(row: 1, in: table))
+        click(try checkbox(row: 1, in: table))
         XCTAssertTrue(spin { model.selectedFile == 0 })
         XCTAssertEqual(model.snapshot.hud.status, .NoVisibleClouds)
         XCTAssertEqual(Formatting.hudLines(model.snapshot), ["No visible clouds"])
 
         // Turned on with nothing visible, a cloud becomes the active one.
-        click(try eye(row: 2, in: table))
+        click(try checkbox(row: 2, in: table))
         XCTAssertTrue(spin { model.selectedFile == model.rows[2].id && table.selectedRow == 2 })
 
-        // Single mode has no eyes.
+        // Single mode has no checkboxes.
         model.setOverlayMode(false)
-        XCTAssertTrue(spin { self.eyeIfAny(row: 0, in: table) == nil })
+        XCTAssertTrue(spin { self.checkboxIfAny(row: 0, in: table) == nil })
     }
 
     func testVisibleCloudsThatDoNotMatchTheSearchArePinnedUnderVisible() throws {
@@ -76,7 +76,7 @@ final class OverlayUiTests: XCTestCase {
         let (table, reselect) = try showSidebar(model)
         defer { reselect.uninstall() }
         // No group without pinned rows.
-        XCTAssertTrue(spin { eyeLabels(table) == ["Hide a.pcd", "Show b.pcd", "Hide c.pcd"] })
+        XCTAssertTrue(spin { checkboxStates(table) == ["a.pcd on", "b.pcd off", "c.pcd on"] })
         XCTAssertEqual(table.numberOfRows, 3)
 
         model.setQuery("a")
@@ -85,16 +85,16 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertFalse(model.rows[1].pinned)
         XCTAssertEqual(String(model.snapshot.hud.selectedName), "a.pcd")  // the active cloud stays
         // The "Visible" group's header is a row of its own, above c.
-        XCTAssertTrue(spin { eyeLabels(table) == ["Hide c.pcd", "Hide a.pcd"] })
+        XCTAssertTrue(spin { checkboxStates(table) == ["c.pcd on", "a.pcd on"] })
         XCTAssertGreaterThan(table.numberOfRows, model.rows.count)
-        XCTAssertNil(eyeIfAny(row: 0, in: table))
-        // Its eye still turns it off; then it leaves the list.
+        XCTAssertNil(checkboxIfAny(row: 0, in: table))
+        // Its checkbox still turns it off; then it leaves the list.
         let pinnedRow = try XCTUnwrap((0..<table.numberOfRows).first {
-            self.eyeIfAny(row: $0, in: table)?.accessibilityLabel() == "Hide c.pcd"
+            self.checkboxIfAny(row: $0, in: table)?.accessibilityLabel() == "c.pcd"
         })
-        click(try eye(row: pinnedRow, in: table))
+        click(try checkbox(row: pinnedRow, in: table))
         XCTAssertTrue(spin { model.rows.map(\.name) == ["a.pcd"] })
-        XCTAssertTrue(spin { eyeLabels(table) == ["Hide a.pcd"] && table.numberOfRows == 1 })
+        XCTAssertTrue(spin { checkboxStates(table) == ["a.pcd on"] && table.numberOfRows == 1 })
         XCTAssertEqual(model.selectedFile, model.rows[0].id)
     }
 
@@ -204,23 +204,25 @@ final class OverlayUiTests: XCTestCase {
     }
 
     /// The display toggle of a table row (overlay mode).
-    private func eye(row: Int, in table: NSTableView) throws -> NSButton {
-        try XCTUnwrap(eyeIfAny(row: row, in: table))
+    private func checkbox(row: Int, in table: NSTableView) throws -> NSButton {
+        try XCTUnwrap(checkboxIfAny(row: row, in: table))
     }
 
-    /// The eyes' accessibility labels, top to bottom: what the table shows.
-    private func eyeLabels(_ table: NSTableView) -> [String] {
-        (0..<table.numberOfRows).compactMap { eyeIfAny(row: $0, in: table)?.accessibilityLabel() }
+    /// "name on" / "name off" for each row's checkbox, top to bottom: what the table shows.
+    private func checkboxStates(_ table: NSTableView) -> [String] {
+        (0..<table.numberOfRows).compactMap { row in
+            checkboxIfAny(row: row, in: table).map { "\($0.accessibilityLabel() ?? "") \($0.state == .on ? "on" : "off")" }
+        }
     }
 
-    private func eyeIfAny(row: Int, in table: NSTableView) -> NSButton? {
+    private func checkboxIfAny(row: Int, in table: NSTableView) -> NSButton? {
         guard let rowView = table.rowView(atRow: row, makeIfNecessary: false) else { return nil }
-        return Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.EyeButton }.first
+        return Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.CheckboxButton }.first
     }
 
-    /// Presses a row's eye. (The test window never becomes key, and a button
+    /// Presses a row's checkbox. (The test window never becomes key, and a button
     /// in it does not track a posted click; the hosted OverlayFlowTests
-    /// clicks the eyes with the mouse in the App's window.)
+    /// clicks the checkboxes with the mouse in the App's window.)
     private func click(_ button: NSButton) {
         button.performClick(nil)
     }

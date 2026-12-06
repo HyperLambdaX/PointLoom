@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "facade/EngineImpl.hpp"
+#include "pointloom/render/ColorTables.hpp"
 
 namespace pointloom {
 namespace {
@@ -503,6 +504,7 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.matches = e->matches;
     row.state = rowState(*e, row.error);
     row.visible = isVisible(id);  // single mode has no display toggles
+    row.color = color::cloudColor(id);
     row.pinned = pinned(id);
     row.precisionWarning = e->precisionWarning;
     rows.push_back(std::move(row));

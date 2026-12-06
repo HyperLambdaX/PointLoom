@@ -4,7 +4,7 @@ import XCTest
 
 @testable import Pointloom
 
-/// The typical overlay flow of SPEC 8.8 through the real App: O, the eyes and
+/// The typical overlay flow of SPEC 8.8 through the real App: O, the checkboxes and
 /// the rows of the real sidebar, F, the search, ↓ and ⇧F, through the
 /// KeyboardRouter and the engine. Switching the active cloud keeps the view.
 @MainActor
@@ -48,8 +48,8 @@ final class OverlayFlowTests: XCTestCase {
         XCTAssertEqual(model.snapshot.mode, .Overlay)
         XCTAssertTrue(spin { model.rows.first?.visible == true })
 
-        // The raw scan's eye: drawn as well, the wire still active.
-        click(try eye(row: 1, in: table))
+        // The raw scan's checkbox: drawn as well, the wire still active.
+        click(try checkbox(row: 1, in: table))
         XCTAssertTrue(spin { model.rows[1].visible && model.rows[1].state == .Unloaded })
         XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
         XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
@@ -61,10 +61,10 @@ final class OverlayFlowTests: XCTestCase {
         XCTAssertEqual(model.snapshot.hud.pivotWorld.z, 30, accuracy: 1e-6)  // the wire's height
         let framed = model.cameraDigest()
 
-        // The raw scan's eye off and on again: the view and the active cloud stay.
-        click(try eye(row: 1, in: table))
+        // The raw scan's checkbox off and on again: the view and the active cloud stay.
+        click(try checkbox(row: 1, in: table))
         XCTAssertTrue(spin { !model.rows[1].visible })
-        click(try eye(row: 1, in: table))
+        click(try checkbox(row: 1, in: table))
         XCTAssertTrue(spin { model.rows[1].visible && model.rows[1].state == .Unloaded })
         XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
         XCTAssertEqual(model.cameraDigest(), framed)
@@ -116,9 +116,9 @@ final class OverlayFlowTests: XCTestCase {
         descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first
     }
 
-    private func eye(row: Int, in table: NSTableView) throws -> NSButton {
+    private func checkbox(row: Int, in table: NSTableView) throws -> NSButton {
         let rowView = try XCTUnwrap(table.rowView(atRow: row, makeIfNecessary: false))
-        return try XCTUnwrap(Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.EyeButton }.first)
+        return try XCTUnwrap(Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.CheckboxButton }.first)
     }
 
     /// A key press through NSApp, so the KeyboardRouter's monitor sees it.
