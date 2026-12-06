@@ -124,9 +124,14 @@ final class OverlayFlowTests: XCTestCase {
         descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first
     }
 
+    /// Waits for it: the List adds the checkboxes a few run-loop turns after
+    /// the mode changes.
     private func checkbox(row: Int, in table: NSTableView) throws -> NSButton {
-        let rowView = try XCTUnwrap(table.rowView(atRow: row, makeIfNecessary: false))
-        return try XCTUnwrap(Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.CheckboxButton }.first)
+        try XCTUnwrap(wait {
+            table.rowView(atRow: row, makeIfNecessary: false).flatMap { rowView in
+                Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.CheckboxButton }.first
+            }
+        })
     }
 
     /// A key press through NSApp, so the KeyboardRouter's monitor sees it.

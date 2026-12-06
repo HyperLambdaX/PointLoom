@@ -961,7 +961,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
   - 手动验证（2026-12-06，维护者，06ebf08 构建）：相距很远的两份点云、显示开关、加载与失败、By Cloud 色标、模式切换 5 项通过。发现三个问题：列表有焦点时按 F 被列表的按字母选行当成选中 `far_A_1e6.pcd`；打开放不下的点云的显示开关被拒绝后，复选框仍显示勾选；单击放不下的行被拒绝后，选中高亮停在这一行，和 HUD、Inspector 不一致。另外 7,100 万点同时显示时反复开关 Inspector，性能面板短暂显示 5 万多 fps。已修正（9.4），commit 2ab6135，待复测。
   - 复测（2026-12-06，维护者，2ab6135 构建）：列表有焦点时按 F，活动点云不变、不选中其他文件；放不下的点云被拒绝后，复选框保持不勾，选中高亮回到活动点云，和 HUD、Inspector 一致；7,100 万点同时显示时反复开关 Inspector，不再出现异常帧率。之前的各项全部通过。
   - [x] 手动验证清单全部通过（2026-12-06，2ab6135 构建，维护者确认）。
-  - CI（2026-12-06）：首次推送后，托管测试在 CI（macOS 26，1024×768 屏幕）上失败。查明 KeyboardRouter 从来没有真正吞掉按键：监视器闭包写成 `self?.route(event) ?? event`，`route` 返回 nil（吞掉）时又被换回原事件，核心处理过的键仍会送到焦点视图。列表里的 F 因此触发按字母选行（上面第 1 项的根本原因），在 macOS 26 上还会匹配 Window 菜单的 Enter Full Screen，窗口进入全屏，过渡期间的点击和按键丢失。已修正，新增托管测试 `KeyRoutingTests`（修正前失败）；`allowsTypeSelect = false` 保留，核心不处理的字母也不应选行。
+  - CI（2026-12-06）：首次推送后，托管测试在 CI（macOS 26，1024×768 屏幕）上失败。查明 KeyboardRouter 从来没有真正吞掉按键：监视器闭包写成 `self?.route(event) ?? event`，`route` 返回 nil（吞掉）时又被换回原事件，核心处理过的键仍会送到焦点视图。列表里的 F 因此触发按字母选行（上面第 1 项的根本原因），在 macOS 26 上还会匹配 Window 菜单的 Enter Full Screen，窗口进入全屏，过渡期间的点击和按键丢失。已修正（84f43a3），新增托管测试 `KeyRoutingTests`（修正前失败）；`allowsTypeSelect = false` 保留，核心不处理的字母也不应选行。
 - [ ] **M6 LAS**：LAS 1.2–1.4，点格式 0–10（不压缩）；xyz = 整数 × scale + offset，按 double 计算；读取 intensity、classification（格式 0–5 是低 5 位，6–10 是整个字节）、RGB（16 位转 8 位）；1.4 的 64 位点数；能识别 GeoTIFF / WKT 坐标参考系的 VLR，并在 Inspector 里显示（不做重投影）；源坐标量化间距 = scale；扫描、搜索、侧边栏、Info.plist 的类型声明都加上 `.las`，条目显示格式标记；遇到 `.laz` 时显示 "LAZ isn't supported yet"。测试要覆盖不同的点格式和 scale / offset。
 - [ ] **M7 打磨与发布**：EDL、监听文件夹变化并自动刷新（在 ⌘R 的基础上）、设置窗口（内存预算、点预算、旋转步长、Smart 阈值、相机策略、转动中心标记、屏幕外自动拾取开关）、App 图标、辅助功能标签；按第 13 节准备开源（README、LICENSE、Release 打包）；打包时在 .app 里附上第三方许可证清单（Turbo、metal-cpp、fast_float 等）。
 
