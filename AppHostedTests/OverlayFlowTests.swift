@@ -1,0 +1,180 @@
+import AppKit
+import PointloomBridge
+import XCTest
+
+@testable import Pointloom
+
+/// The typical overlay flow of SPEC 8.8 through the real App: O, the eyes and
+/// the rows of the real sidebar, F, the search, ↓ and ⇧F, through the
+/// KeyboardRouter and the engine. Switching the active cloud keeps the view.
+@MainActor
+final class OverlayFlowTests: XCTestCase {
+    private var folder: URL?
+
+    override func tearDown() {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+        super.tearDown()
+    }
+
+    func testTheTypicalOverlayFlow() throws {
+        let model = try XCTUnwrap(AppDelegate.model)
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = try XCTUnwrap(wait { NSApp.windows.first { $0.isVisible && Self.metalView(in: $0) != nil } })
+        let view = try XCTUnwrap(Self.metalView(in: window))
+        let table = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? NSTableView }.first })
+
+        // "a_wire" (a line) over "b_raw" (the scan around it), "c_tower" elsewhere.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pointloom-overlay-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        self.folder = folder
+        let base = (x: 500_000.0, y: 3_500_000.0)
+        try Self.gridPCD(x: base.x + 20, y: base.y, columns: 40, rows: 1, z: 30).write(to: folder.appendingPathComponent("a_wire.pcd"))
+        try Self.gridPCD(x: base.x, y: base.y, columns: 80, rows: 40, z: 0).write(to: folder.appendingPathComponent("b_raw.pcd"))
+        try Self.gridPCD(x: base.x + 5000, y: base.y, columns: 10, rows: 10, z: 0).write(to: folder.appendingPathComponent("c_tower.pcd"))
+        let opened: pointloom.OpenResult = .Opened
+        XCTAssertEqual(model.openFolder(path: folder.path), opened)
+        XCTAssertTrue(spin {
+            !model.snapshot.scanning && model.snapshot.hasData && model.snapshot.hud.status == .Idle
+                && String(model.snapshot.hud.displayedName) == "a_wire.pcd" && table.numberOfRows == 3
+        })
+        defer {
+            model.setQuery("")
+            model.setOverlayMode(false)
+        }
+        XCTAssertTrue(window.makeFirstResponder(view))
+
+        // O: overlay mode; the wire stays active and visible.
+        press("o", keyCode: 31, in: window)
+        XCTAssertEqual(model.snapshot.mode, .Overlay)
+        XCTAssertTrue(spin { model.rows.first?.visible == true })
+
+        // The raw scan's eye: drawn as well, the wire still active.
+        click(try eye(row: 1, in: table))
+        XCTAssertTrue(spin { model.rows[1].visible && model.rows[1].state == .Unloaded })
+        XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
+        XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
+
+        // F frames the wire; rotating goes round it.
+        XCTAssertTrue(window.makeFirstResponder(view))
+        press("f", keyCode: 3, in: window)
+        XCTAssertEqual(model.snapshot.hud.pivotSource, .ActiveCenter)
+        XCTAssertEqual(model.snapshot.hud.pivotWorld.z, 30, accuracy: 1e-6)  // the wire's height
+        let framed = model.cameraDigest()
+
+        // The raw scan's eye off and on again: the view and the active cloud stay.
+        click(try eye(row: 1, in: table))
+        XCTAssertTrue(spin { !model.rows[1].visible })
+        click(try eye(row: 1, in: table))
+        XCTAssertTrue(spin { model.rows[1].visible && model.rows[1].state == .Unloaded })
+        XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
+        XCTAssertEqual(model.cameraDigest(), framed)
+
+        // Another search: both visible clouds stay, pinned under "Visible".
+        model.setQuery("tower")
+        XCTAssertTrue(spin { model.rows.map(\.name) == ["a_wire.pcd", "b_raw.pcd", "c_tower.pcd"] })
+        XCTAssertEqual(model.rows.map(\.pinned), [true, true, false])
+        XCTAssertEqual(String(model.snapshot.hud.selectedName), "a_wire.pcd")
+
+        // ↓: the raw scan becomes active, the image does not move.
+        XCTAssertTrue(window.makeFirstResponder(view))
+        press("\u{F701}", keyCode: 125, modifiers: [.numericPad, .function], in: window)
+        XCTAssertTrue(spin { String(model.snapshot.hud.selectedName) == "b_raw.pcd" })
+        XCTAssertEqual(model.cameraDigest(), framed, "switching the active cloud keeps the view")
+        XCTAssertEqual(model.snapshot.hud.pivotWorld.z, 0, accuracy: 1e-6)  // the scan's height
+
+        // ⇧F: both in view, the pivot at the centre of their union.
+        press("F", keyCode: 3, modifiers: .shift, in: window)
+        XCTAssertEqual(model.snapshot.hud.pivotSource, .VisibleCenter)
+        XCTAssertNotEqual(model.cameraDigest(), framed)
+    }
+
+    // MARK: - Helpers
+
+    private func spin(timeout: TimeInterval = 20, until condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
+    private func wait<T>(timeout: TimeInterval = 20, for value: () -> T?) -> T? {
+        var result: T?
+        _ = spin(timeout: timeout) {
+            result = value()
+            return result != nil
+        }
+        return result
+    }
+
+    private static func descendants(of view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return [view] + view.subviews.flatMap { descendants(of: $0) }
+    }
+
+    private static func metalView(in window: NSWindow) -> PointloomMetalView? {
+        descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first
+    }
+
+    private func eye(row: Int, in table: NSTableView) throws -> NSButton {
+        let rowView = try XCTUnwrap(table.rowView(atRow: row, makeIfNecessary: false))
+        return try XCTUnwrap(Self.descendants(of: rowView).compactMap { $0 as? VisibilityToggle.EyeButton }.first)
+    }
+
+    /// A key press through NSApp, so the KeyboardRouter's monitor sees it.
+    private func press(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
+                       in window: NSWindow) {
+        let unmodified = characters.lowercased()
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, characters: characters,
+                                         charactersIgnoringModifiers: unmodified, isARepeat: false, keyCode: keyCode)!
+            NSApp.postEvent(event, atStart: false)
+        }
+        while let event = NSApp.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+    }
+
+    private func click(_ view: NSView) {
+        let window = view.window
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+        }
+        NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        NSApp.sendEvent(event(.leftMouseDown))
+        while let next = NSApp.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
+            NSApp.sendEvent(next)
+        }
+    }
+
+    /// A flat grid one metre apart starting at (x, y), x y z as F8.
+    private static func gridPCD(x: Double, y: Double, columns: Int, rows: Int, z: Double) -> Data {
+        let count = columns * rows
+        var data = Data("""
+            VERSION 0.7
+            FIELDS x y z
+            SIZE 8 8 8
+            TYPE F F F
+            COUNT 1 1 1
+            WIDTH \(count)
+            HEIGHT 1
+            VIEWPOINT 0 0 0 1 0 0 0
+            POINTS \(count)
+            DATA binary
+
+            """.utf8)
+        for row in 0..<rows {
+            for column in 0..<columns {
+                for value in [x + Double(column), y + Double(row), z] {
+                    withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+                }
+            }
+        }
+        return data
+    }
+}

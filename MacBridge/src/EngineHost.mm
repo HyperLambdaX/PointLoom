@@ -100,6 +100,8 @@ void EngineHost::setQuery(const char* utf8) noexcept { impl_->engine->setQuery(u
 
 void EngineHost::selectFile(FileId id, bool fitActive) noexcept { impl_->engine->selectFile(id, fitActive); }
 
+void EngineHost::setVisible(FileId id, bool visible) noexcept { impl_->engine->setVisible(id, visible); }
+
 std::vector<FileRow> EngineHost::fileRows() const noexcept { return impl_->engine->fileRows(); }
 
 void EngineHost::perform(Action action) noexcept { impl_->engine->perform(action); }

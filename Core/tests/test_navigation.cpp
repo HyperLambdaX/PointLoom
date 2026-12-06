@@ -615,14 +615,17 @@ TEST_CASE("Keys: F and R work, text fields get nothing, later keys pass through"
 
   // Typing in the search field never triggers anything.
   for (Key key : {Key::Down, Key::F, Key::R, Key::H, Key::Digit1, Key::Escape}) CHECK_FALSE(f.press(key, 0, Focus::TextField));
-  // M3's keys are handled; the overlay mode's O (M5) is not swallowed yet.
+  // M3's keys are handled, and the overlay mode's O (M5) toggles the mode.
   CHECK(f.press(Key::Digit2));
   CHECK(f.press(Key::Left));
   KeyEvent leftUp;
   leftUp.key = Key::Left;
   leftUp.down = false;
   CHECK(f.engine->handleKey(leftUp, Focus::List));
-  CHECK_FALSE(f.press(Key::O));
+  CHECK(f.press(Key::O));
+  CHECK(f.snap().mode == DisplayMode::Overlay);
+  CHECK(f.press(Key::O));
+  CHECK(f.snap().mode == DisplayMode::Single);
   // H toggles the HUD.
   CHECK(f.press(Key::H));
   CHECK_FALSE(f.snap().hudVisible);

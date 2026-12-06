@@ -113,6 +113,12 @@ void Engine::Impl::perform(Action action) {
     case Action::ResetView:
       resetView();
       break;
+    case Action::FitVisible:
+      fitVisible();
+      break;
+    case Action::ToggleOverlayMode:
+      toggleOverlayMode();
+      break;
     case Action::PointSizeUp:
       setPointSize(pointSizePt_ + 1.0f);
       break;
@@ -195,7 +201,10 @@ bool Engine::Impl::canPerform(Action action) const noexcept {
     case Action::ColorRgb:
     case Action::ColorLabel:
     case Action::ColorByCloud:
+    case Action::ToggleOverlayMode:
       return true;
+    case Action::FitVisible:
+      return hasDrawnPoints();
     case Action::PickPivot:
       return pickingPivot_ || hasDrawnPoints();
     case Action::PivotAtScreenCenter:
@@ -537,6 +546,7 @@ void Engine::Impl::shutdown() noexcept {
   } catch (...) {
   }
   displayed_.reset();
+  overlayClouds_.clear();
   carry_.reset();
   for (AllocationId id : ids) {
     try {

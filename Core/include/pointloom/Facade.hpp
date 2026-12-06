@@ -158,7 +158,8 @@ enum class FileError : uint8_t {
   ExceedsMemoryBudget,  // cannot be read within the memory budget; HudInfo::requiredBytes says how much it needs
   Internal,
 };
-enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints };
+/// NoVisibleClouds: overlay mode with every display toggle off (SPEC 8.8).
+enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints, NoVisibleClouds };
 
 enum class ToastKind : uint8_t {
   None,
@@ -173,6 +174,8 @@ enum class ToastKind : uint8_t {
   NoIntensity,          // the chosen colour mode needs an attribute this file lacks
   NoColors,
   NoLabels,
+  NotEnoughMemory,      // overlay mode: a display toggle was refused; hide other clouds first (SPEC 8.8)
+  CloudsHidden,         // entering overlay mode: some clouds did not fit and were left hidden
 };
 
 /// A short-lived notice. `serial` changes every time a toast is raised, so the
@@ -198,6 +201,8 @@ struct FileRow {
   FileError error = FileError::None;  // when state == Failed
   bool visible = false;  // overlay mode's display toggle (M5); false in single mode
   bool precisionWarning = false;
+  /// Overlay mode: visible but not matching the search, so it is listed in
+  /// the "Visible" group at the top (pinned rows come first, SPEC 8.3).
   bool pinned = false;
 };
 
@@ -225,6 +230,17 @@ struct HudInfo {
   float loadProgress = -1.0f;
   /// failure == ExceedsMemoryBudget: the memory the file needs at least.
   uint64_t requiredBytes = 0;
+  /// Overlay mode with two or more visible clouds: PCD has no coordinate
+  /// reference system, nothing checked that they line up (SPEC 8.8).
+  bool alignmentNotVerified = false;
+};
+
+/// One visible cloud in the By Cloud legend (overlay mode).
+struct LegendCloud {
+  FileId file = 0;
+  std::string name;
+  Color8 color;
+  bool active = false;
 };
 
 /// One label value of the active cloud and how many of its points carry it.
@@ -250,6 +266,11 @@ struct LegendInfo {
   /// Points whose label value was not counted individually (too many
   /// distinct values); they are not part of `classes`.
   uint64_t untrackedLabelPoints = 0;
+  /// By Cloud, overlay mode only: the visible clouds in row order, at most
+  /// 12 lines with the active cloud always among them; `moreClouds` more are
+  /// left out ("+ N more" takes the last line, SPEC 8.8).
+  std::vector<LegendCloud> clouds;
+  uint32_t moreClouds = 0;
 };
 
 enum class DataFormat : uint8_t { Unknown, Ascii, Binary, BinaryCompressed };
@@ -382,6 +403,8 @@ class Engine {
   void setQuery(const char* utf8) noexcept;
   /// A click on a list row; a double-click passes fitActive = true.
   void selectFile(FileId id, bool fitActive) noexcept;
+  /// Overlay mode's display toggle of a row (SPEC 8.8); ignored in single mode.
+  void setVisible(FileId id, bool visible) noexcept;
   /// The navigation list (files matching the search). Fetch it only when
   /// UiSnapshot::rowsRevision changed.
   std::vector<FileRow> fileRows() const noexcept;

@@ -181,7 +181,16 @@ final class DebugBench {
     func measureRotation(seconds: Double = 6) async -> String {
         guard begin() else { return "A measurement is already running." }
         defer { end() }
+        return await rotation(seconds: seconds)
+    }
+
+    private func rotation(seconds: Double) async -> String {
         guard model.snapshot.hasData else { return "Load a cloud first." }
+        // Bringing the window to the front activates the App, which may take
+        // a moment; the focus change releases held keys (SPEC 7.2), so press
+        // → once the App is active with a key window.
+        _ = await waitUntil(timeout: 5) { NSApp.isActive && NSApp.keyWindow != nil }
+        try? await Task.sleep(for: .milliseconds(300))
         let perfWasVisible = model.snapshot.perfVisible
         if !perfWasVisible { model.perform(.TogglePerf) }  // keeps the frame's numbers current
         defer { if !perfWasVisible { model.perform(.TogglePerf) } }
@@ -205,6 +214,54 @@ final class DebugBench {
             frame interval \(PerfOverlay.ms(frames.frameIntervalMs)), GPU \(PerfOverlay.ms(frames.gpuMs)) per frame \
             over the last \(frames.frames) frames
             Points: \(points.formatted(.number)) drawn per frame of \(loaded.formatted(.number)) loaded\(viewport)
+            """
+    }
+
+    // MARK: - Overlay
+
+    /// Overlay mode (SPEC 8.8): turns on the first `clouds` files, times until
+    /// all are drawn, holds → (the visible clouds share the point budget) and
+    /// moves the active cloud among them with ↓ / ↑ (every one is ready, the
+    /// view stays). Back to single mode afterwards.
+    func measureOverlay(clouds: Int = 3, seconds: Double = 6) async -> String {
+        let n = min(clouds, model.rows.count)
+        guard n >= 2 else { return "Open a folder with at least two PCD files first." }
+        guard begin() else { return "A measurement is already running." }
+        defer { end() }
+        let wasOverlay = model.snapshot.mode == .Overlay
+        // Without the cache the clouds turned on are really loaded, not
+        // taken from what single mode prefetched.
+        model.setCacheEnabled(false)
+        defer { model.setCacheEnabled(true) }
+        select(row: 0)
+        guard await waitUntilIdle() else { return "The first file did not load." }
+        if !wasOverlay { model.setOverlayMode(true) }
+        let ids = model.rows.prefix(n).map(\.id)
+        let start = Date()
+        for id in ids.dropFirst() { model.setVisible(id, true) }
+        let loaded = await waitUntil(timeout: 120) {
+            ids.allSatisfy { self.model.coreRowState($0) == .Ready }
+        }
+        let loadMs = Date().timeIntervalSince(start) * 1000
+        guard loaded else {
+            if !wasOverlay { model.setOverlayMode(false) }
+            return "Not every cloud loaded (memory budget?)."
+        }
+        await settleMemory()
+        let perf = model.snapshot.perf
+        let memory = "\(Formatting.bytes(perf.memoryInUseBytes)) of \(Formatting.bytes(perf.memoryBudgetBytes))"
+        let rotation = await rotation(seconds: seconds)
+        var switches: [Double] = []
+        for step in 0..<(2 * (n - 1)) {
+            let action: pointloom.Action = step < n - 1 ? .Next : .Previous
+            if let (ms, _) = await switchAndMeasure(action), model.snapshot.perf.lastSwitchOnScreen { switches.append(ms) }
+        }
+        if !wasOverlay { model.setOverlayMode(false) }
+        return """
+            Overlay with \(n) clouds: all drawn \(loadMs.formatted(.number.precision(.fractionLength(0)))) ms after \
+            turning them on; memory in use \(memory)
+            \(rotation)
+            Active cloud switch to first frame (all ready, the view stays): \(Self.percentiles(switches))
             """
     }
 

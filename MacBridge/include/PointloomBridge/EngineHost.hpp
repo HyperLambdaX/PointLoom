@@ -49,6 +49,7 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   pointloom::OpenResult openFile(const char* utf8Path) noexcept;
   void setQuery(const char* utf8) noexcept;
   void selectFile(pointloom::FileId id, bool fitActive) noexcept;
+  void setVisible(pointloom::FileId id, bool visible) noexcept;
   std::vector<pointloom::FileRow> fileRows() const noexcept;
   void perform(pointloom::Action action) noexcept;
   void setPointSize(float pointSizePt) noexcept;

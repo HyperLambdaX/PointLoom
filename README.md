@@ -7,13 +7,14 @@ overlay an algorithm's output on the raw scan when you need to compare; and
 the camera always orbits the cloud you are actually looking at, even when
 clouds sit kilometres apart at UTM-scale coordinates.
 
-> **Status:** early development. Milestones M0–M4 are done: PCD reading
-> (ascii, binary, binary_compressed), folder browsing with search and ↑/↓,
-> camera and rendering (five colour modes, picking the pivot with P or a
-> double-click, smart framing when switching files), and loading with a
-> cache, prefetching of the neighbouring files, a peak memory budget, a
-> point budget while the camera moves, an Inspector and a performance panel.
-> Overlaying several clouds arrives in M5.
+> **Status:** early development. Milestones M0–M5 (the first complete
+> version) are done: PCD reading (ascii, binary, binary_compressed), folder
+> browsing with search and ↑/↓, camera and rendering (five colour modes,
+> picking the pivot with P or a double-click, smart framing when switching
+> files), loading with a cache, prefetching of the neighbouring files, a peak
+> memory budget, a point budget while the camera moves, an Inspector and a
+> performance panel, and an overlay mode (O) with per-file display toggles
+> in which the camera orbits the active cloud. LAS arrives in M6.
 
 ## Architecture
 

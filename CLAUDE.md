@@ -10,7 +10,7 @@ Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcode
 
 ## 常用命令
 
-以下命令在 M4 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+以下命令在 M5 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
 
 ```sh
 # 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
@@ -53,7 +53,7 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 
 - CI 额外加了 `-DPOINTLOOM_WERROR=ON`（警告视为错误），本地提交前建议也这样构建一次。
 - Debug 版 App 支持启动参数 `-PointloomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
-- Debug 菜单里的 Run Navigation Stress Test、Measure File Switching、Measure Rotation Frame Rate 也可以用启动参数 `-PointloomBench stress|switching|rotation`（加 `-PointloomBenchQuit YES` 测完退出，结果打印到标准输出）。测加载耗时要用 Release 构建（Debug 构建的原生库是 -O0）：`xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Release -derivedDataPath build-xcode-release SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build`，再 `open -n -a "$PWD/build-xcode-release/Build/Products/Release/Pointloom.app" --stdout <日志> <文件夹> --args -PointloomBench switching -PointloomBenchQuit YES`。测量期间窗口会置顶（被遮住的窗口不合成，帧不上屏）。用 Instruments 看主线程：直接运行 App 的可执行文件并加 `-PointloomOpen <文件夹> -PointloomBenchDelay 8`，再 `xcrun xctrace record --template "Time Profiler" --attach <pid>`（用 `--launch` 启动时 App 不会被激活，窗口不刷新）。
+- Debug 菜单里的 Run Navigation Stress Test、Measure File Switching、Measure Overlay、Measure Rotation Frame Rate 也可以用启动参数 `-PointloomBench stress|switching|overlay|rotation`（加 `-PointloomBenchQuit YES` 测完退出，结果打印到标准输出；`overlay` 默认打开前 3 个文件，`-PointloomBenchClouds N` 改个数）。测加载耗时要用 Release 构建（Debug 构建的原生库是 -O0）：`xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Release -derivedDataPath build-xcode-release SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build`，再 `open -n -a "$PWD/build-xcode-release/Build/Products/Release/Pointloom.app" --stdout <日志> <文件夹> --args -PointloomBench switching -PointloomBenchQuit YES`。测量期间窗口会置顶（被遮住的窗口不合成，帧不上屏）。用 Instruments 看主线程：直接运行 App 的可执行文件并加 `-PointloomOpen <文件夹> -PointloomBenchDelay 8`，再 `xcrun xctrace record --template "Time Profiler" --attach <pid>`（用 `--launch` 启动时 App 不会被激活，窗口不刷新）。
 - Xcode 构建 App 时，聚合目标 `PointloomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
 - `xcodebuild test` 会跑两个测试目标：`PointloomTests` 不托管，直接编译桥接层和用到的 App 源文件，在测试自己开的窗口里驱动 SwiftUI 视图；`PointloomAppTests` 托管在 Pointloom.app 里，测试时会启动 App，走真实的菜单、KeyboardRouter 和引擎。两者都在进程内发送 NSEvent，不需要辅助功能权限。
 
@@ -102,4 +102,6 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 - 实测性能数据记录在 `docs/perf.md`。
 - 视口显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，由 `PointloomMetalView` 自己的 display link（`NSView.displayLink(target:selector:)`）在有重绘请求或核心要求连续绘制时调用 `draw()`。不要改回 `MTKView` 自带的调度：从 Finder 或 `open` 带着文件夹冷启动时它不再触发，视口一直空白（M3 验收，SPEC 9.3）。例外：文件切换（快照里的 `hud.displayed` 变了）的第一帧由 `EngineModel.afterEngineCall()` 在调用返回前直接画（`drawPendingFrameNow()`），不等 display link，因为 display link 的帧要排在 SwiftUI 刷新之后（ADR-023）；主线程上的 `NeedsRedraw` 回调同步标记重绘，不要改回 `main.async`。
 - SwiftUI 视图的存储属性里不要放核心的 C++ 结构体（`UiSnapshot`、`LegendInfo` 等含 `std::string` / `std::vector` 的类型）：SwiftUI 比较视图输入时会遍历它们的内存布局，M3 时 Xcode 预览因此崩溃。视图里存 `EngineModel` 引用（在 `body` 里读 `model.snapshot`），或者先转换成 Swift 值（比如 `LegendView.Data`、`ColorModeControl.State`）。
+- 多云模式（M5，`Core/src/facade/EngineOverlay.cpp`）：活动点云是 `displayed_`（就绪后），其余已就绪的可见点云在 `overlayClouds_`；可见点云不进缓存。非活动可见点云的加载任务角色是 `LoadJob::Role::Visible`，占用预读的解码位置，一次一个；`schedulePrefetch()` 在多云模式下改为调度它们。"最近的可见点云"按 `rowOrder()`（Pinned 行在前）的行距离算。
+- 侧边栏的眼睛开关是 AppKit 按钮（`VisibilityToggle`，`NSViewRepresentable`），这样点击不会选中这一行，`ReselectMonitor` 也会忽略它。测试窗口不是 key window 时，按钮不会响应用 `NSApp.sendEvent` 发送的点击，不托管的测试改用 `performClick`，真实鼠标点击由托管测试 `OverlayFlowTests` 覆盖。
 - 色带和调色板只在核心的 `pointloom/render/ColorTables.hpp` 里定义；Height 用的 Turbo 色表在 `Core/third_party/turbo/`（Apache-2.0）。

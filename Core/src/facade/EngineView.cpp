@@ -150,11 +150,21 @@ std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
   if (displayed_ && displayed_->pointCount > 0) {
     clouds.push_back(&*displayed_);
   }
+  // Overlay mode: every other ready visible cloud too, all in row order.
+  for (const auto& [file, cloud] : overlayClouds_) {
+    if (cloud.pointCount > 0) clouds.push_back(&cloud);
+  }
+  if (clouds.size() > 1) {
+    std::sort(clouds.begin(), clouds.end(),
+              [&](const DisplayCloud* a, const DisplayCloud* b) { return rowRank(a->file) < rowRank(b->file); });
+  }
   return clouds;
 }
 
 bool Engine::Impl::hasDrawnPoints() const noexcept {
-  return displayed_ && displayed_->pointCount > 0;
+  if (displayed_ && displayed_->pointCount > 0) return true;
+  return std::any_of(overlayClouds_.begin(), overlayClouds_.end(),
+                     [](const auto& entry) { return entry.second.pointCount > 0; });
 }
 
 // ---- Camera commands ---------------------------------------------------------------
@@ -165,8 +175,12 @@ double Engine::Impl::activeRadius() const noexcept {
 }
 
 double Engine::Impl::panFallbackDepth() const noexcept {
-  // SPEC 8.7: use the depth of the visible cloud's robust centre when the pivot
-  // is behind the camera. Single mode has one visible cloud.
+  // SPEC 8.7: use the depth of the robust centre of the visible cloud in view
+  // nearest to the view line when the pivot is behind the camera.
+  if (const DisplayCloud* c = nearestDrawnToViewLine()) {
+    const double depth = dot(c->stats.robustBounds.center() - camera_.eyeWorld, camera::forward(camera_));
+    if (depth > camera::kNearPlane) return depth;
+  }
   if (displayed_ && !displayed_->stats.robustBounds.empty()) {
     const double depth = dot(displayed_->stats.robustBounds.center() - camera_.eyeWorld, camera::forward(camera_));
     if (depth > camera::kNearPlane) return depth;
@@ -216,6 +230,16 @@ void Engine::Impl::applySwitchCamera(SwitchCamera camera, bool hadPrevious, File
     // The same file again (reloaded after it changed on disk): the view stays;
     // a pivot the user chose stays too.
     if (camera_.pivotSource == PivotSource::ActiveCenter || camera_.pivotSource == PivotSource::None) {
+      setPivot(next.center(), PivotSource::ActiveCenter);
+    }
+    return;
+  }
+  if (overlay()) {
+    // Another active cloud in the same space: the view stays, without a
+    // toast; only a double-click on its row frames it (SPEC 8.8).
+    if (camera == SwitchCamera::Fit) {
+      if (fitActive(false)) raiseToast(ToastKind::Framed);
+    } else {
       setPivot(next.center(), PivotSource::ActiveCenter);
     }
     return;
@@ -336,7 +360,8 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.pointSizePt = pointSizePt_;
   s.lastError = lastError_;
   s.errorSerial = errorSerial_;
-  s.hasData = displayed_.has_value();
+  s.mode = mode_;
+  s.hasData = displayed_.has_value() || !overlayClouds_.empty();
   s.hudVisible = hudVisible_;
   s.inspectorVisible = inspectorVisible_;
   s.perfVisible = perfVisible_;
@@ -353,7 +378,11 @@ UiSnapshot Engine::Impl::snapshot() const {
   if (const workspace::FileEntry* e = workspace_.find(hud.displayed)) hud.displayedName = e->name;
   hud.index = workspace_.navigationIndex(selected_) + 1;
   hud.total = static_cast<int32_t>(workspace_.navigation().size());
-  if (requested_ != 0 || syntheticLoading_) {
+  hud.alignmentNotVerified = overlay() && visible_.size() >= 2;
+  if (overlay() && selected_ == 0 && visible_.empty() && workspace_.fileCount() > 0 && !syntheticLoading_ &&
+      !displayed_) {
+    hud.status = LoadStatus::NoVisibleClouds;
+  } else if (requested_ != 0 || syntheticLoading_) {
     hud.status = LoadStatus::Loading;
   } else if (selected_ != 0 && failedFile_ == selected_) {
     hud.status = LoadStatus::Failed;
@@ -419,8 +448,9 @@ UiSnapshot Engine::Impl::snapshot() const {
       }
       legend.untrackedLabelPoints = st.untrackedLabelPoints;
     }
-
   }
+  s.legend.mode = s.colorMode;
+  if (overlay() && s.colorMode == ColorMode::ByCloud) fillCloudLegend(s.legend);
   fillInspector(s.inspector);
   s.perf.memoryInUseBytes = ledger_.usedBytes();
   s.perf.memoryReservedBytes = ledger_.reservedBytes();
@@ -504,8 +534,9 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
   const SharedRanges ranges = sharedRanges(drawn);
   // ADR-010: the old cloud stays, dimmed, while the screen does not show the
   // selected file: loading, after Esc, or when the selected file failed (SPEC 8.4).
-  const bool dimmed = requested_ != 0 || syntheticLoading_ ||
-                      (selected_ != 0 && displayed_ && displayed_->file != selected_);
+  // Single mode only: overlay mode draws every visible cloud as it is (SPEC 8.8).
+  const bool dimmed = !overlay() && (requested_ != 0 || syntheticLoading_ ||
+                                     (selected_ != 0 && displayed_ && displayed_->file != selected_));
   // The point budget while the camera keeps changing (SPEC 8.6).
   std::vector<uint64_t> loaded;
   for (const DisplayCloud* c : drawn) loaded.push_back(c->pointCount);

@@ -27,7 +27,7 @@ struct HudView: View {
                         }
                         Spacer()
                         if hintsVisible && snapshot.workspaceKind != .None {
-                            Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · H Hide HUD")
+                            Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · O Overlay · H Hide HUD")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 8)
@@ -215,7 +215,8 @@ enum Formatting {
     static func hudLines(_ s: pointloom.UiSnapshot) -> [String] {
         let hud = s.hud
         var lines: [String] = []
-        if s.hasData {
+        // Overlay mode: the counts describe the active cloud, once it is on screen.
+        if s.hasData && (s.mode == .Single || hud.displayed != 0) {
             var parts: [String] = []
             if hud.total > 0 && hud.displayed == hud.selected && hud.index > 0 {
                 parts.append("\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())")
@@ -252,8 +253,14 @@ enum Formatting {
             lines.append("No points")
         case .Subset:
             lines.append("Subset · \(subsetPercent(loaded: hud.loadedPointCount, source: hud.sourcePointCount)) of points")
+        case .NoVisibleClouds:
+            lines.append("No visible clouds")
         default:
             break
+        }
+        if hud.alignmentNotVerified {
+            // PCD has no coordinate reference system (SPEC 8.8).
+            lines.append("Alignment not verified")
         }
         if s.hasData && hud.sourceQuantization >= 0.01 {
             lines.append("Source spacing ≈ \(spacing(Double(hud.sourceQuantization)))")
@@ -285,6 +292,8 @@ enum Formatting {
         case .NoIntensity: return "This file has no intensity"
         case .NoColors: return "This file has no colors"
         case .NoLabels: return "This file has no labels"
+        case .NotEnoughMemory: return "Not enough memory · hide other clouds first"
+        case .CloudsHidden: return "Not enough memory · some clouds were left hidden"
         default: return nil
         }
     }
@@ -403,13 +412,21 @@ enum Formatting {
 
 /// The colour legend (SPEC 9.4, bottom left): a colour bar with the real
 /// values at both ends for Height and Intensity, the classes present and their
-/// point counts for Label. The colours come from the core.
+/// point counts for Label, the visible clouds for By Cloud (overlay mode). The
+/// colours come from the core.
 struct LegendView: View {
     /// Plain Swift values taken from the snapshot's LegendInfo.
     struct Class: Equatable {
         var value: UInt32
         var points: UInt64
         var color: Color
+    }
+
+    struct Cloud: Equatable {
+        var file: UInt64
+        var name: String
+        var color: Color
+        var active: Bool
     }
 
     struct Data: Equatable {
@@ -421,6 +438,9 @@ struct LegendView: View {
         var classes: [Class] = []
         var untrackedLabelPoints: UInt64 = 0
         var asprs = false
+        /// By Cloud: at most 12 lines with "+ N more" (the core picks them).
+        var clouds: [Cloud] = []
+        var moreClouds = 0
 
         init() {}
 
@@ -434,6 +454,10 @@ struct LegendView: View {
             classes = legend.classes.map { Class(value: $0.value, points: $0.points, color: LegendView.color($0.color)) }
             untrackedLabelPoints = legend.untrackedLabelPoints
             asprs = s.labelPalette == .Asprs
+            clouds = legend.clouds.map {
+                Cloud(file: $0.file, name: String($0.name), color: LegendView.color($0.color), active: $0.active)
+            }
+            moreClouds = Int(legend.moreClouds)
         }
     }
 
@@ -446,7 +470,37 @@ struct LegendView: View {
             colorBar
         } else if legend.mode == .Label && (!legend.classes.isEmpty || legend.untrackedLabelPoints > 0) {
             classList
+        } else if legend.mode == .ByCloud && !legend.clouds.isEmpty {
+            cloudList
         }
+    }
+
+    private var cloudList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Cloud")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(legend.clouds, id: \.file) { cloud in
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(cloud.color)
+                        .frame(width: 10, height: 10)
+                    Text(cloud.name)
+                        .fontWeight(cloud.active ? .bold : .regular)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            if legend.moreClouds > 0 {
+                Text("+ \(legend.moreClouds.formatted()) more")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption2)
+        .frame(minWidth: 168, maxWidth: 280, alignment: .leading)
+        .padding(8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
     }
 
     private var colorBar: some View {

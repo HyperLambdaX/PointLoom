@@ -60,6 +60,10 @@ void Engine::selectFile(FileId id, bool fitActive) noexcept {
   guardedVoid(*impl_, [&] { impl_->selectFile(id, fitActive); });
 }
 
+void Engine::setVisible(FileId id, bool visible) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setVisible(id, visible); });
+}
+
 std::vector<FileRow> Engine::fileRows() const noexcept {
   try {
     return impl_->fileRows();

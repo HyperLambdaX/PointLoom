@@ -1,3 +1,4 @@
+import AppKit
 import PointloomBridge
 import SwiftUI
 
@@ -29,9 +30,28 @@ struct SidebarView: View {
                 // One view type per row with the rows' ids as selection
                 // values: SwiftUI diffs the list on every update (a selection
                 // change included), and modifiers around each row put that
-                // diff on a slow path.
-                List(model.rows, selection: selection) { row in
-                    FileRowView(row: row, reselect: reselect)
+                // diff on a slow path. Overlay mode lists the pinned rows
+                // (visible, not matching the search) first, under "Visible".
+                let rows = model.rows
+                let pinned = rows.prefix(while: \.pinned).count
+                let overlay = model.listState.overlay
+                List(selection: selection) {
+                    if pinned > 0 {
+                        Section("Visible") {
+                            ForEach(rows[..<pinned]) { row in
+                                FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
+                            }
+                        }
+                        Section {
+                            ForEach(rows[pinned...]) { row in
+                                FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
+                            }
+                        }
+                    } else {
+                        ForEach(rows) { row in
+                            FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
+                        }
+                    }
                 }
                 .focused($listFocused)
                 .contextMenu(forSelectionType: UInt64.self, menu: { _ in EmptyView() }, primaryAction: { ids in
@@ -88,10 +108,20 @@ struct SidebarView: View {
 
 struct FileRowView: View {
     let row: FileItem
+    /// Overlay mode: the row has a display toggle (SPEC 9.4).
+    var overlay = false
+    var model: EngineModel?
     let reselect: ReselectMonitor
 
     var body: some View {
         HStack(spacing: 6) {
+            if overlay, let model {
+                // Only shows or hides the cloud; it does not select the row (SPEC 8.8).
+                VisibilityToggle(visible: row.visible, name: row.name) { [id = row.id] visible in
+                    model.setVisible(id, visible)
+                }
+                .frame(width: 18, height: 18)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(Formatting.highlighted(row.name, ranges: row.matches))
                     .lineLimit(1)
@@ -119,6 +149,57 @@ struct FileRowView: View {
                 EmptyView()
             }
         }
+        // Visible rows that are not the active one are marked more quietly
+        // than the selection (the active row) (SPEC 9.4).
+        .padding(.horizontal, overlay ? 4 : 0)
+        .padding(.vertical, overlay ? 1 : 0)
+        .background {
+            if overlay && row.visible {
+                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.14))
+            }
+        }
         .background(FileListAnchor(monitor: reselect))
+    }
+}
+
+/// The eye button of a row in overlay mode. An AppKit button: a click on it
+/// stays with it, so the List does not select the row (and ReselectMonitor
+/// leaves the click alone).
+struct VisibilityToggle: NSViewRepresentable {
+    let visible: Bool
+    let name: String
+    let onChange: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = EyeButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.imagePosition = .imageOnly
+        button.setButtonType(.momentaryChange)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.visible = visible
+        context.coordinator.onChange = onChange
+        let symbol = visible ? "eye.fill" : "eye.slash"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.contentTintColor = visible ? .controlAccentColor : .tertiaryLabelColor
+        button.toolTip = visible ? "Hide" : "Show"
+        button.setAccessibilityLabel(visible ? "Hide \(name)" : "Show \(name)")
+    }
+
+    final class Coordinator: NSObject {
+        var visible = false
+        var onChange: (Bool) -> Void = { _ in }
+
+        @objc func clicked(_ sender: NSButton) { onChange(!visible) }
+    }
+
+    /// Takes the first click in an inactive window too, like the list's rows.
+    final class EyeButton: NSButton {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }

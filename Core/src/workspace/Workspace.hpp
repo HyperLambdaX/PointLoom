@@ -82,6 +82,11 @@ class Workspace {
   const std::vector<FileId>& navigation() const noexcept { return navigation_; }
   /// 0-based position in the navigation list, or -1.
   int navigationIndex(FileId id) const noexcept;
+  /// 0-based position among all files (natural order), or -1.
+  int fileIndex(FileId id) const noexcept {
+    const auto it = indexById_.find(id);
+    return it == indexById_.end() ? -1 : static_cast<int>(it->second);
+  }
   /// The neighbour `step` positions away in the navigation list; stops at the
   /// ends (returns `current`). With `current` not in the list: the first
   /// entry for step > 0, the last for step < 0.
