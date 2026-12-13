@@ -1,14 +1,18 @@
 #pragma once
 
-// PCD -> display buffers (SPEC 8.1 / 8.2). Two steps, so the caller can size
-// and allocate the buffers (plain memory or GpuAllocator memory) in between:
+// Point cloud file -> display buffers (SPEC 8.1 / 8.2), for every format: the
+// format-specific part is the CloudHeader and its record layout, read by the
+// shared RecordReader; the rest (DisplayBuilder) is shared. Two steps, so the
+// caller can size and allocate the buffers (plain memory or GpuAllocator
+// memory) in between:
 //
-//   PcdHeader header;  readPcdHeader(path, header);          // first few KB
+//   CloudHeader header;  readCloudHeader(path, header);      // first few KB
 //   DecodePlan plan = planDecode(header, maxLoadedPoints);   // buffer sizes
 //   ... allocate plan.capacity entries per attribute ...
-//   DecodeResult r = decodePcd(path, header, target, options, &cancel);
+//   DecodeResult r = decodeCloud(path, header, target, options, &cancel);
 //
-// Coordinate chain (ADR-002): x, y, z are read as double; the origin is the
+// Coordinate chain (ADR-002): x, y, z are read as double (LAS: int32 * scale +
+// offset); the origin is the
 // per-axis median of the first kOriginSampleSize valid points; each point is
 // written as float(world - origin), subtracted in double.
 //
@@ -28,7 +32,7 @@
 
 #include "data/CloudStats.hpp"
 #include "data/IndexMap.hpp"
-#include "io/PcdHeader.hpp"
+#include "io/CloudHeader.hpp"
 #include "io/RecordReader.hpp"
 #include "pointloom/Clock.hpp"
 #include "pointloom/data/PointLayout.hpp"
@@ -58,7 +62,7 @@ struct DecodePlan {
 
 /// Buffer sizes for `header`. With maxLoadedPoints < N only whole blocks are
 /// loaded, chosen at random with the shuffle seed (SPEC 8.1 超出内存预算).
-DecodePlan planDecode(const PcdHeader& header,
+DecodePlan planDecode(const CloudHeader& header,
                       uint64_t maxLoadedPoints = std::numeric_limits<uint64_t>::max()) noexcept;
 
 /// Where the decoder writes. Pointers are plain memory of at least `capacity`
@@ -106,13 +110,14 @@ struct DecodeResult {
 };
 
 /// Decodes `path` into `target` (capacity >= planDecode(header, options.maxLoadedPoints).capacity).
-/// Stale if the file no longer matches header.revision. Never throws.
-DecodeResult decodePcd(const std::filesystem::path& path, const PcdHeader& header, const DecodeTarget& target,
-                       const DecodeOptions& options, const std::atomic<bool>* cancel) noexcept;
+/// Stale if the file no longer matches header.revision(); LazUnsupported for
+/// compressed LAS. Never throws.
+DecodeResult decodeCloud(const std::filesystem::path& path, const CloudHeader& header, const DecodeTarget& target,
+                         const DecodeOptions& options, const std::atomic<bool>* cancel) noexcept;
 
 /// Upper estimate of the memory a decode needs at its peak: display buffers,
 /// index map, and the reader's temporaries (SPEC 8.4 reserves this up front).
-uint64_t estimateDecodePeakBytes(const PcdHeader& header, const DecodePlan& plan,
+uint64_t estimateDecodePeakBytes(const CloudHeader& header, const DecodePlan& plan,
                                  size_t chunkBytes = kDefaultChunkBytes) noexcept;
 
 /// Seed of the block shuffle for a file of `fileSize` bytes.
@@ -120,9 +125,5 @@ uint64_t blockShuffleSeed(uint64_t fileSize) noexcept;
 
 /// A deterministic random permutation of [0, count) (Fisher-Yates, SplitMix64).
 std::vector<uint32_t> shuffledBlockOrder(uint64_t count, uint64_t seed);
-
-/// Source coordinate quantization at the largest magnitude of `sourceBounds`:
-/// float32 / float64 spacing, or 1 for integer coordinates; the largest axis.
-double sourceQuantization(const PcdHeader& header, const Bounds3d& sourceBounds) noexcept;
 
 }  // namespace pointloom::io

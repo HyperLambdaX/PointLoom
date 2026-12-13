@@ -12,7 +12,7 @@
 #include "data/CloudStats.hpp"
 #include "data/IndexMap.hpp"
 #include "data/SyntheticCloud.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "loading/CloudCache.hpp"
 #include "loading/DisplayCloud.hpp"
 #include "loading/MemoryLedger.hpp"
@@ -100,7 +100,7 @@ struct LoadJob {
   bool retriedStale = false;
   std::shared_ptr<std::atomic<bool>> cancel;
   std::shared_ptr<std::atomic<uint64_t>> progress;  // source records decoded
-  std::shared_ptr<const io::PcdHeader> header;
+  std::shared_ptr<const io::CloudHeader> header;
   io::DecodePlan plan;
   uint64_t peakBytes = 0;  // reserved before decoding (SPEC 8.4)
   CloudBuffers buffers;
@@ -657,5 +657,14 @@ struct Engine::Impl final : BackendEventSink {
 
 /// Maps a reader error to the code the App shows.
 FileError toFileError(const io::ReadError& error) noexcept;
+/// The file's format: from the header (compressed LAS is Laz), else the extension.
+FileFormat fileFormatOf(const workspace::FileEntry& entry) noexcept;
+/// The offending value of the entry's read failure, when the App shows it
+/// ("LAS 1.1 isn't supported"); empty otherwise.
+std::string failureDetail(const workspace::FileEntry& entry);
+/// LAZ (SPEC 8.1): marks the entry as failed with LazUnsupported, like a read
+/// failure that is retried only once the file changed. True if it was LAZ.
+bool markIfUnsupported(workspace::FileEntry& entry);
+AxisUnitInfo toAxisUnitInfo(const io::AxisUnit& unit);
 
 }  // namespace pointloom

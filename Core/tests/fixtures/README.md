@@ -1,11 +1,11 @@
-# PCD test fixtures
+# Test fixtures
 
-Small PCD files written by independent implementations, so the reader is not
+Small PCD and LAS files written by independent implementations, so the reader is not
 only checked against Pointloom's own test writer (which shares the reader's
 assumptions). `Core/tests/test_pcd_fixtures.cpp` decodes every file and
 compares it with the formulas below.
 
-PCL and Open3D are optional, one-off generators, **not** Pointloom
+PCL, Open3D and laspy are optional, one-off generators, **not** Pointloom
 dependencies: a normal build and the tests do not need them. The generator
 sources live in `gen/`, are not part of the main CMake build and do not run in
 CI. Only their output is committed.
@@ -14,6 +14,7 @@ CI. Only their output is committed.
 |---|---|---|---|
 | `pcl/` | PCL `pcl::PCDWriter` (`writeASCII` with precision 12, `writeBinary`, `writeBinaryCompressed`) | PCL 1.15.1 (Homebrew `pcl 1.15.1_8`), Apple clang 21.0.0, macOS 27.2.1 arm64 | 9 clouds x 3 formats |
 | `open3d/` | Open3D `o3d.io.write_point_cloud` (legacy) and `o3d.t.io.write_point_cloud` (tensor) | open3d 0.19.0, numpy 2.5.5, CPython 3.12 (via uv 0.13.10) | 4 clouds x 3 formats |
+| `las/` | laspy `LasData.write`, coordinate systems with `LasHeader.add_crs` | laspy 2.7.0, pyproj 3.8.0 (PROJ 9.8.1), numpy 2.5.5, CPython 3.12 (via uv 0.13.10) | 12 clouds (`Core/tests/test_las_fixtures.cpp`) |
 
 ## Regenerating
 
@@ -28,6 +29,9 @@ build-fixtures-pcl/gen_pcl_fixtures Core/tests/fixtures/pcl
 # Open3D (uv installs the versions pinned in the script's PEP 723 header
 # into an isolated environment; nothing is installed globally)
 uv run Core/tests/fixtures/gen/open3d/gen_open3d_fixtures.py Core/tests/fixtures/open3d
+
+# laspy (same; pyproj writes the coordinate systems)
+uv run Core/tests/fixtures/gen/laspy/gen_laspy_fixtures.py Core/tests/fixtures/las
 ```
 
 ## Reference values
@@ -97,3 +101,31 @@ Open3D (`open3d/<name>_{ascii,binary,binary_compressed}.pcd`, 40 points):
 
 Open3D's ASCII writer prints 10 significant digits, so `timestamp` loses its
 fraction in `tensor_f4_extra_ascii.pcd`; the test expects the rounded value.
+
+## LAS
+
+`las/<name>.las`, 40 points each, one per point format 0-10 in the lowest LAS
+version that defines it (and LAS 1.4 for 6-10), plus one with extra bytes.
+Record index `i` (file order); raw integers, world = raw * scale + offset:
+
+| Field | Value |
+|---|---|
+| `X`, `Y`, `Z` (raw) | `25 * (i % 64)`, `50 * ((i / 64) % 64)`, `12 * (i % 16) - 100` |
+| scale, offset | `0.01` and `(500000, 3500000, 50)`; geographic: `(1e-7, 1e-7, 0.01)` and `(117, 31, 0)` |
+| `intensity` | `(977 * i) % 65536` |
+| `classification` | formats 0-5: `i % 32`; 6-10: `(11 * i) % 256` |
+| withheld flag | `i % 4 == 1` (10 points) |
+| `gps_time` | `1.5 * i` |
+| `red`, `green`, `blue` (16-bit) | `(997 * i + 300) % 65536`, `(6151 * i + 7) % 65536`, `(389 * i + 4096) % 65536` |
+| same, 8-bit file (`pf2_v12_rgb8`) | the PCD formulas `(37 * i + 11) % 256`, `(91 * i + 7) % 256`, `(13 * i + 3) % 256` |
+| extra dims (`pf6_v14_extra`) | `height above ground` (uint16) `(3 * i) % 65536`, `range` (float64) `0.5 * i` |
+
+Coordinate systems, as laspy writes them: LAS 1.2 / 1.3 get GeoTIFF keys with
+the projected EPSG code and a citation but **no linear unit key**
+(`pf1_v12_utm`: EPSG:32650, `pf3_v12_rgb16_ftus`: EPSG:2227 in US survey
+feet, `pf5_v13_utm`), so Pointloom reports the unit as not specified (it
+does not resolve EPSG codes, SPEC 8.1). LAS 1.4 gets a WKT 2 record and the
+global encoding's WKT bit: `pf6_v14_utm` (EPSG:32650, metres), `pf7_v14_ftus`
+(EPSG:2227, US survey feet), `pf8_v14_geographic` (EPSG:4326, degrees) and
+`pf10_v14_compound` (EPSG:6339 + 6360: metres horizontally, US survey feet
+vertically).

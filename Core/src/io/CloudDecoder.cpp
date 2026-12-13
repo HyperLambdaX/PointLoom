@@ -1,4 +1,4 @@
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -31,17 +31,20 @@ uint64_t boundedRandom(SplitMix64& rng, uint64_t bound) noexcept {
   }
 }
 
-class DisplayDecoder {
+/// The shared decoding back end (SPEC 8.1 "读取层结构"): takes record batches
+/// from any format and writes the display buffers in block-shuffled order,
+/// then compacts them, builds the index map and the statistics.
+class DisplayBuilder {
  public:
-  DisplayDecoder(const PcdHeader& header, const DecodePlan& plan, const DecodeTarget& target, bool shuffle)
-      : h_(header), plan_(plan), t_(target) {
-    const uint64_t n = header.pointCount;
+  DisplayBuilder(const CloudHeader& header, const DecodePlan& plan, const DecodeTarget& target, bool shuffle)
+      : h_(header), L_(header.layout), plan_(plan), t_(target) {
+    const uint64_t n = L_.pointCount;
     const uint64_t fullBlocks = n / kBlock;
     hasPartialBlock_ = n % kBlock != 0;
 
     std::vector<uint32_t> order;
     if (shuffle) {
-      order = shuffledBlockOrder(fullBlocks, blockShuffleSeed(header.revision.size));
+      order = shuffledBlockOrder(fullBlocks, blockShuffleSeed(L_.revision.size));
     } else {
       order.resize(static_cast<size_t>(fullBlocks));
       std::iota(order.begin(), order.end(), 0u);
@@ -58,16 +61,22 @@ class DisplayDecoder {
     blockToRank_.assign(static_cast<size_t>(plan.blockCount), kNotLoaded);
     for (size_t r = 0; r < blockOrder_.size(); ++r) blockToRank_[blockOrder_[r]] = static_cast<uint32_t>(r);
 
-    const auto view = [&](int field) { return field >= 0 ? header.fields[static_cast<size_t>(field)].type : ScalarType::Float32; };
-    xt_ = view(header.x);
-    yt_ = view(header.y);
-    zt_ = view(header.z);
-    writeIntensity_ = t_.intensity != nullptr && header.hasIntensity();
-    writeColor_ = t_.rgba != nullptr && header.hasColor();
-    writeLabel_ = t_.label != nullptr && header.hasLabel();
-    if (writeIntensity_) it_ = view(header.intensity);
+    const auto view = [&](int field) { return field >= 0 ? L_.fields[static_cast<size_t>(field)].type : ScalarType::Float32; };
+    xt_ = view(L_.x);
+    yt_ = view(L_.y);
+    zt_ = view(L_.z);
+    scale_[0] = header.scale.x;
+    scale_[1] = header.scale.y;
+    scale_[2] = header.scale.z;
+    offset_[0] = header.offset.x;
+    offset_[1] = header.offset.y;
+    offset_[2] = header.offset.z;
+    writeIntensity_ = t_.intensity != nullptr && L_.hasIntensity();
+    writeColor_ = t_.rgba != nullptr && L_.hasColor();
+    writeLabel_ = t_.label != nullptr && L_.hasLabel();
+    if (writeIntensity_) it_ = view(L_.intensity);
     if (writeLabel_) {
-      lt_ = view(header.label);
+      lt_ = view(L_.label);
       labels_ = std::make_unique<LabelHistogram>();
     }
     pending_.reserve(static_cast<size_t>(std::min<uint64_t>(n, kOriginSampleSize)));
@@ -76,16 +85,28 @@ class DisplayDecoder {
   void consume(const RecordBatch& b) {
     // Common layouts get a loop without per-value type dispatch.
     if (xt_ == yt_ && yt_ == zt_) {
-      if (xt_ == ScalarType::Float32) {
-        consumeWith(b, [](const uint8_t* p, ScalarType) { return static_cast<double>(loadUnaligned<float>(p)); });
+      if (!h_.scaled && xt_ == ScalarType::Float32) {
+        consumeWith(b, [](const uint8_t* p, ScalarType, int) { return static_cast<double>(loadUnaligned<float>(p)); });
         return;
       }
-      if (xt_ == ScalarType::Float64) {
-        consumeWith(b, [](const uint8_t* p, ScalarType) { return loadUnaligned<double>(p); });
+      if (!h_.scaled && xt_ == ScalarType::Float64) {
+        consumeWith(b, [](const uint8_t* p, ScalarType, int) { return loadUnaligned<double>(p); });
+        return;
+      }
+      if (h_.scaled && xt_ == ScalarType::Int32) {  // LAS
+        consumeWith(b, [this](const uint8_t* p, ScalarType, int axis) {
+          return static_cast<double>(loadUnaligned<int32_t>(p)) * scale_[axis] + offset_[axis];
+        });
         return;
       }
     }
-    consumeWith(b, [](const uint8_t* p, ScalarType t) { return loadAsDouble(p, t); });
+    if (h_.scaled) {
+      consumeWith(b, [this](const uint8_t* p, ScalarType t, int axis) {
+        return loadAsDouble(p, t) * scale_[axis] + offset_[axis];
+      });
+      return;
+    }
+    consumeWith(b, [](const uint8_t* p, ScalarType t, int) { return loadAsDouble(p, t); });
   }
 
   /// Origin for clouds with fewer valid points than the sample, compaction,
@@ -101,7 +122,7 @@ class DisplayDecoder {
     uint64_t loaded = 0;
     for (uint32_t m : masks_) loaded += static_cast<uint64_t>(std::popcount(m));
     if (loaded != plan_.capacity) compact();
-    out.indexMap = IndexMap(h_.pointCount, std::move(blockOrder_), std::move(masks_));
+    out.indexMap = IndexMap(L_.pointCount, std::move(blockOrder_), std::move(masks_));
     const double t1 = seconds(clock);
     out.timings.shuffleMs += (t1 - t0) * 1000.0;
 
@@ -116,10 +137,11 @@ class DisplayDecoder {
                                       std::fabs(lb.min.y - origin_.y), std::fabs(lb.max.y - origin_.y),
                                       std::fabs(lb.min.z - origin_.z), std::fabs(lb.max.z - origin_.z)});
     }
-    s.sourcePointCount = h_.pointCount;
+    s.sourcePointCount = L_.pointCount;
     s.validPointCount = valid_;
     s.loadedPointCount = loaded;
-    s.sourceQuantization = sourceQuantization(h_, sourceBounds_);
+    s.withheldPointCount = withheld_;
+    s.sourceQuantization = sourceQuantizationMetres(h_, sourceBounds_);
     if (labels_) {
       s.labelCounts = labels_->counts();
       s.untrackedLabelPoints = labels_->untracked();
@@ -154,16 +176,17 @@ class DisplayDecoder {
 
   template <typename Load>
   void consumeWith(const RecordBatch& b, Load load) {
-    const FieldView xv = b.fields[static_cast<size_t>(h_.x)];
-    const FieldView yv = b.fields[static_cast<size_t>(h_.y)];
-    const FieldView zv = b.fields[static_cast<size_t>(h_.z)];
+    const FieldView xv = b.fields[static_cast<size_t>(L_.x)];
+    const FieldView yv = b.fields[static_cast<size_t>(L_.y)];
+    const FieldView zv = b.fields[static_cast<size_t>(L_.z)];
     for (size_t k = 0; k < b.count; ++k) {
-      const double x = load(xv.base + k * xv.stride, xt_);
-      const double y = load(yv.base + k * yv.stride, yt_);
-      const double z = load(zv.base + k * zv.stride, zt_);
+      const double x = load(xv.base + k * xv.stride, xt_, 0);
+      const double y = load(yv.base + k * yv.stride, yt_, 1);
+      const double z = load(zv.base + k * zv.stride, zt_, 2);
       if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z))) continue;  // stays a gap
       ++valid_;
       sourceBounds_.extend({x, y, z});
+      if (h_.withheldField >= 0 && (*b.at(h_.withheldField, k) & h_.withheldMask) != 0) ++withheld_;
 
       const uint64_t record = b.first + k;
       const uint32_t rank = blockToRank_[static_cast<size_t>(record / kBlock)];
@@ -174,9 +197,10 @@ class DisplayDecoder {
         masks_[rank] |= 1u << offset;
         writeAttributes(slot, b, k);
       }
+      if (writeColor_ && L_.colorSource == ColorSource::Rgb16) writeRgb16(slot, b, k);
       if (writeLabel_) {
         // Counted for every valid point, loaded or not (the legend's counts).
-        const LabelValue label = loadAsLabel(b.at(h_.label, k), lt_);
+        const LabelValue label = loadAsLabel(b.at(L_.label, k), lt_) & h_.labelMask;
         labels_->add(label);
         if (slot != kNoSlot) t_.label[slot] = label;
       }
@@ -191,20 +215,42 @@ class DisplayDecoder {
 
   void writeAttributes(uint64_t slot, const RecordBatch& b, size_t k) {
     if (writeIntensity_) {
-      const uint8_t* p = b.at(h_.intensity, k);
+      const uint8_t* p = b.at(L_.intensity, k);
       t_.intensity[slot] = it_ == ScalarType::Float32 ? loadUnaligned<float>(p)
                                                       : static_cast<IntensityValue>(loadAsDouble(p, it_));
     }
     if (writeColor_) {
-      switch (h_.colorSource) {
-        case ColorSource::Rgba: t_.rgba[slot] = unpackArgb(loadUnaligned<uint32_t>(b.at(h_.color, k)), true); break;
-        case ColorSource::Rgb: t_.rgba[slot] = unpackArgb(loadUnaligned<uint32_t>(b.at(h_.color, k)), false); break;
+      switch (L_.colorSource) {
+        case ColorSource::Rgba: t_.rgba[slot] = unpackArgb(loadUnaligned<uint32_t>(b.at(L_.color, k)), true); break;
+        case ColorSource::Rgb: t_.rgba[slot] = unpackArgb(loadUnaligned<uint32_t>(b.at(L_.color, k)), false); break;
         case ColorSource::SeparateRgb:
-          t_.rgba[slot] = Rgba8{*b.at(h_.red, k), *b.at(h_.green, k), *b.at(h_.blue, k), 255};
+          t_.rgba[slot] = Rgba8{*b.at(L_.red, k), *b.at(L_.green, k), *b.at(L_.blue, k), 255};
           break;
+        case ColorSource::Rgb16:  // writeRgb16(): every valid point takes part in the 8 / 16-bit decision
         case ColorSource::None: break;
       }
     }
+  }
+
+  /// LAS colours (SPEC 8.1): 16-bit channels that often hold 8-bit values.
+  /// The low byte is written until a value above 255 shows up; then the
+  /// colours written so far are cleared (their high byte is 0, exactly what
+  /// 16-bit values <= 255 give) and every colour takes the high byte.
+  void writeRgb16(uint64_t slot, const RecordBatch& b, size_t k) {
+    const uint16_t r = loadUnaligned<uint16_t>(b.at(L_.red, k));
+    const uint16_t g = loadUnaligned<uint16_t>(b.at(L_.green, k));
+    const uint16_t bl = loadUnaligned<uint16_t>(b.at(L_.blue, k));
+    if (!wideColor_ && (r | g | bl) > 255) {
+      wideColor_ = true;
+      for (uint64_t i = 0; i < plan_.capacity; ++i) {
+        Rgba8& c = t_.rgba[i];
+        c.r = c.g = c.b = 0;
+      }
+    }
+    if (slot == kNoSlot) return;
+    const int shift = wideColor_ ? 8 : 0;
+    t_.rgba[slot] = Rgba8{static_cast<uint8_t>(r >> shift), static_cast<uint8_t>(g >> shift),
+                          static_cast<uint8_t>(bl >> shift), 255};
   }
 
   void writePosition(uint64_t slot, double x, double y, double z) {
@@ -234,8 +280,8 @@ class DisplayDecoder {
   }
 
   uint32_t blockLength(size_t rank) const noexcept {
-    if (hasPartialBlock_ && blockOrder_[rank] == h_.pointCount / kBlock) {
-      return static_cast<uint32_t>(h_.pointCount % kBlock);
+    if (hasPartialBlock_ && blockOrder_[rank] == L_.pointCount / kBlock) {
+      return static_cast<uint32_t>(L_.pointCount % kBlock);
     }
     return kBlock;
   }
@@ -272,7 +318,8 @@ class DisplayDecoder {
     }
   }
 
-  const PcdHeader& h_;
+  const CloudHeader& h_;
+  const PcdHeader& L_;  // the record layout
   DecodePlan plan_;
   DecodeTarget t_;
   bool hasPartialBlock_ = false;
@@ -281,7 +328,10 @@ class DisplayDecoder {
   std::vector<uint32_t> blockToRank_;  // source block -> rank or kNotLoaded
   ScalarType xt_ = ScalarType::Float32, yt_ = ScalarType::Float32, zt_ = ScalarType::Float32;
   ScalarType it_ = ScalarType::Float32, lt_ = ScalarType::UInt32;
+  double scale_[3] = {1.0, 1.0, 1.0};
+  double offset_[3] = {0.0, 0.0, 0.0};
   bool writeIntensity_ = false, writeColor_ = false, writeLabel_ = false;
+  bool wideColor_ = false;  // Rgb16: a channel value above 255 was seen
 
   std::unique_ptr<LabelHistogram> labels_;  // when labels are decoded
   std::vector<Pending> pending_;
@@ -290,13 +340,14 @@ class DisplayDecoder {
   Bounds3d sourceBounds_;
   Bounds3d loadedBounds_;  // subset loads only
   uint64_t valid_ = 0;
+  uint64_t withheld_ = 0;
 };
 
 }  // namespace
 
-DecodePlan planDecode(const PcdHeader& header, uint64_t maxLoadedPoints) noexcept {
+DecodePlan planDecode(const CloudHeader& header, uint64_t maxLoadedPoints) noexcept {
   DecodePlan p;
-  const uint64_t n = header.pointCount;
+  const uint64_t n = header.pointCount();
   p.sourcePointCount = n;
   p.blockCount = (n + kBlock - 1) / kBlock;
   if (maxLoadedPoints >= n) {
@@ -328,24 +379,8 @@ std::vector<uint32_t> shuffledBlockOrder(uint64_t count, uint64_t seed) {
   return order;
 }
 
-double sourceQuantization(const PcdHeader& header, const Bounds3d& sourceBounds) noexcept {
-  if (sourceBounds.empty() || header.x < 0 || header.y < 0 || header.z < 0) return 0.0;
-  const double lo[3] = {sourceBounds.min.x, sourceBounds.min.y, sourceBounds.min.z};
-  const double hi[3] = {sourceBounds.max.x, sourceBounds.max.y, sourceBounds.max.z};
-  const int fields[3] = {header.x, header.y, header.z};
-  double q = 0.0;
-  for (int a = 0; a < 3; ++a) {
-    const double magnitude = std::max(std::fabs(lo[a]), std::fabs(hi[a]));
-    const ScalarType t = header.fields[static_cast<size_t>(fields[a])].type;
-    double spacing = 1.0;  // integer coordinates: one unit
-    if (t == ScalarType::Float32) spacing = float32Spacing(magnitude);
-    else if (t == ScalarType::Float64) spacing = float64Spacing(magnitude);
-    q = std::max(q, spacing);
-  }
-  return q;
-}
-
-uint64_t estimateDecodePeakBytes(const PcdHeader& header, const DecodePlan& plan, size_t chunkBytes) noexcept {
+uint64_t estimateDecodePeakBytes(const CloudHeader& cloud, const DecodePlan& plan, size_t chunkBytes) noexcept {
+  const PcdHeader& header = cloud.layout;
   uint64_t bytes = plan.capacity * plan.displayBytesPerPoint();
   bytes += plan.loadedBlockCount * 3 * sizeof(uint32_t) + sizeof(uint32_t);  // index map
   bytes += plan.blockCount * sizeof(uint32_t);                               // block -> rank
@@ -363,13 +398,18 @@ uint64_t estimateDecodePeakBytes(const PcdHeader& header, const DecodePlan& plan
   return bytes;
 }
 
-DecodeResult decodePcd(const std::filesystem::path& path, const PcdHeader& header, const DecodeTarget& target,
-                       const DecodeOptions& options, const std::atomic<bool>* cancel) noexcept {
+DecodeResult decodeCloud(const std::filesystem::path& path, const CloudHeader& cloud, const DecodeTarget& target,
+                         const DecodeOptions& options, const std::atomic<bool>* cancel) noexcept {
   DecodeResult out;
+  if (cloud.compressed()) {
+    out.error = ReadError::make(ReadErrorCode::LazUnsupported);
+    return out;
+  }
+  const PcdHeader& header = cloud.layout;
   try {
     const Clock* clock = options.clock;
     const double tStart = seconds(clock);
-    out.plan = planDecode(header, options.maxLoadedPoints);
+    out.plan = planDecode(cloud, options.maxLoadedPoints);
     if (target.capacity < out.plan.capacity || (out.plan.capacity > 0 && target.positions == nullptr)) {
       out.error = ReadError::make(ReadErrorCode::Internal, "target");
       return out;
@@ -390,6 +430,7 @@ DecodeResult decodePcd(const std::filesystem::path& path, const PcdHeader& heade
       need(header.blue);
     }
     if (target.label != nullptr) need(header.label);
+    need(cloud.withheldField);
 
     ReadControl control;
     control.chunkBytes = options.chunkBytes;
@@ -404,7 +445,7 @@ DecodeResult decodePcd(const std::filesystem::path& path, const PcdHeader& heade
     }
 
     const double tOrder = seconds(clock);
-    DisplayDecoder decoder(header, out.plan, target, options.shuffleBlocks);
+    DisplayBuilder decoder(cloud, out.plan, target, options.shuffleBlocks);
     const double tLoop = seconds(clock);
     out.timings.shuffleMs = (tLoop - tOrder) * 1000.0;
 

@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/data/PointLayout.hpp"
 #include "support/PcdTestWriter.hpp"
 
@@ -96,8 +96,8 @@ struct DisplayBuffers {
 /// Reads the header and decodes `path` into `buffers`.
 inline io::DecodeResult decodeFile(const std::filesystem::path& path, DisplayBuffers& buffers,
                                    io::DecodeOptions options = {}, io::PcdHeader* headerOut = nullptr) {
-  io::PcdHeader header;
-  const io::ReadError e = io::readPcdHeader(path, header);
+  io::CloudHeader header;
+  const io::ReadError e = io::readCloudHeader(path, header);
   if (!e.ok()) {
     io::DecodeResult r;
     r.error = e;
@@ -105,8 +105,8 @@ inline io::DecodeResult decodeFile(const std::filesystem::path& path, DisplayBuf
   }
   const io::DecodePlan plan = io::planDecode(header, options.maxLoadedPoints);
   const io::DecodeTarget target = buffers.target(plan);
-  io::DecodeResult r = io::decodePcd(path, header, target, options, nullptr);
-  if (headerOut != nullptr) *headerOut = std::move(header);
+  io::DecodeResult r = io::decodeCloud(path, header, target, options, nullptr);
+  if (headerOut != nullptr) *headerOut = std::move(header.layout);
   return r;
 }
 

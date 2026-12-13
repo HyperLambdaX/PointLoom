@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "io/PcdHeader.hpp"
 #include "support/PcdTestWriter.hpp"
 #include "support/ReferenceCloud.hpp"
@@ -57,7 +57,7 @@ TEST_CASE("Differences from PCL 1.15: header", "[pcd][pcl-differences]") {
     const HeaderParseResult r = parse(xyzFile("SENSOR front 2\n"));
     REQUIRE(r.error.ok());
     REQUIRE(r.header.warnings.size() == 1);
-    CHECK(r.header.warnings[0].code == PcdWarningCode::UnknownKeyword);
+    CHECK(r.header.warnings[0].code == HeaderWarningCode::UnknownKeyword);
     CHECK(r.header.warnings[0].token == "SENSOR");
     CHECK(r.header.pointCount == 2);  // the lines after it are still read
   }
@@ -129,7 +129,7 @@ TEST_CASE("Differences from PCL 1.15: header", "[pcd][pcl-differences]") {
     CHECK(r.header.fields[1].name == "y");
     CHECK(r.header.fields[1].recordOffset == 4);
     REQUIRE(r.header.warnings.size() == 1);
-    CHECK(r.header.warnings[0].code == PcdWarningCode::FieldDropped);
+    CHECK(r.header.warnings[0].code == HeaderWarningCode::FieldDropped);
     CHECK(r.header.warnings[0].token == "junk");
     CHECK(r.header.warnings[0].line == 4);
   }

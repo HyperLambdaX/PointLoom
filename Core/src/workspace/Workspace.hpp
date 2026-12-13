@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "io/PcdHeader.hpp"
+#include "io/CloudHeader.hpp"
 #include "pointloom/Facade.hpp"
 #include "workspace/Scanner.hpp"
 #include "workspace/Search.hpp"
@@ -30,7 +30,7 @@ struct FileEntry {
   int64_t listedMtimeNs = 0;
 
   MetaState meta = MetaState::Pending;
-  std::shared_ptr<const io::PcdHeader> header;  // when meta == Ready
+  std::shared_ptr<const io::CloudHeader> header;  // when meta == Ready
   io::ReadError metaError;                      // when meta == Failed
   io::FileRevision metaRevision;                // revision of the last header read
 

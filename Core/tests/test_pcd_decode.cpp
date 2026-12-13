@@ -13,7 +13,7 @@
 
 #include "data/Random.hpp"
 #include "data/RenderCloud.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/backend/GpuAllocator.hpp"
 #include "support/PcdTestWriter.hpp"
 #include "support/ReferenceCloud.hpp"
@@ -74,6 +74,7 @@ Rgba8 expectedColor(const PcdHeader& h, uint64_t i) {
                    static_cast<uint8_t>(refAlpha(i))};
     case ColorSource::Rgb:
     case ColorSource::SeparateRgb:
+    case ColorSource::Rgb16:
       return Rgba8{static_cast<uint8_t>(refRed(i)), static_cast<uint8_t>(refGreen(i)), static_cast<uint8_t>(refBlue(i)),
                    255};
     case ColorSource::None: break;
@@ -415,8 +416,8 @@ TEST_CASE("Decoding with GpuAllocator memory and building a RenderCloud", "[pcd]
   const auto path = dir.file("alloc.pcd");
   writePcd(path, spec, ref.valueFn(spec));
 
-  PcdHeader header;
-  REQUIRE(readPcdHeader(path, header).ok());
+  CloudHeader header;
+  REQUIRE(readCloudHeader(path, header).ok());
   const DecodePlan plan = planDecode(header);
   REQUIRE(plan.rgba);
   REQUIRE(plan.label);
@@ -431,7 +432,7 @@ TEST_CASE("Decoding with GpuAllocator memory and building a RenderCloud", "[pcd]
   target.positions = static_cast<PackedPosition*>(positions.cpuPtr);
   target.rgba = static_cast<Rgba8*>(rgba.cpuPtr);
   target.label = static_cast<LabelValue*>(label.cpuPtr);
-  DecodeResult r = decodePcd(path, header, target, {}, nullptr);
+  DecodeResult r = decodeCloud(path, header, target, {}, nullptr);
   REQUIRE(r.ok());
 
   RenderCloud cloud;
