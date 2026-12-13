@@ -130,12 +130,15 @@ class DisplayBuilder {
     s.origin = origin_;
     s.sourceBounds = sourceBounds_;
     s.loadedBounds = plan_.subset ? loadedBounds_ : sourceBounds_;
-    // max |x - origin| over the loaded points is reached at their bounds.
+    // max |x - origin| over the loaded points is reached at their bounds;
+    // x / y and z apart, since their units can differ.
     if (!s.loadedBounds.empty() && loaded > 0) {
       const Bounds3d& lb = s.loadedBounds;
-      s.maxLocalMagnitude = std::max({std::fabs(lb.min.x - origin_.x), std::fabs(lb.max.x - origin_.x),
-                                      std::fabs(lb.min.y - origin_.y), std::fabs(lb.max.y - origin_.y),
-                                      std::fabs(lb.min.z - origin_.z), std::fabs(lb.max.z - origin_.z)});
+      s.maxLocalHorizontal = std::max({std::fabs(lb.min.x - origin_.x), std::fabs(lb.max.x - origin_.x),
+                                       std::fabs(lb.min.y - origin_.y), std::fabs(lb.max.y - origin_.y)});
+      s.maxLocalVertical = std::max(std::fabs(lb.min.z - origin_.z), std::fabs(lb.max.z - origin_.z));
+      s.maxLocalMetres = std::max(s.maxLocalHorizontal * h_.crs.horizontal.metresPerUnit,
+                                  s.maxLocalVertical * h_.crs.vertical.metresPerUnit);
     }
     s.sourcePointCount = L_.pointCount;
     s.validPointCount = valid_;

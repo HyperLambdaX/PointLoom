@@ -702,6 +702,54 @@ TEST_CASE("LAS: source quantization in metres with the coordinate system's units
   CHECK(s.sourceQuantization == Catch::Approx(1e-7 * kMetresPerDegree));
 }
 
+TEST_CASE("LAS: local magnitudes per axis group in the file's units, the 50 km check in metres", "[las][crs]") {
+  TempDir dir;
+  auto decode = [&](Vec3d scale, std::vector<LasRecord> vlrs, const LasPointFn& point) {
+    LasSpec spec;
+    spec.pointFormat = 0;
+    spec.pointCount = 101;  // the origin is the middle point
+    spec.scale = scale;
+    spec.vlrs = std::move(vlrs);
+    writeLas(dir.file("m.las"), spec, point);
+    Decoded d = decodeLas(dir.file("m.las"));
+    REQUIRE(d.result.ok());
+    return d.result.stats;
+  };
+  // Geographic: x within +-0.005 degrees, z over 0-40 m around 20 m. The vertical
+  // magnitude is the larger number, not the larger distance (maintainer's M6 check).
+  CloudStats s = decode({1e-7, 1e-7, 0.001}, geoTiffRecords({{1024, 2}, {2048, 4326}}), [](uint64_t i) {
+    LasPoint p;
+    p.x = (static_cast<int32_t>(i) - 50) * 1000;
+    p.z = static_cast<int32_t>(i) * 400;
+    return p;
+  });
+  CHECK(s.maxLocalHorizontal == Catch::Approx(0.005));
+  CHECK(s.maxLocalVertical == Catch::Approx(20.0));
+  CHECK(s.maxLocalMetres == Catch::Approx(0.005 * kMetresPerDegree));
+  CHECK_FALSE(s.largeLocalMagnitude());
+
+  auto spanX = [](int32_t step) {
+    return [step](uint64_t i) {
+      LasPoint p;
+      p.x = (static_cast<int32_t>(i) - 50) * step;
+      return p;
+    };
+  };
+  const auto feet = geoTiffRecords({{1024, 1}, {3072, 2227}, {3076, 9002}});
+  // 60,000 ft is 18.3 km: no warning (it used to be compared in feet).
+  s = decode({0.01, 0.01, 0.01}, feet, spanX(120000));
+  CHECK(s.maxLocalHorizontal == Catch::Approx(60000.0));
+  CHECK(s.maxLocalMetres == Catch::Approx(60000.0 * 0.3048));
+  CHECK_FALSE(s.largeLocalMagnitude());
+  // 200,000 ft is 61 km.
+  s = decode({0.01, 0.01, 0.01}, feet, spanX(400000));
+  CHECK(s.largeLocalMagnitude());
+  // Units not specified: metres.
+  s = decode({0.01, 0.01, 0.01}, {}, spanX(120000));
+  CHECK(s.maxLocalMetres == Catch::Approx(60000.0));
+  CHECK(s.largeLocalMagnitude());
+}
+
 TEST_CASE("LAS: the same shape far from the origin gives the same local coordinates", "[las][precision]") {
   TempDir dir;
   const LasPointFn point = [](uint64_t i) { return refPoint(i); };

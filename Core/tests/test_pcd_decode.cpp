@@ -274,7 +274,9 @@ TEST_CASE("Empty, single-point and all-invalid clouds", "[pcd][decode]") {
       CHECK(r.stats.robustBounds.empty());
       CHECK(r.stats.principalYaw.has_value() == e.stats.principalYaw.has_value());
       CHECK(r.stats.intensityLo.has_value() == e.stats.intensityLo.has_value());
-      CHECK(r.stats.maxLocalMagnitude == e.stats.maxLocalMagnitude);
+      CHECK(r.stats.maxLocalHorizontal == e.stats.maxLocalHorizontal);
+      CHECK(r.stats.maxLocalVertical == e.stats.maxLocalVertical);
+      CHECK(r.stats.maxLocalMetres == e.stats.maxLocalMetres);
       CHECK(r.stats.sourceQuantization == e.stats.sourceQuantization);
     }
   }

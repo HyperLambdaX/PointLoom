@@ -70,7 +70,7 @@ struct InspectorView: View {
             }
             Section("Coordinates") {
                 row("Source Spacing", info.sourceSpacing)
-                row("Max Local Magnitude", info.maxLocal)
+                ForEach(info.localMagnitudes, id: \.0) { label, value in row(label, value) }
                 Text(info.coordinateNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -120,7 +120,8 @@ struct InspectorView: View {
         var fields: [Field] = []
         var sourceMin = "—", sourceMax = "—", robustMin = "—", robustMax = "—", origin = "—"
         var sourceSpacing = "—"
-        var maxLocal = "—"
+        /// One row, or x / y and z apart when their units differ.
+        var localMagnitudes = [("Max Local Magnitude", "—")]
         var coordinateNote = "Display-reconstructed coordinates (origin + local float32)."
         var warnings: [String] = []
         var timings: [(String, String)] = []
@@ -197,9 +198,20 @@ struct InspectorView: View {
             robustMax = Formatting.coordinates(i.robustBoundsMax, horizontal: h, vertical: v)
             origin = Formatting.coordinates(i.origin, horizontal: h, vertical: v)
             sourceSpacing = Info.length(i.sourceQuantization)  // metres (SPEC 8.1)
-            // Local magnitudes are in the file's units (the larger ones are horizontal).
-            maxLocal = Info.length(i.maxLocalMagnitude, unit: h)
-            coordinateNote = "Display-reconstructed coordinates; spacing ≈ \(Info.length(i.displayQuantization, unit: h))."
+            // Local magnitudes and their float32 spacing in the file's units: x / y
+            // and z apart when the units differ (geographic: degrees and metres).
+            if Formatting.unitSymbol(h) == Formatting.unitSymbol(v) {
+                let magnitude = max(i.maxLocalHorizontal, i.maxLocalVertical)
+                let spacing = max(i.displayQuantizationHorizontal, i.displayQuantizationVertical)
+                localMagnitudes = [("Max Local Magnitude", Info.length(magnitude, unit: h))]
+                coordinateNote = "Display-reconstructed coordinates; spacing ≈ \(Info.length(spacing, unit: h))."
+            } else {
+                localMagnitudes = [("Max Local Magnitude XY", Info.length(i.maxLocalHorizontal, unit: h)),
+                                   ("Max Local Magnitude Z", Info.length(i.maxLocalVertical, unit: v))]
+                coordinateNote = "Display-reconstructed coordinates; spacing ≈ "
+                    + "\(Info.length(i.displayQuantizationHorizontal, unit: h)) in XY, "
+                    + "\(Info.length(i.displayQuantizationVertical, unit: v)) in Z."
+            }
             if i.coarseQuantization {
                 warnings.append("The source coordinates are coarse (spacing ≈ \(Info.length(i.sourceQuantization))).")
             }

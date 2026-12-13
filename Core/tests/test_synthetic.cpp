@@ -1,4 +1,5 @@
 #include <catch_amalgamated.hpp>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <vector>
@@ -28,8 +29,9 @@ TEST_CASE("synthetic cloud is deterministic and uses a local origin", "[syntheti
   REQUIRE(sa->origin.x < sa->sourceBounds.max.x);
   REQUIRE(sa->origin.y > sa->sourceBounds.min.y);
   REQUIRE(sa->origin.y < sa->sourceBounds.max.y);
-  REQUIRE(sa->maxLocalMagnitude < 400.0f);
-  REQUIRE(float32Spacing(sa->maxLocalMagnitude) < 1e-4);  // well under a millimetre
+  REQUIRE(sa->maxLocalMetres < 400.0f);
+  REQUIRE(sa->maxLocalMetres == std::max(sa->maxLocalHorizontal, sa->maxLocalVertical));
+  REQUIRE(float32Spacing(sa->maxLocalMetres) < 1e-4);  // well under a millimetre
 
   // Robust bounds sit inside the exact bounds.
   REQUIRE(sa->robustBounds.min.x >= sa->sourceBounds.min.x);
@@ -42,7 +44,7 @@ TEST_CASE("local positions reconstruct world coordinates", "[synthetic]") {
   std::vector<PackedPosition> local(spec.pointCount);
   const auto stats = generateSyntheticCloud(spec, local.data(), nullptr);
   REQUIRE(stats);
-  const double tolerance = float32Spacing(stats->maxLocalMagnitude);
+  const double tolerance = float32Spacing(stats->maxLocalMetres);
   for (uint64_t i = 0; i < spec.pointCount; i += 37) {
     const Vec3d world = syntheticPoint(spec, i);
     const Vec3d rebuilt = stats->origin + Vec3d{local[i].x, local[i].y, local[i].z};
