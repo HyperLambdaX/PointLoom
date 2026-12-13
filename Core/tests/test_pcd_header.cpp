@@ -124,7 +124,7 @@ TEST_CASE("Unknown keywords are skipped with a warning; unknown DATA is an error
   const HeaderParseResult r = parse(withBinaryData(text, 24));
   REQUIRE(r.error.ok());
   REQUIRE(r.header.warnings.size() == 1);
-  CHECK(r.header.warnings[0].code == PcdWarningCode::UnknownKeyword);
+  CHECK(r.header.warnings[0].code == HeaderWarningCode::UnknownKeyword);
   CHECK(r.header.warnings[0].token == "SENSOR");
   CHECK(r.header.warnings[0].line == 11);
 
@@ -322,7 +322,7 @@ TEST_CASE("Field roles follow the priority lists", "[pcd][header]") {
     CHECK(r.header.x == 0);
     CHECK(r.header.intensity == 3);
     REQUIRE(r.header.warnings.size() == 1);
-    CHECK(r.header.warnings[0].code == PcdWarningCode::DuplicateFieldName);
+    CHECK(r.header.warnings[0].code == HeaderWarningCode::DuplicateFieldName);
     CHECK(r.header.fields[5].role == FieldRole::Padding);
   }
   SECTION("integer coordinates") {

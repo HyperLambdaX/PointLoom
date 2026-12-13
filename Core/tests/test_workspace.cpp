@@ -67,7 +67,7 @@ TEST_CASE("Search: keywords, case, Chinese, match ranges", "[workspace][search]"
   CHECK((zr[0].begin == 7 && zr[0].end == 13));
 }
 
-TEST_CASE("Folder scan: PCD files only, no hidden entries, packages or linked folders", "[workspace][scan]") {
+TEST_CASE("Folder scan: point cloud files only, no hidden entries, packages or linked folders", "[workspace][scan]") {
   TempDir dir;
   const fs::path root = dir.path();
   auto touch = [](const fs::path& p) {
@@ -77,6 +77,9 @@ TEST_CASE("Folder scan: PCD files only, no hidden entries, packages or linked fo
   touch(root / "a.pcd");
   touch(root / "B.PCD");
   touch(root / "notes.txt");
+  touch(root / "scan.las");
+  touch(root / "tile.LAZ");
+  touch(root / "scan.las.bak");
   touch(root / "sub" / "deeper" / "c.Pcd");
   touch(root / ".hidden.pcd");
   touch(root / ".git" / "d.pcd");
@@ -99,11 +102,17 @@ TEST_CASE("Folder scan: PCD files only, no hidden entries, packages or linked fo
   });
   REQUIRE(sawDone);
   std::sort(found.begin(), found.end());
-  CHECK(found == std::vector<std::string>{"B.PCD", "a.pcd", "link_to_a.pcd", "outside/g.pcd", "sub/deeper/c.Pcd"});
+  CHECK(found == std::vector<std::string>{"B.PCD", "a.pcd", "link_to_a.pcd", "outside/g.pcd", "scan.las", "sub/deeper/c.Pcd",
+                                          "tile.LAZ"});
 
-  CHECK(hasPcdExtension("x.PcD"));
-  CHECK_FALSE(hasPcdExtension(".pcd"));
-  CHECK_FALSE(hasPcdExtension("x.pcd.txt"));
+  CHECK(io::hasCloudExtension("x.PcD"));
+  CHECK_FALSE(io::hasCloudExtension(".pcd"));
+  CHECK_FALSE(io::hasCloudExtension("x.pcd.txt"));
+  CHECK(io::hasCloudExtension("x.Las"));
+  CHECK(io::hasCloudExtension("x.laz"));
+  CHECK_FALSE(io::hasCloudExtension(".las"));
+  CHECK(io::hasLasExtension("x.LAZ"));
+  CHECK_FALSE(io::hasLasExtension("x.pcd"));
   CHECK(isPackageDirectory("Thing.APP"));
   CHECK_FALSE(isPackageDirectory("scan.v2"));
 

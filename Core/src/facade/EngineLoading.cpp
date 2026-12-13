@@ -240,7 +240,7 @@ void Engine::Impl::startHeaderPhase(LoadJob& job) {
 
 bool Engine::Impl::admit(LoadJob& job) {
   const uint64_t id = job.id;
-  const io::PcdHeader& header = *job.header;
+  const io::CloudHeader& header = *job.header;
   const io::DecodePlan full = io::planDecode(header);
   const uint64_t fullPeak = io::estimateDecodePeakBytes(header, full);
   const uint64_t budget = ledger_.budget();
@@ -355,7 +355,7 @@ void Engine::Impl::startDecode(LoadJob& job) {
   target.rgba = job.buffers.rgbaPtr;
   target.label = job.buffers.labelPtr;
   const std::filesystem::path path = workspace_.absolutePath(*entry);
-  const std::shared_ptr<const io::PcdHeader> header = job.header;
+  const std::shared_ptr<const io::CloudHeader> header = job.header;
   const std::shared_ptr<std::atomic<bool>> cancel = job.cancel;
   const std::shared_ptr<std::atomic<uint64_t>> progress = job.progress;
   const uint64_t maxLoaded = job.plan.subset ? job.plan.capacity : std::numeric_limits<uint64_t>::max();
@@ -367,7 +367,7 @@ void Engine::Impl::startDecode(LoadJob& job) {
     options.clock = clock;
     options.maxLoadedPoints = maxLoaded;
     options.progress = progress.get();
-    ev.result = io::decodePcd(path, *header, target, options, cancel.get());
+    ev.result = io::decodeCloud(path, *header, target, options, cancel.get());
     // Worker threads never touch engine state; they only enqueue (ADR-013).
     events_.push(std::move(ev));
     notifier_.signalPendingWork();
@@ -408,8 +408,14 @@ void Engine::Impl::handleEvent(LoadHeaderRead& e) {
   entry->meta = workspace::MetaState::Ready;
   entry->metaError = {};
   entry->header = r.header;
-  job->header = std::move(r.header);
   workspace_.touch();
+  if (markIfUnsupported(*entry)) {  // LAZ: the header is known, the points are not read (SPEC 8.1)
+    retireJob(id);
+    failRequest(file, toFileError(entry->loadError));
+    jobEnded();
+    return;
+  }
+  job->header = std::move(r.header);
   admit(*job);
 }
 
@@ -458,7 +464,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   if (!r.ok()) {
     entry->loadFailed = true;
     entry->loadError = r.error;
-    entry->loadFailedRevision = job->header ? job->header->revision : io::FileRevision{};
+    entry->loadFailedRevision = job->header ? job->header->revision() : io::FileRevision{};
     retireJob(id);
     failRequest(file, toFileError(r.error));
     workspace_.touch();
@@ -468,8 +474,8 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
 
   entry->precisionWarning = r.stats.coarseQuantization();
   if (job->header) {  // later refreshes compare against what was decoded
-    entry->fileBytes = job->header->revision.size;
-    entry->listedMtimeNs = job->header->revision.mtimeNs;
+    entry->fileBytes = job->header->revision().size;
+    entry->listedMtimeNs = job->header->revision().mtimeNs;
   }
   workspace_.touch();
 
@@ -486,7 +492,12 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   cloud.subset = r.plan.subset;
   cloud.stats = r.stats;
   cloud.indexMap = std::move(r.indexMap);
-  cloud.revision = job->header ? job->header->revision : io::FileRevision{};
+  cloud.revision = job->header ? job->header->revision() : io::FileRevision{};
+  if (job->header) {
+    cloud.horizontalUnit = job->header->crs.horizontal;
+    cloud.verticalUnit = job->header->crs.vertical;
+    cloud.geographic = job->header->crs.geographic;
+  }
   cloud.timings = r.timings;
   ledger_.charge(id, cloud.indexMap.memoryBytes());
   job->cloud = std::move(cloud);

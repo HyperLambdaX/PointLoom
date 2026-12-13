@@ -1,7 +1,7 @@
 #pragma once
 
-// Statistics of a display cloud (SPEC 8.1 "统计量"), shared by the PCD
-// decoder and the synthetic generator. All world coordinates are double.
+// Statistics of a display cloud (SPEC 8.1 "统计量"), shared by the decoder
+// (every format) and the synthetic generator. All world coordinates are double.
 
 #include <cstdint>
 #include <optional>
@@ -14,8 +14,11 @@ namespace pointloom {
 /// Above this local magnitude the Inspector warns that the file itself spans a
 /// large area (float32 spacing ~3.9 mm at 50 km). Empirical, not a guarantee.
 inline constexpr double kLargeLocalMagnitudeMetres = 50000.0;
-/// From this source quantization on, the Inspector and HUD show a hint.
+/// Above this source quantization the Inspector, the HUD and the file list
+/// show a hint (SPEC 8.1 第 7 点: strictly above 1 cm, with a relative
+/// tolerance, so the common LAS scale 0.01 does not count).
 inline constexpr double kCoarseQuantizationMetres = 0.01;
+inline constexpr double kCoarseQuantizationTolerance = 1e-6;
 
 /// Points carrying one label value (see LabelHistogram).
 struct LabelCount {
@@ -31,22 +34,26 @@ struct CloudStats {
   std::optional<double> principalYaw;  // XY main direction in [0, pi), if pronounced
   std::optional<double> intensityLo;   // 2% quantile of intensity, on a sample
   std::optional<double> intensityHi;   // 98% quantile
-  /// Spacing of the source coordinates at their largest magnitude (metres,
-  /// assuming the file is in metres): float32 / float64 spacing, 1 for
-  /// integer coordinates; the largest of the three axes.
+  /// Spacing of the source coordinates in metres (sourceQuantizationMetres):
+  /// PCD float32 / float64 spacing at the largest magnitude, 1 unit for
+  /// integer coordinates; LAS the scale. Converted with the coordinate
+  /// system's units when known; the largest of the three axes.
   double sourceQuantization = 0.0;
   /// Largest |local coordinate| over the loaded points.
   double maxLocalMagnitude = 0.0;
   uint64_t sourcePointCount = 0;  // records in the source
   uint64_t validPointCount = 0;   // records with finite x, y, z
   uint64_t loadedPointCount = 0;  // points in the display buffers
+  uint64_t withheldPointCount = 0;  // LAS: valid points with the withheld flag (displayed anyway)
   /// Label values of the valid points with exact counts over every point
   /// (not a sample), ascending; empty without a label field.
   std::vector<LabelCount> labelCounts;
   /// Valid points whose label value was not tracked (too many distinct values).
   uint64_t untrackedLabelPoints = 0;
 
-  bool coarseQuantization() const noexcept { return sourceQuantization >= kCoarseQuantizationMetres; }
+  bool coarseQuantization() const noexcept {
+    return sourceQuantization > kCoarseQuantizationMetres * (1.0 + kCoarseQuantizationTolerance);
+  }
   bool largeLocalMagnitude() const noexcept { return maxLocalMagnitude > kLargeLocalMagnitudeMetres; }
 };
 

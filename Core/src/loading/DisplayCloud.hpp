@@ -9,7 +9,7 @@
 #include "data/CloudStats.hpp"
 #include "data/IndexMap.hpp"
 #include "io/FileAccess.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/backend/GpuAllocator.hpp"
 #include "pointloom/data/PointLayout.hpp"
 
@@ -33,6 +33,10 @@ struct DisplayCloud {
   CloudStats stats;
   IndexMap indexMap;
   io::FileRevision revision;  // of the file when it was decoded
+  /// Units of the coordinates from the file's coordinate system (SPEC 8.1).
+  io::AxisUnit horizontalUnit;
+  io::AxisUnit verticalUnit;
+  bool geographic = false;
   io::DecodeTimings timings;  // decoding (or generating) stages
   double publishMs = 0.0;     // from the end of decoding until the GPU could use it
 

@@ -11,7 +11,7 @@
 #include "data/Dataset.hpp"
 #include "data/IndexMap.hpp"
 #include "data/Random.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/data/Stats.hpp"
 #include "support/PcdTestWriter.hpp"
 #include "support/ReferenceCloud.hpp"
@@ -62,7 +62,7 @@ TEST_CASE("Display points map to the source records read back through the Datase
       options.maxLoadedPoints = maxPoints;
       const DecodeResult r = decodeFile(path, buffers, options, &header);
       REQUIRE(r.ok());
-      const Dataset dataset(path, header, r.stats.sourceQuantization);
+      const Dataset dataset(path, io::CloudHeader::fromPcd(header), r.stats.sourceQuantization);
       CHECK(dataset.sourcePointCount() == 6100);
 
       // Random display points -> source records (sorted, unique) -> positions.
@@ -107,7 +107,7 @@ TEST_CASE("Dataset re-reads any field at full precision", "[dataset]") {
     writePcd(path, spec, ref.valueFn(spec));
     PcdHeader header;
     REQUIRE(readPcdHeader(path, header).ok());
-    const Dataset dataset(path, header, 0.0);
+    const Dataset dataset(path, io::CloudHeader::fromPcd(header), 0.0);
 
     std::vector<double> values(dataset.sourcePointCount());
     REQUIRE(dataset.readFieldAsDouble(6, 0, values.data()).ok());

@@ -1,0 +1,284 @@
+// LAS through the Engine (SPEC 8.1, 8.3, 9.4): scanning lists .pcd, .las and
+// .laz; rows carry the format and version; LAZ fails at once without a decode;
+// HUD, legend and Inspector carry units, coordinate system, LAS header and
+// warnings; unsupported versions name the version.
+
+#include <catch_amalgamated.hpp>
+
+#include <filesystem>
+#include <string>
+
+#include "facade/EngineImpl.hpp"
+#include "pointloom/backend/EngineBackend.hpp"
+#include "support/LasTestWriter.hpp"
+#include "support/ManualExecutor.hpp"
+#include "support/PcdTestWriter.hpp"
+#include "support/ReferenceCloud.hpp"
+
+using namespace pointloom;
+using namespace pointloom::test;
+
+namespace fs = std::filesystem;
+
+namespace {
+
+struct Fixture {
+  ManualClock clock{1000.0};
+  HeapAllocator heap;
+  ManualExecutor io;
+  ManualExecutor decode;
+  TempDir dir;
+  std::unique_ptr<Engine> engine;
+
+  Fixture() {
+    EngineConfig config;
+    config.physicalMemoryBytes = 16ull << 30;
+    config.allocator = &heap;
+    config.clock = &clock;
+    config.ioExecutor = &io;
+    config.decodeExecutor = &decode;
+    engine = makeEngine(config);
+    engine->setViewport(1600, 1000, 2.0f);
+    engine->debugSetCacheEnabled(false);
+  }
+  ~Fixture() {
+    if (engine) engine->shutdown();
+  }
+
+  Engine::Impl& impl() { return engineImpl(*engine); }
+  fs::path file(const std::string& name) const { return dir.path() / name; }
+
+  void pump() {
+    for (int i = 0; i < 200; ++i) {
+      const size_t ran = io.runAll() + decode.runAll();
+      engine->processPendingEvents();
+      if (ran == 0 && impl().queuedEventCount() == 0 && io.pending() == 0 && decode.pending() == 0) return;
+    }
+    FAIL("pump did not settle");
+  }
+
+  FileId idOf(const std::string& name) { return engineImpl(*engine).workspace().idForRelativePath(name); }
+
+  /// Selects a file and lets the switch debounce (SPEC 8.4) run out.
+  void select(const std::string& name) {
+    engine->selectFile(idOf(name), false);
+    clock.advance(1.0);
+    engine->processPendingEvents();
+    pump();
+  }
+  const FileRow* row(const std::string& name) {
+    rows = engine->fileRows();
+    for (const FileRow& r : rows) {
+      if (r.name == name) return &r;
+    }
+    return nullptr;
+  }
+  UiSnapshot snap() { return engine->snapshot(); }
+
+  std::vector<FileRow> rows;
+};
+
+LasPoint point(uint64_t i) {
+  LasPoint p;
+  p.x = static_cast<int32_t>(i % 40) * 100;
+  p.y = static_cast<int32_t>(i / 40) * 100;
+  p.z = static_cast<int32_t>(i % 7) * 10;
+  p.intensity = static_cast<uint16_t>(i * 13);
+  p.classification = static_cast<uint8_t>(2 + i % 3);
+  p.withheld = i % 10 == 0;
+  p.red = static_cast<uint16_t>(i * 300);
+  return p;
+}
+
+const char* kFeetWkt =
+    R"wkt(COMPOUNDCRS["NAD83 / California zone 3 (ftUS) + NAVD88 height (ftUS)",PROJCRS["NAD83 / California zone 3 (ftUS)",BASEGEOGCRS["NAD83",ANGLEUNIT["degree",0.0174532925199433]],CONVERSION["SPCS83 California zone 3 (US Survey feet)",METHOD["Lambert Conic Conformal (2SP)"]],CS[Cartesian,2],AXIS["easting (X)",east,LENGTHUNIT["US survey foot",0.304800609601219]],AXIS["northing (Y)",north,LENGTHUNIT["US survey foot",0.304800609601219]],ID["EPSG",2227]],VERTCRS["NAVD88 height (ftUS)",VDATUM["North American Vertical Datum 1988"],CS[vertical,1],AXIS["gravity-related height (H)",up,LENGTHUNIT["US survey foot",0.304800609601219]],ID["EPSG",6360]]])wkt";
+
+void writeFolder(Fixture& f) {
+  PcdSpec pcd;
+  pcd.width = 64;
+  pcd.fields = {{"x", 'F', 8, 1}, {"y", 'F', 8, 1}, {"z", 'F', 8, 1}};
+  ReferenceCloud ref;
+  writePcd(f.file("a_scan.pcd"), pcd, ref.valueFn(pcd));
+
+  LasSpec feet;
+  feet.versionMinor = 4;
+  feet.pointFormat = 7;
+  feet.pointCount = 400;
+  feet.scale = {0.01, 0.01, 0.01};
+  feet.offset = {6000000.0, 2000000.0, 0.0};
+  feet.globalEncoding = 0x10;
+  feet.vlrs.push_back(wktRecord(kFeetWkt));
+  writeLas(f.file("b_feet.las"), feet, point);
+
+  LasSpec laz = feet;
+  laz.formatFlags = 0x80;
+  laz.vlrs = geoTiffRecords({{1024, 1}, {3072, 32650}, {3076, 9001}}, {{3073, "WGS 84 / UTM zone 50N"}});
+  laz.globalEncoding = 0;
+  writeLas(f.file("c_tile.laz"), laz, point);
+
+  LasSpec old;
+  old.versionMinor = 1;
+  old.pointCount = 10;
+  writeLas(f.file("d_old.las"), old, point);
+
+  LasSpec geo;
+  geo.versionMinor = 2;
+  geo.pointFormat = 3;
+  geo.pointCount = 100;
+  geo.scale = {1e-7, 1e-7, 0.001};
+  geo.offset = {117.0, 31.0, 0.0};
+  geo.vlrs = geoTiffRecords({{1024, 2}, {2048, 4326}}, {{2049, "WGS 84"}});
+  writeLas(f.file("e_geo.las"), geo, point);
+}
+
+}  // namespace
+
+TEST_CASE("LAS in the workspace: rows, LAZ and unsupported versions", "[las][engine]") {
+  Fixture f;
+  writeFolder(f);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+
+  REQUIRE(f.engine->fileRows().size() == 5);
+  const FileRow* a = f.row("a_scan.pcd");
+  REQUIRE(a != nullptr);
+  CHECK(a->format == FileFormat::Pcd);
+  CHECK(a->versionMajor == 0);
+
+  const FileRow* b = f.row("b_feet.las");
+  REQUIRE(b != nullptr);
+  CHECK(b->format == FileFormat::Las);
+  CHECK(b->versionMajor == 1);
+  CHECK(b->versionMinor == 4);
+  CHECK(b->pointCount == 400);
+  CHECK(b->state != RowState::Failed);
+
+  // LAZ: the header is read (points, version), the row fails right after the scan.
+  const FileRow* c = f.row("c_tile.laz");
+  REQUIRE(c != nullptr);
+  CHECK(c->format == FileFormat::Laz);
+  CHECK(c->versionMinor == 4);
+  CHECK(c->pointCount == 400);
+  CHECK(c->state == RowState::Failed);
+  CHECK(c->error == FileError::LazUnsupported);
+
+  const FileRow* d = f.row("d_old.las");
+  REQUIRE(d != nullptr);
+  CHECK(d->format == FileFormat::Las);
+  CHECK(d->state == RowState::Failed);
+  CHECK(d->error == FileError::UnsupportedVersion);
+  CHECK(d->errorDetail == "1.1");
+
+  // Selecting the LAZ file fails at once: no decode is started.
+  f.engine->selectFile(f.idOf("c_tile.laz"), false);
+  f.io.runAll();
+  f.engine->processPendingEvents();
+  CHECK(f.decode.pending() == 0);
+  f.pump();
+  UiSnapshot s = f.snap();
+  CHECK(s.hud.status == LoadStatus::Failed);
+  CHECK(s.hud.failure == FileError::LazUnsupported);
+  CHECK(s.hud.selectedFormat == FileFormat::Laz);
+  CHECK(s.inspector.fileFormat == FileFormat::Laz);
+  CHECK(s.inspector.hasLas);
+  CHECK(s.inspector.las.compressed);
+  CHECK(s.inspector.crs.source == CrsSourceKind::GeoTiff);
+  CHECK(s.inspector.crs.epsg == 32650);
+  CHECK(s.inspector.crs.name == "WGS 84 / UTM zone 50N");
+  CHECK_FALSE(s.inspector.loaded);
+
+  // An unsupported version names it.
+  f.select("d_old.las");
+  s = f.snap();
+  CHECK(s.hud.status == LoadStatus::Failed);
+  CHECK(s.hud.failure == FileError::UnsupportedVersion);
+  CHECK(s.hud.failureDetail == "1.1");
+  CHECK(s.hud.selectedFormat == FileFormat::Las);
+}
+
+TEST_CASE("LAS in the HUD, legend and Inspector: units, coordinate system, header", "[las][engine]") {
+  Fixture f;
+  writeFolder(f);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+
+  f.select("b_feet.las");
+  UiSnapshot s = f.snap();
+  REQUIRE(s.hud.displayed == f.idOf("b_feet.las"));
+  CHECK(s.hud.status == LoadStatus::Idle);
+  CHECK(s.hud.horizontalUnit.kind == LengthUnit::UsSurveyFoot);
+  CHECK(s.hud.verticalUnit.kind == LengthUnit::UsSurveyFoot);
+  CHECK_FALSE(s.hud.geographic);
+  // 0.01 US ft is about 3 mm: no hint.
+  CHECK(s.hud.sourceQuantization == Catch::Approx(0.01 * 1200.0 / 3937.0));
+  CHECK_FALSE(s.hud.coarseQuantization);
+  CHECK(s.hasColors);
+  CHECK(s.hasLabels);
+
+  f.engine->perform(Action::ColorHeight);
+  s = f.snap();
+  CHECK(s.legend.mode == ColorMode::Height);
+  CHECK(s.legend.heightUnit.kind == LengthUnit::UsSurveyFoot);
+
+  const InspectorInfo& in = s.inspector;
+  CHECK(in.fileFormat == FileFormat::Las);
+  REQUIRE(in.hasLas);
+  CHECK(in.las.versionMinor == 4);
+  CHECK(in.las.pointFormat == 7);
+  CHECK(in.las.recordLength == 36);
+  CHECK(in.las.extraBytes == 0);
+  CHECK(in.las.systemIdentifier == "Pointloom tests");
+  CHECK(in.las.generatingSoftware == "LasTestWriter");
+  CHECK(in.las.creationYear == 2026);
+  CHECK(in.las.scale.x == 0.01);
+  CHECK(in.las.offset.x == 6000000.0);
+  CHECK(in.crs.source == CrsSourceKind::Wkt);
+  CHECK(in.crs.epsg == 2227);
+  CHECK(in.crs.verticalEpsg == 6360);
+  CHECK(in.crs.wkt == kFeetWkt);
+  CHECK(in.horizontalUnit.kind == LengthUnit::UsSurveyFoot);
+  CHECK(in.warnings.empty());
+  CHECK(in.loaded);
+  CHECK(in.withheldPointCount == 40);
+  bool bitField = false;
+  for (const InspectorField& field : in.fields) bitField = bitField || field.bits > 0;
+  CHECK(bitField);
+  CHECK(in.format == DataFormat::Unknown);  // PCD DATA only
+
+  // Geographic coordinates: flagged, degrees; the source spacing in metres.
+  f.select("e_geo.las");
+  s = f.snap();
+  REQUIRE(s.hud.displayed == f.idOf("e_geo.las"));
+  CHECK(s.hud.geographic);
+  CHECK(s.hud.horizontalUnit.kind == LengthUnit::Degree);
+  CHECK(s.hud.verticalUnit.kind == LengthUnit::Metre);
+  CHECK(s.hud.sourceQuantization == Catch::Approx(1e-7 * 111319.49).epsilon(1e-4));
+  CHECK(s.hud.coarseQuantization);
+
+  // PCD: no units, no coordinate system, PCD header facts.
+  f.select("a_scan.pcd");
+  s = f.snap();
+  CHECK(s.hud.horizontalUnit.kind == LengthUnit::Unspecified);
+  CHECK_FALSE(s.hud.geographic);
+  CHECK(s.inspector.fileFormat == FileFormat::Pcd);
+  CHECK_FALSE(s.inspector.hasLas);
+  CHECK(s.inspector.crs.source == CrsSourceKind::None);
+  CHECK(s.inspector.format == DataFormat::Binary);
+}
+
+TEST_CASE("LAS header warnings reach the Inspector", "[las][engine]") {
+  Fixture f;
+  LasSpec spec;
+  spec.versionMinor = 2;
+  spec.pointFormat = 6;  // not defined for 1.2: warning, read anyway
+  spec.pointCount = 50;
+  writeLas(f.file("mismatch.las"), spec, point);
+  REQUIRE(f.engine->openFile(f.file("mismatch.las").c_str()) == OpenResult::Opened);
+  f.pump();
+  const UiSnapshot s = f.snap();
+  CHECK(s.hud.status == LoadStatus::Idle);
+  CHECK(s.hud.loadedPointCount == 50);
+  REQUIRE(s.inspector.warnings.size() == 1);
+  CHECK(s.inspector.warnings[0].kind == HeaderWarningKind::PointFormatVersion);
+  CHECK(s.inspector.warnings[0].token == "1.2/6");
+}

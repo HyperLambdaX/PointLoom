@@ -16,6 +16,10 @@ const char* readErrorName(ReadErrorCode code) noexcept {
     case ReadErrorCode::Truncated: return "Truncated";
     case ReadErrorCode::CorruptData: return "CorruptData";
     case ReadErrorCode::Stale: return "Stale";
+    case ReadErrorCode::NotLas: return "NotLas";
+    case ReadErrorCode::UnsupportedVersion: return "UnsupportedVersion";
+    case ReadErrorCode::UnsupportedPointFormat: return "UnsupportedPointFormat";
+    case ReadErrorCode::LazUnsupported: return "LazUnsupported";
     case ReadErrorCode::Cancelled: return "Cancelled";
     case ReadErrorCode::OutOfMemory: return "OutOfMemory";
     case ReadErrorCode::Internal: return "Internal";
@@ -23,12 +27,18 @@ const char* readErrorName(ReadErrorCode code) noexcept {
   return "Unknown";
 }
 
-const char* pcdWarningName(PcdWarningCode code) noexcept {
+const char* headerWarningName(HeaderWarningCode code) noexcept {
   switch (code) {
-    case PcdWarningCode::UnknownKeyword: return "UnknownKeyword";
-    case PcdWarningCode::DuplicateFieldName: return "DuplicateFieldName";
-    case PcdWarningCode::FieldRoleIgnored: return "FieldRoleIgnored";
-    case PcdWarningCode::FieldDropped: return "FieldDropped";
+    case HeaderWarningCode::UnknownKeyword: return "UnknownKeyword";
+    case HeaderWarningCode::DuplicateFieldName: return "DuplicateFieldName";
+    case HeaderWarningCode::FieldRoleIgnored: return "FieldRoleIgnored";
+    case HeaderWarningCode::FieldDropped: return "FieldDropped";
+    case HeaderWarningCode::PointFormatVersion: return "PointFormatVersion";
+    case HeaderWarningCode::VlrOverflow: return "VlrOverflow";
+    case HeaderWarningCode::VlrSkipped: return "VlrSkipped";
+    case HeaderWarningCode::EvlrSkipped: return "EvlrSkipped";
+    case HeaderWarningCode::CrsInvalid: return "CrsInvalid";
+    case HeaderWarningCode::ExtraBytesMismatch: return "ExtraBytesMismatch";
   }
   return "Unknown";
 }

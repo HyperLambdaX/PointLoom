@@ -30,7 +30,10 @@ add_library(PointloomCore STATIC
   src/input/KeyMapping.cpp
   src/io/FileAccess.cpp
   src/io/Lzf.cpp
-  src/io/PcdDecoder.cpp
+  src/io/CloudDecoder.cpp
+  src/io/CloudHeader.cpp
+  src/io/CoordinateSystem.cpp
+  src/io/LasHeader.cpp
   src/io/PcdHeader.cpp
   src/io/ReadError.cpp
   src/io/RecordReader.cpp
@@ -91,7 +94,7 @@ if(POINTLOOM_BUILD_TESTS)
   endif()
 
   # Test-only PCD writer and helpers.
-  add_library(PointloomTestSupport STATIC tests/support/PcdTestWriter.cpp)
+  add_library(PointloomTestSupport STATIC tests/support/PcdTestWriter.cpp tests/support/LasTestWriter.cpp)
   target_include_directories(PointloomTestSupport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(PointloomTestSupport PUBLIC PointloomCoreInternal PointloomLzfReference)
   pointloom_target_defaults(PointloomTestSupport)
@@ -99,9 +102,13 @@ if(POINTLOOM_BUILD_TESTS)
   add_executable(PointloomCoreTests
     tests/test_camera.cpp
     tests/test_color.cpp
+    tests/test_crs.cpp
     tests/test_dataset.cpp
     tests/test_engine.cpp
     tests/test_key_mapping.cpp
+    tests/test_las.cpp
+    tests/test_las_engine.cpp
+    tests/test_las_fixtures.cpp
     tests/test_loading.cpp
     tests/test_lzf.cpp
     tests/test_navigation.cpp

@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "data/SyntheticCloud.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/data/Stats.hpp"
 #include "support/PcdTestWriter.hpp"
 #include "support/ReferenceCloud.hpp"

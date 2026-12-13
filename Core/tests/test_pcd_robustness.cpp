@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "data/Random.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "support/PcdTestWriter.hpp"
 #include "support/ReferenceCloud.hpp"
 
@@ -35,13 +35,13 @@ PcdSpec richSpec(PcdDataFormat format, uint64_t points) {
 /// Decodes after reading the header; the header error if that fails.
 DecodeResult tryDecode(const std::filesystem::path& path, DecodeOptions options = {},
                        const std::atomic<bool>* cancel = nullptr) {
-  PcdHeader header;
+  CloudHeader header;
   DecodeResult r;
-  r.error = readPcdHeader(path, header);
+  r.error = readCloudHeader(path, header);
   if (!r.error.ok()) return r;
   DisplayBuffers buffers;
   const DecodeTarget target = buffers.target(planDecode(header, options.maxLoadedPoints));
-  return decodePcd(path, header, target, options, cancel);
+  return decodeCloud(path, header, target, options, cancel);
 }
 
 bool isError(const DecodeResult& r) {
@@ -180,21 +180,21 @@ TEST_CASE("A file rewritten while it is read is reported as stale", "[pcd][robus
 
     {  // rewritten between the header and the decode
       writeBytes(path, original);
-      PcdHeader header;
-      REQUIRE(readPcdHeader(path, header).ok());
+      CloudHeader header;
+      REQUIRE(readCloudHeader(path, header).ok());
       writeBytes(path, original);  // same bytes, new modification time
       bumpModificationTime(path);
       DisplayBuffers buffers;
-      const DecodeResult r = decodePcd(path, header, buffers.target(planDecode(header)), {}, nullptr);
+      const DecodeResult r = decodeCloud(path, header, buffers.target(planDecode(header)), {}, nullptr);
       CHECK(r.stale());
     }
     {  // deleted between the header and the decode
       writeBytes(path, original);
-      PcdHeader header;
-      REQUIRE(readPcdHeader(path, header).ok());
+      CloudHeader header;
+      REQUIRE(readCloudHeader(path, header).ok());
       std::filesystem::remove(path);
       DisplayBuffers buffers;
-      CHECK(decodePcd(path, header, buffers.target(planDecode(header)), {}, nullptr).stale());
+      CHECK(decodeCloud(path, header, buffers.target(planDecode(header)), {}, nullptr).stale());
     }
     for (int rewrite = 0; rewrite < 3; ++rewrite) {
       CAPTURE(rewrite);

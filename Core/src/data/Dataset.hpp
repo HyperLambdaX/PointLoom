@@ -10,7 +10,7 @@
 #include <filesystem>
 #include <vector>
 
-#include "io/PcdHeader.hpp"
+#include "io/CloudHeader.hpp"
 #include "io/RecordReader.hpp"
 #include "pointloom/Types.hpp"
 
@@ -18,18 +18,21 @@ namespace pointloom {
 
 class Dataset {
  public:
-  Dataset(std::filesystem::path path, io::PcdHeader header, double sourceQuantization);
+  Dataset(std::filesystem::path path, io::CloudHeader header, double sourceQuantization);
 
   const std::filesystem::path& path() const noexcept { return path_; }
-  const io::FileRevision& revision() const noexcept { return header_.revision; }
-  /// Fields, DATA format, layout, VIEWPOINT and header warnings.
-  const io::PcdHeader& header() const noexcept { return header_; }
-  const std::vector<io::PcdField>& fields() const noexcept { return header_.fields; }
-  uint64_t sourcePointCount() const noexcept { return header_.pointCount; }
+  const io::FileRevision& revision() const noexcept { return header_.revision(); }
+  /// Format, record layout, coordinate system and header warnings.
+  const io::CloudHeader& header() const noexcept { return header_; }
+  /// The record fields (LAS: the byte-level fields of the point records,
+  /// including the withheld flag's byte).
+  const std::vector<io::PcdField>& fields() const noexcept { return header_.layout.fields; }
+  uint64_t sourcePointCount() const noexcept { return header_.pointCount(); }
   double sourceQuantization() const noexcept { return sourceQuantization_; }
 
   /// Element `component` of field `fieldIndex` for every record, in file
-  /// order, as double (one sequential pass). `out` holds sourcePointCount()
+  /// order, as double (one sequential pass). The x, y, z fields come as world
+  /// coordinates (LAS: raw * scale + offset). `out` holds sourcePointCount()
   /// values. Stale if the file changed since the header was read.
   io::ReadError readFieldAsDouble(size_t fieldIndex, uint32_t component, double* out,
                                   const io::ReadControl& control = {}) const;
@@ -41,7 +44,7 @@ class Dataset {
 
  private:
   std::filesystem::path path_;
-  io::PcdHeader header_;
+  io::CloudHeader header_;
   double sourceQuantization_ = 0.0;
 };
 

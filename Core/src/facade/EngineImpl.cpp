@@ -505,8 +505,58 @@ FileError toFileError(const io::ReadError& error) noexcept {
     case ReadErrorCode::Cancelled: return FileError::None;
     case ReadErrorCode::OutOfMemory: return FileError::OutOfMemory;
     case ReadErrorCode::Internal: return FileError::Internal;
+    case ReadErrorCode::NotLas: return FileError::NotLas;
+    case ReadErrorCode::UnsupportedVersion: return FileError::UnsupportedVersion;
+    case ReadErrorCode::UnsupportedPointFormat: return FileError::UnsupportedPointFormat;
+    case ReadErrorCode::LazUnsupported: return FileError::LazUnsupported;
   }
   return FileError::Internal;
+}
+
+FileFormat fileFormatOf(const workspace::FileEntry& entry) noexcept {
+  if (entry.header) {
+    if (entry.header->format == io::CloudFormat::Pcd) return FileFormat::Pcd;
+    return entry.header->compressed() ? FileFormat::Laz : FileFormat::Las;
+  }
+  const std::string_view name = entry.name;
+  if (!io::hasCloudExtension(name)) return FileFormat::Unknown;
+  if (!io::hasLasExtension(name)) return FileFormat::Pcd;
+  const char last = name.back();
+  return last == 'z' || last == 'Z' ? FileFormat::Laz : FileFormat::Las;
+}
+
+std::string failureDetail(const workspace::FileEntry& entry) {
+  const io::ReadError* error = entry.loadFailed                               ? &entry.loadError
+                               : entry.meta == workspace::MetaState::Failed ? &entry.metaError
+                                                                            : nullptr;
+  if (error == nullptr) return {};
+  if (error->code == io::ReadErrorCode::UnsupportedVersion || error->code == io::ReadErrorCode::UnsupportedPointFormat) {
+    return error->token;
+  }
+  return {};
+}
+
+bool markIfUnsupported(workspace::FileEntry& entry) {
+  if (!entry.header || !entry.header->compressed()) return false;
+  entry.loadFailed = true;
+  entry.loadError = io::ReadError::make(io::ReadErrorCode::LazUnsupported);
+  entry.loadFailedRevision = entry.header->revision();
+  return true;
+}
+
+static_assert(static_cast<int>(io::UnitKind::Unspecified) == static_cast<int>(LengthUnit::Unspecified) &&
+              static_cast<int>(io::UnitKind::Degree) == static_cast<int>(LengthUnit::Degree) &&
+              static_cast<int>(io::UnitKind::Other) == static_cast<int>(LengthUnit::Other));
+
+static_assert(static_cast<int>(io::HeaderWarningCode::ExtraBytesMismatch) ==
+              static_cast<int>(HeaderWarningKind::ExtraBytesMismatch));
+static_assert(static_cast<int>(io::CrsSource::Wkt) == static_cast<int>(CrsSourceKind::Wkt));
+
+AxisUnitInfo toAxisUnitInfo(const io::AxisUnit& unit) {
+  AxisUnitInfo info;
+  info.kind = static_cast<LengthUnit>(unit.kind);
+  info.name = unit.name;
+  return info;
 }
 
 // ---- Errors and lifecycle -------------------------------------------------------------

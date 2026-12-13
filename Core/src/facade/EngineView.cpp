@@ -374,7 +374,10 @@ UiSnapshot Engine::Impl::snapshot() const {
   hud.selected = selected_;
   hud.requested = requested_;
   hud.displayed = displayed_ ? displayed_->file : 0;
-  if (const workspace::FileEntry* e = workspace_.find(hud.selected)) hud.selectedName = e->name;
+  if (const workspace::FileEntry* e = workspace_.find(hud.selected)) {
+    hud.selectedName = e->name;
+    hud.selectedFormat = fileFormatOf(*e);
+  }
   if (const workspace::FileEntry* e = workspace_.find(hud.displayed)) hud.displayedName = e->name;
   hud.index = workspace_.navigationIndex(selected_) + 1;
   hud.total = static_cast<int32_t>(workspace_.navigation().size());
@@ -388,6 +391,7 @@ UiSnapshot Engine::Impl::snapshot() const {
     hud.status = LoadStatus::Failed;
     hud.failure = failure_;
     hud.requiredBytes = failureBytes_;
+    if (const workspace::FileEntry* e = workspace_.find(failedFile_)) hud.failureDetail = failureDetail(*e);
   } else if (cancelledStatus_) {
     hud.status = LoadStatus::Cancelled;
   } else if (displayed_ && displayed_->pointCount == 0) {
@@ -399,9 +403,9 @@ UiSnapshot Engine::Impl::snapshot() const {
     hud.showProgress = showProgress_;
     for (const auto& job : jobs_) {
       if (job->cancelled || job->file != requested_) continue;
-      if (job->phase == LoadJob::Phase::Decoding && job->header && job->header->pointCount > 0) {
+      if (job->phase == LoadJob::Phase::Decoding && job->header && job->header->pointCount() > 0) {
         const double done = static_cast<double>(job->progress->load(std::memory_order_relaxed));
-        hud.loadProgress = static_cast<float>(std::clamp(done / static_cast<double>(job->header->pointCount), 0.0, 1.0));
+        hud.loadProgress = static_cast<float>(std::clamp(done / static_cast<double>(job->header->pointCount()), 0.0, 1.0));
       } else if (job->phase == LoadJob::Phase::Shrinking || job->phase == LoadJob::Phase::Publishing) {
         hud.loadProgress = 1.0f;
       }
@@ -418,7 +422,11 @@ UiSnapshot Engine::Impl::snapshot() const {
     hud.sourcePointCount = st.sourcePointCount;
     hud.loadedPointCount = cloud.pointCount;
     hud.extent = st.robustBounds.size();
+    hud.horizontalUnit = toAxisUnitInfo(cloud.horizontalUnit);
+    hud.verticalUnit = toAxisUnitInfo(cloud.verticalUnit);
+    hud.geographic = cloud.geographic;
     hud.sourceQuantization = static_cast<float>(st.sourceQuantization);
+    hud.coarseQuantization = st.coarseQuantization();
 
     s.colorMode = colorModeFor(cloud);
     s.hasIntensity = cloud.intensity != 0;
@@ -435,6 +443,7 @@ UiSnapshot Engine::Impl::snapshot() const {
       legend.available = true;
       legend.low = ranges.heights.min.z;
       legend.high = ranges.heights.max.z;
+      legend.heightUnit = hud.verticalUnit;
       legend.ramp = color::rampSamples(color::heightRamp(), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Intensity && ranges.intensityKnown) {
       legend.available = true;
@@ -476,15 +485,51 @@ void Engine::Impl::fillInspector(InspectorInfo& in) const {
   in.file = subject;
   if (const workspace::FileEntry* e = workspace_.find(subject)) {
     in.name = e->name;
+    in.fileFormat = fileFormatOf(*e);
     if (e->header) {
-      const io::PcdHeader& h = *e->header;
+      const io::CloudHeader& h = *e->header;
       in.hasHeader = true;
-      in.format = toDataFormat(h.format);
-      in.width = static_cast<uint32_t>(std::min<uint64_t>(h.width, UINT32_MAX));
-      in.height = static_cast<uint32_t>(std::min<uint64_t>(h.height, UINT32_MAX));
-      in.sourcePointCount = h.pointCount;
-      in.fields.reserve(h.fields.size());
-      for (const io::PcdField& f : h.fields) in.fields.push_back(InspectorField{f.name, toScalarKind(f.typeChar), f.size, f.count});
+      in.sourcePointCount = h.pointCount();
+      for (const io::FieldDescription& f : h.fieldDescriptions()) {
+        in.fields.push_back(InspectorField{f.name, toScalarKind(f.typeChar), f.size, f.count, f.bits});
+      }
+      for (const io::HeaderWarning& w : h.warnings()) {
+        in.warnings.push_back(HeaderWarningInfo{static_cast<HeaderWarningKind>(w.code), w.token, w.line});
+      }
+      if (h.las) {
+        const io::LasInfo& las = *h.las;
+        in.hasLas = true;
+        in.las.versionMajor = las.versionMajor;
+        in.las.versionMinor = las.versionMinor;
+        in.las.pointFormat = las.pointFormat;
+        in.las.compressed = las.compressed;
+        in.las.recordLength = las.recordLength;
+        in.las.extraBytes = static_cast<uint16_t>(las.recordLength - las.standardRecordLength);
+        in.las.systemIdentifier = las.systemIdentifier;
+        in.las.generatingSoftware = las.generatingSoftware;
+        in.las.creationDay = las.creationDay;
+        in.las.creationYear = las.creationYear;
+        in.las.fileSourceId = las.fileSourceId;
+        in.las.scale = las.scale;
+        in.las.offset = las.offset;
+        in.las.headerMin = las.headerMin;
+        in.las.headerMax = las.headerMax;
+      } else {
+        const io::PcdHeader& pcd = h.layout;
+        in.format = toDataFormat(pcd.format);
+        in.width = static_cast<uint32_t>(std::min<uint64_t>(pcd.width, UINT32_MAX));
+        in.height = static_cast<uint32_t>(std::min<uint64_t>(pcd.height, UINT32_MAX));
+      }
+      const io::CoordinateSystem& crs = h.crs;
+      in.crs.source = static_cast<CrsSourceKind>(crs.source);
+      in.crs.name = crs.name;
+      in.crs.epsg = crs.epsg;
+      in.crs.verticalName = crs.verticalName;
+      in.crs.verticalEpsg = crs.verticalEpsg;
+      in.crs.geographic = crs.geographic;
+      in.crs.wkt = crs.wkt;
+      in.horizontalUnit = toAxisUnitInfo(crs.horizontal);
+      in.verticalUnit = toAxisUnitInfo(crs.vertical);
     }
   }
   const bool loaded = displayed_ && displayed_->file == subject &&
@@ -496,6 +541,7 @@ void Engine::Impl::fillInspector(InspectorInfo& in) const {
   if (!in.hasHeader) in.sourcePointCount = st.sourcePointCount;
   in.loadedPointCount = c.pointCount;
   in.subset = c.subset;
+  in.withheldPointCount = st.withheldPointCount;
   in.origin = st.origin;
   in.sourceBoundsMin = st.sourceBounds.min;
   in.sourceBoundsMax = st.sourceBounds.max;

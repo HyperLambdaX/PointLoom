@@ -118,7 +118,7 @@ ReadError fail(ReadErrorCode code, std::string_view token, uint64_t line = 0) {
 
 /// Applies one non-comment header line. Returns an error or None.
 ReadError applyLine(RawHeader& raw, const std::vector<std::string_view>& tok, uint64_t line,
-                    std::vector<PcdWarning>& warnings) {
+                    std::vector<HeaderWarning>& warnings) {
   const std::string_view kw = tok[0];
   auto values = [&] { return std::vector<std::string_view>(tok.begin() + 1, tok.end()); };
   auto once = [&](bool& seen) -> bool {
@@ -181,7 +181,7 @@ ReadError applyLine(RawHeader& raw, const std::vector<std::string_view>& tok, ui
     return {};
   }
   if (!looksLikeKeyword(kw)) return fail(ReadErrorCode::InvalidHeader, kw, line);
-  warnings.push_back(PcdWarning{PcdWarningCode::UnknownKeyword, line, std::string(kw)});
+  warnings.push_back(HeaderWarning{HeaderWarningCode::UnknownKeyword, line, std::string(kw)});
   return {};
 }
 
@@ -208,7 +208,7 @@ ReadError resolveRoles(PcdHeader& h) {
   if (ReadError e = coordinate("z", FieldRole::Z, h.z); !e.ok()) return e;
 
   auto ignored = [&](int index) {
-    h.warnings.push_back(PcdWarning{PcdWarningCode::FieldRoleIgnored, 0, f[static_cast<size_t>(index)].name});
+    h.warnings.push_back(HeaderWarning{HeaderWarningCode::FieldRoleIgnored, 0, f[static_cast<size_t>(index)].name});
   };
 
   // Intensity: intensity > i > reflectance; any numeric type, COUNT 1.
@@ -310,7 +310,7 @@ ReadError buildFields(const RawHeader& raw, PcdHeader& h) {
       if (equalsIgnoreCase(field.name, "x") || equalsIgnoreCase(field.name, "y") || equalsIgnoreCase(field.name, "z")) {
         return fail(ReadErrorCode::MissingCoordinates, field.name, raw.countLine);
       }
-      h.warnings.push_back(PcdWarning{PcdWarningCode::FieldDropped, raw.countLine, field.name});
+      h.warnings.push_back(HeaderWarning{HeaderWarningCode::FieldDropped, raw.countLine, field.name});
       continue;
     }
     const char typeChar = raw.types[i][0];
@@ -335,7 +335,7 @@ ReadError buildFields(const RawHeader& raw, PcdHeader& h) {
     if (h.fields[i].isPadding()) continue;
     for (size_t j = 0; j < i; ++j) {
       if (h.fields[j].name == h.fields[i].name) {
-        h.warnings.push_back(PcdWarning{PcdWarningCode::DuplicateFieldName, 0, h.fields[i].name});
+        h.warnings.push_back(HeaderWarning{HeaderWarningCode::DuplicateFieldName, 0, h.fields[i].name});
         break;
       }
     }
@@ -366,7 +366,7 @@ ReadError resolvePointCount(const RawHeader& raw, PcdHeader& h) {
   } else {
     return fail(ReadErrorCode::InvalidHeader, "POINTS");
   }
-  if (h.pointCount > kMaxPcdPoints) return fail(ReadErrorCode::TooLarge, "POINTS");
+  if (h.pointCount > kMaxCloudPoints) return fail(ReadErrorCode::TooLarge, "POINTS");
   return {};
 }
 

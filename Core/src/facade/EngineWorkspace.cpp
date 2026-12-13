@@ -223,6 +223,7 @@ void Engine::Impl::handleEvent(HeadersRead& e) {
       entry->meta = workspace::MetaState::Ready;
       entry->header = std::move(r.header);
       entry->metaError = {};
+      markIfUnsupported(*entry);
     } else {
       entry->meta = workspace::MetaState::Failed;
       entry->metaError = r.error;
@@ -499,10 +500,16 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.id = id;
     row.name = e->name;
     row.subfolder = e->subfolder;
-    row.pointCount = e->header ? e->header->pointCount : 0;
+    row.pointCount = e->header ? e->header->pointCount() : 0;
     row.fileBytes = e->fileBytes;
     row.matches = e->matches;
     row.state = rowState(*e, row.error);
+    if (row.state == RowState::Failed) row.errorDetail = failureDetail(*e);
+    row.format = fileFormatOf(*e);
+    if (e->header && e->header->las) {
+      row.versionMajor = e->header->las->versionMajor;
+      row.versionMinor = e->header->las->versionMinor;
+    }
     row.visible = isVisible(id);  // single mode has no display toggles
     row.color = color::cloudColor(id);
     row.pinned = pinned(id);

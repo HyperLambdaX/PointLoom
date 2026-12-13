@@ -84,8 +84,8 @@ struct OverlayFixture : ViewFixture {
     return nullptr;
   }
   uint64_t peakOf(const std::string& relativePath, uint64_t maxPoints = std::numeric_limits<uint64_t>::max()) {
-    io::PcdHeader h;
-    REQUIRE(io::readPcdHeader(file(relativePath), h).ok());
+    io::CloudHeader h;
+    REQUIRE(io::readCloudHeader(file(relativePath), h).ok());
     return io::estimateDecodePeakBytes(h, io::planDecode(h, maxPoints));
   }
   Vec3d centerOf(FileId file) {
