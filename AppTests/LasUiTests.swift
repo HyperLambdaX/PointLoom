@@ -121,6 +121,10 @@ final class LasUiTests: XCTestCase {
         XCTAssertTrue(info.las.contains { $0 == ("Withheld", "10") })
         XCTAssertTrue(info.las.contains { $0 == ("Software", "laspy 2.7.0") })
         XCTAssertTrue(info.origin.hasSuffix(" US ft"))
+        // One unit for x / y and z: one local magnitude row, as before.
+        XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude"])
+        XCTAssertTrue(info.localMagnitudes[0].1.hasSuffix(" US ft"))
+        XCTAssertTrue(info.coordinateNote.hasSuffix(" US ft."))
         XCTAssertTrue(info.fields.contains { $0 == InspectorView.Info.Field(name: "return number", detail: "4 bits") })
         XCTAssertEqual(info.grid, "")
         // The Height legend in the vertical unit.
@@ -133,6 +137,8 @@ final class LasUiTests: XCTestCase {
         XCTAssertTrue(info.crs.contains { $0 == ("Horizontal Units", "not specified") })
         XCTAssertTrue(info.crs.contains { $0 == ("Source", "GeoTIFF") })
         XCTAssertTrue(Formatting.hudLines(model.snapshot).contains { $0.hasSuffix(" m") && $0.contains(" × ") })
+        XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude"])
+        XCTAssertTrue(info.localMagnitudes[0].1.hasSuffix(" m"))
 
         // Geographic coordinates are flagged; x / y in degrees, z in metres.
         select(model, "geo.las")
@@ -144,6 +150,39 @@ final class LasUiTests: XCTestCase {
         info = InspectorView.Info(s)
         XCTAssertEqual(info.unitsNote, "Geographic coordinates (degrees) · not reprojected")
         XCTAssertTrue(info.origin.contains("°"))
+        // Local magnitudes and spacing: x / y in degrees, z in metres, apart.
+        // The z magnitude (1.08 m) is the larger number; it must not get "°".
+        XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude XY", "Max Local Magnitude Z"])
+        XCTAssertTrue(info.localMagnitudes[0].1.hasSuffix("°"))
+        XCTAssertEqual(info.localMagnitudes[1].1, "1.08 m")
+        XCTAssertTrue(info.coordinateNote.contains("° in XY, "))
+        XCTAssertTrue(info.coordinateNote.hasSuffix(" µm in Z."))
+    }
+
+    /// The maintainer's M6 check (e_geographic_pf3.las): x / y within 0.0029°,
+    /// z 51.645-83.406 m. The largest local magnitude is the 31.761 m of z.
+    func testGeographicLocalMagnitudesKeepTheirUnits() {
+        var s = pointloom.UiSnapshot()
+        s.inspector.loaded = true
+        s.inspector.horizontalUnit.kind = .Degree
+        s.inspector.verticalUnit.kind = .Metre
+        s.inspector.maxLocalHorizontal = 0.0029
+        s.inspector.maxLocalVertical = 31.761
+        s.inspector.displayQuantizationHorizontal = 0x1p-32  // float32 spacing at 0.0029
+        s.inspector.displayQuantizationVertical = 0x1p-19    // at 31.761
+        var info = InspectorView.Info(s)
+        XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude XY", "Max Local Magnitude Z"])
+        XCTAssertEqual(info.localMagnitudes.map(\.1), ["0.00290°", "31.8 m"])
+        XCTAssertEqual(info.coordinateNote, "Display-reconstructed coordinates; spacing ≈ 0.000000000233° in XY, 1.91 µm in Z.")
+
+        // Same units (metres assumed for unspecified): one row, the larger value.
+        s.inspector.horizontalUnit.kind = .Unspecified
+        s.inspector.maxLocalHorizontal = 412.3
+        s.inspector.displayQuantizationHorizontal = 0x1p-15
+        info = InspectorView.Info(s)
+        XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude"])
+        XCTAssertEqual(info.localMagnitudes.map(\.1), ["412 m"])
+        XCTAssertEqual(info.coordinateNote, "Display-reconstructed coordinates; spacing ≈ 30.5 µm.")
     }
 
     func testUnitFormatting() {

@@ -544,7 +544,7 @@ TEST_CASE("the Inspector shows the selected file; what only a load tells waits f
   REQUIRE(s.inspector.loaded);
   CHECK(s.inspector.loadedPointCount == 2000);
   CHECK(s.inspector.timings.totalMs >= 0.0);
-  CHECK(s.inspector.displayQuantization > 0.0);
+  CHECK(std::max(s.inspector.displayQuantizationHorizontal, s.inspector.displayQuantizationVertical) > 0.0);
   CHECK(s.inspector.robustBoundsMin.x > kHere.x - 100.0);
 
   f.select("f3.pcd");  // truncated

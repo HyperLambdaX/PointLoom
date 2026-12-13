@@ -418,10 +418,15 @@ struct InspectorInfo {
   Vec3d robustBoundsMax;
   uint64_t withheldPointCount = 0;   // LAS: points flagged withheld (displayed anyway)
   double sourceQuantization = 0.0;   // metres (SPEC 8.1)
-  double maxLocalMagnitude = 0.0;    // metres
-  double displayQuantization = 0.0;  // float32 spacing at maxLocalMagnitude, metres
+  /// Largest |local coordinate| of the loaded points in the file's units:
+  /// x / y in horizontalUnit, z in verticalUnit (they can differ, SPEC 8.1).
+  double maxLocalHorizontal = 0.0;
+  double maxLocalVertical = 0.0;
+  /// float32 spacing at those magnitudes, in the same units.
+  double displayQuantizationHorizontal = 0.0;
+  double displayQuantizationVertical = 0.0;
   bool coarseQuantization = false;   // sourceQuantization above 1 cm
-  bool largeLocalMagnitude = false;  // maxLocalMagnitude > 50 km
+  bool largeLocalMagnitude = false;  // local magnitude in metres > 50 km
   LoadTimings timings;
 };
 

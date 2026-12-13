@@ -10,6 +10,7 @@
 
 #include "facade/EngineImpl.hpp"
 #include "pointloom/backend/EngineBackend.hpp"
+#include "pointloom/data/Stats.hpp"
 #include "support/LasTestWriter.hpp"
 #include "support/ManualExecutor.hpp"
 #include "support/PcdTestWriter.hpp"
@@ -254,6 +255,15 @@ TEST_CASE("LAS in the HUD, legend and Inspector: units, coordinate system, heade
   CHECK(s.hud.verticalUnit.kind == LengthUnit::Metre);
   CHECK(s.hud.sourceQuantization == Catch::Approx(1e-7 * 111319.49).epsilon(1e-4));
   CHECK(s.hud.coarseQuantization);
+  // Local magnitudes and display spacing in the file's units, x / y (degrees)
+  // and z (metres) apart: the raw z magnitude (~0.03) is the larger number.
+  const InspectorInfo& g = s.inspector;
+  REQUIRE(g.loaded);
+  CHECK(g.maxLocalHorizontal < 0.001);
+  CHECK(g.maxLocalVertical >= 0.02);
+  CHECK(g.displayQuantizationHorizontal == float32Spacing(g.maxLocalHorizontal));
+  CHECK(g.displayQuantizationVertical == float32Spacing(g.maxLocalVertical));
+  CHECK_FALSE(g.largeLocalMagnitude);
 
   // PCD: no units, no coordinate system, PCD header facts.
   f.select("a_scan.pcd");

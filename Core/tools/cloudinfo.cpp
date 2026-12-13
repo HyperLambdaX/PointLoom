@@ -190,12 +190,12 @@ FileReport inspectFile(const fs::path& path, const Options& opt, Buffers& buffer
   report.loadedPoints = s.loadedPointCount;
   report.totalMs = headerMs + result.timings.totalMs;
   report.quantization = s.sourceQuantization;
-  report.maxLocal = s.maxLocalMagnitude;
+  report.maxLocal = s.maxLocalMetres;
 
   if (opt.brief) {
     std::printf("%-60s  %-17s %12s pts  quant %.3g m  local %.1f m  %.2f ms\n", path.string().c_str(),
                 formatLabel(header).c_str(), groupDigits(s.sourcePointCount).c_str(), s.sourceQuantization,
-                s.maxLocalMagnitude, report.totalMs);
+                s.maxLocalMetres, report.totalMs);
     return report;
   }
 
@@ -247,8 +247,12 @@ FileReport inspectFile(const fs::path& path, const Options& opt, Buffers& buffer
   std::printf("  %-20s %.6g m%s\n", "source quantization", s.sourceQuantization,
               s.coarseQuantization() ? "  [coarse: > 1 cm]" : "");
   if (header.withheldField >= 0) std::printf("  %-20s %s\n", "withheld points", groupDigits(s.withheldPointCount).c_str());
-  std::printf("  %-20s %.3f m%s\n", "max local magnitude", s.maxLocalMagnitude,
-              s.largeLocalMagnitude() ? "  [large: > 50 km]" : "");
+  std::printf("  %-20s %.3f m", "max local magnitude", s.maxLocalMetres);
+  if (header.crs.source != io::CrsSource::None) {
+    std::printf(" (x / y %.6g %s, z %.6g %s)", s.maxLocalHorizontal, unitLabel(header.crs.horizontal).c_str(),
+                s.maxLocalVertical, unitLabel(header.crs.vertical).c_str());
+  }
+  std::printf("%s\n", s.largeLocalMagnitude() ? "  [large: > 50 km]" : "");
   if (s.intensityLo && s.intensityHi) {
     std::printf("  %-20s %.4g .. %.4g (2%% / 98%%)\n", "intensity range", *s.intensityLo, *s.intensityHi);
   }
@@ -316,7 +320,7 @@ int runSynthetic(uint64_t count) {
   printBounds("source bounds", stats->sourceBounds);
   printBounds("robust bounds", stats->robustBounds);
   std::printf("  %-20s %.6g m\n", "source quantization", stats->sourceQuantization);
-  std::printf("  %-20s %.3f m\n", "max local magnitude", stats->maxLocalMagnitude);
+  std::printf("  %-20s %.3f m\n", "max local magnitude", stats->maxLocalMetres);
   if (stats->principalYaw) std::printf("  %-20s %.2f deg\n", "principal XY dir", radToDeg(*stats->principalYaw));
   else std::printf("  %-20s none\n", "principal XY dir");
   std::printf("  %-20s %.2f ms\n", "generate + stats", ms);

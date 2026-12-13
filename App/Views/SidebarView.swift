@@ -147,7 +147,7 @@ struct FileRowView: View {
             if row.precisionWarning {
                 Image(systemName: "ruler")
                     .foregroundStyle(.orange)
-                    .help("The source coordinates are coarse (spacing of 1 cm or more).")
+                    .help("The source coordinates are coarse (spacing greater than 1 cm).")
             }
             switch row.state {
             case .Loading:

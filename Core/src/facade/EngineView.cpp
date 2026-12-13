@@ -548,8 +548,10 @@ void Engine::Impl::fillInspector(InspectorInfo& in) const {
   in.robustBoundsMin = st.robustBounds.min;
   in.robustBoundsMax = st.robustBounds.max;
   in.sourceQuantization = st.sourceQuantization;
-  in.maxLocalMagnitude = st.maxLocalMagnitude;
-  in.displayQuantization = float32Spacing(st.maxLocalMagnitude);
+  in.maxLocalHorizontal = st.maxLocalHorizontal;
+  in.maxLocalVertical = st.maxLocalVertical;
+  in.displayQuantizationHorizontal = float32Spacing(st.maxLocalHorizontal);
+  in.displayQuantizationVertical = float32Spacing(st.maxLocalVertical);
   in.coarseQuantization = st.coarseQuantization();
   in.largeLocalMagnitude = st.largeLocalMagnitude();
   in.timings = toLoadTimings(c.timings, c.publishMs);

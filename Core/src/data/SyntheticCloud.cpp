@@ -137,7 +137,8 @@ std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec,
 
   // 2. Local float positions: subtract in double, then convert. Attributes and
   //    exact label counts over every point.
-  double maxLocal = 0.0;
+  double maxHorizontal = 0.0;
+  double maxVertical = 0.0;
   std::array<uint64_t, 32> classPoints{};
   for (uint64_t i = 0; i < spec.pointCount; ++i) {
     if (i % kCancelPollInterval == 0 && cancelled()) return std::nullopt;
@@ -145,7 +146,8 @@ std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec,
     const Vec3d& p = sample.world;
     stats.sourceBounds.extend(p);
     const Vec3d local = p - stats.origin;
-    maxLocal = std::max({maxLocal, std::fabs(local.x), std::fabs(local.y), std::fabs(local.z)});
+    maxHorizontal = std::max({maxHorizontal, std::fabs(local.x), std::fabs(local.y)});
+    maxVertical = std::max(maxVertical, std::fabs(local.z));
     target.positions[i] = PackedPosition{static_cast<float>(local.x), static_cast<float>(local.y),
                                          static_cast<float>(local.z)};
     if (target.intensity != nullptr) target.intensity[i] = sample.intensity;
@@ -161,7 +163,9 @@ std::optional<CloudStats> generateSyntheticCloud(const SyntheticCloudSpec& spec,
     }
   }
   stats.loadedBounds = stats.sourceBounds;
-  stats.maxLocalMagnitude = maxLocal;
+  stats.maxLocalHorizontal = maxHorizontal;
+  stats.maxLocalVertical = maxVertical;
+  stats.maxLocalMetres = std::max(maxHorizontal, maxVertical);  // generated in metres
   // Generated in double, like an F8 file.
   const Bounds3d& b = stats.sourceBounds;
   stats.sourceQuantization = float64Spacing(std::max({std::fabs(b.min.x), std::fabs(b.max.x), std::fabs(b.min.y),

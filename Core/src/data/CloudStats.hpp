@@ -11,8 +11,9 @@
 
 namespace pointloom {
 
-/// Above this local magnitude the Inspector warns that the file itself spans a
-/// large area (float32 spacing ~3.9 mm at 50 km). Empirical, not a guarantee.
+/// Above this local magnitude (in metres, each axis converted with its unit)
+/// the Inspector warns that the file itself spans a large area (float32
+/// spacing ~3.9 mm at 50 km). Empirical, not a guarantee.
 inline constexpr double kLargeLocalMagnitudeMetres = 50000.0;
 /// Above this source quantization the Inspector, the HUD and the file list
 /// show a hint (SPEC 8.1 第 7 点: strictly above 1 cm, with a relative
@@ -39,8 +40,14 @@ struct CloudStats {
   /// integer coordinates; LAS the scale. Converted with the coordinate
   /// system's units when known; the largest of the three axes.
   double sourceQuantization = 0.0;
-  /// Largest |local coordinate| over the loaded points.
-  double maxLocalMagnitude = 0.0;
+  /// Largest |local coordinate| over the loaded points in the file's units:
+  /// x / y (horizontal) and z (vertical) apart, because their units can differ
+  /// (SPEC 8.1 "坐标参考系"; geographic files have degrees and metres).
+  double maxLocalHorizontal = 0.0;
+  double maxLocalVertical = 0.0;
+  /// The larger of the two in metres, converted like sourceQuantization; the
+  /// 50 km check uses it.
+  double maxLocalMetres = 0.0;
   uint64_t sourcePointCount = 0;  // records in the source
   uint64_t validPointCount = 0;   // records with finite x, y, z
   uint64_t loadedPointCount = 0;  // points in the display buffers
@@ -54,7 +61,7 @@ struct CloudStats {
   bool coarseQuantization() const noexcept {
     return sourceQuantization > kCoarseQuantizationMetres * (1.0 + kCoarseQuantizationTolerance);
   }
-  bool largeLocalMagnitude() const noexcept { return maxLocalMagnitude > kLargeLocalMagnitudeMetres; }
+  bool largeLocalMagnitude() const noexcept { return maxLocalMetres > kLargeLocalMagnitudeMetres; }
 };
 
 }  // namespace pointloom

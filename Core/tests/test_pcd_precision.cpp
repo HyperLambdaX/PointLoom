@@ -54,14 +54,14 @@ TEST_CASE("The same shape at 0, 1e6 and 1e7 gives the same local coordinates (F8
                                      [&](uint64_t i) { return syntheticPoint(shape, i) + bases[k]; }, buffers[k]));
     REQUIRE(results.back().ok());
   }
-  const double maxLocal = results[0].stats.maxLocalMagnitude;
+  const double maxLocal = results[0].stats.maxLocalMetres;
   REQUIRE(maxLocal < 1000.0);
   const double tolerance = float32Spacing(maxLocal) + 1e-8;
   for (int k = 1; k < 3; ++k) {
     CAPTURE(k);
     // The origins differ by the base (the median picks the same point).
     CHECK(std::fabs(results[k].stats.origin.x - results[0].stats.origin.x - bases[k].x) < 1e-6);
-    CHECK(std::fabs(results[k].stats.maxLocalMagnitude - maxLocal) < 1e-6);
+    CHECK(std::fabs(results[k].stats.maxLocalMetres - maxLocal) < 1e-6);
     double worst = 0.0;
     for (uint64_t d = 0; d < results[0].stats.loadedPointCount; ++d) {
       // Same file size -> same shuffle -> same display order.
@@ -210,7 +210,8 @@ TEST_CASE("Far-away points at the start of a file do not move the origin", "[pcd
   // The robust bounds (0.5% / 99.5%) ignore the flyers; the source bounds include them.
   CHECK(r.stats.robustBounds.max.x <= body.max.x + 1.0);
   CHECK(r.stats.sourceBounds.max.x > body.max.x + 90000.0);
-  CHECK(r.stats.maxLocalMagnitude > 90000.0);
+  CHECK(r.stats.maxLocalHorizontal > 90000.0);
+  CHECK(r.stats.maxLocalMetres == r.stats.maxLocalHorizontal);  // PCD: no units, metres
   CHECK(r.stats.largeLocalMagnitude());
 }
 
