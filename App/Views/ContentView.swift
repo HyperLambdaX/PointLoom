@@ -84,7 +84,7 @@ struct ContentView: View {
 
 struct EmptyStateView: View {
     var body: some View {
-        CenteredHint(text: "Open a folder (⌘O) or a PCD file (⇧⌘O)")
+        CenteredHint(text: "Open a folder (⌘O) or a point cloud file (⇧⌘O)")
     }
 }
 

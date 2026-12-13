@@ -468,7 +468,9 @@ int main(int argc, char** argv) {
     times.push_back(r.totalMs);
     maxQuant = std::max(maxQuant, r.quantization);
     maxLocal = std::max(maxLocal, r.maxLocal);
-    if (r.quantization >= kCoarseQuantizationMetres) ++coarse;
+    CloudStats q;
+    q.sourceQuantization = r.quantization;
+    if (q.coarseQuantization()) ++coarse;
     if (r.maxLocal > kLargeLocalMagnitudeMetres) ++large;
   }
 
@@ -485,7 +487,7 @@ int main(int argc, char** argv) {
       std::printf("  %-20s %.0f MB/s, %.1f M points/s\n", "throughput", static_cast<double>(bytes) / 1e3 / totalMs,
                   static_cast<double>(sourcePoints) / 1e3 / totalMs);
     }
-    std::printf("  %-20s max %.6g m (%" PRIu64 " files >= 1 cm)\n", "source quantization", maxQuant, coarse);
+    std::printf("  %-20s max %.6g m (%" PRIu64 " files > 1 cm)\n", "source quantization", maxQuant, coarse);
     std::printf("  %-20s max %.3f m (%" PRIu64 " files > 50 km)\n", "max local magnitude", maxLocal, large);
   }
   return okCount == files.size() ? 0 : 1;

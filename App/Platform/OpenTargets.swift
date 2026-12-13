@@ -1,22 +1,29 @@
 import Foundation
 
 /// What a dropped, chosen or recent URL opens. Decided by the file system and
-/// the `.pcd` extension (any letter case), never by a type identifier alone:
-/// the system may know .pcd under another identifier, or not at all.
+/// the extension (any letter case), never by a type identifier alone: the
+/// system may know .pcd / .las under another identifier, or not at all.
 enum OpenTarget: Equatable {
     case folder(URL)
     case file(URL)
 }
 
 enum OpenTargets {
-    static func isPCD(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "pcd"
+    /// Files Pointloom displays: .pcd and .las (the Open File panel, the Dock).
+    static func isDisplayable(_ url: URL) -> Bool {
+        ["pcd", "las"].contains(url.pathExtension.lowercased())
     }
 
-    /// The Open File panel enables folders (to navigate into) and .pcd files.
+    /// Files a drop or a recent item opens: also .laz, which then says
+    /// "LAZ isn't supported yet" instead of nothing happening (SPEC 9.2).
+    static func isPointCloud(_ url: URL) -> Bool {
+        isDisplayable(url) || url.pathExtension.lowercased() == "laz"
+    }
+
+    /// The Open File panel enables folders (to navigate into), .pcd and .las files.
     /// Asks the file system: a folder URL need not end with a slash.
     static func enabledInOpenFilePanel(_ url: URL) -> Bool {
-        if isPCD(url) { return true }
+        if isDisplayable(url) { return true }
         return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
@@ -26,6 +33,6 @@ enum OpenTargets {
         if isDirectory.boolValue {
             return .folder(url)
         }
-        return isPCD(url) ? .file(url) : nil
+        return isPointCloud(url) ? .file(url) : nil
     }
 }

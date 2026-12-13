@@ -55,7 +55,7 @@ final class DebugBench {
         }
         defer { end() }
         guard model.rows.count >= 2 else {
-            result.error = "Open a folder with at least two PCD files first."
+            result.error = "Open a folder with at least two point cloud files first."
             return result
         }
         var rng = SystemRandomNumberGenerator()
@@ -129,7 +129,7 @@ final class DebugBench {
         guard begin() else { return "A measurement is already running." }
         defer { end() }
         let n = min(count, model.rows.count - 1)
-        guard n >= 1 else { return "Open a folder with at least two PCD files first." }
+        guard n >= 1 else { return "Open a folder with at least two point cloud files first." }
         model.setCacheEnabled(false)
         select(row: 0)
         guard await waitUntilIdle() else { return "The first file did not load." }
@@ -225,7 +225,7 @@ final class DebugBench {
     /// view stays). Back to single mode afterwards.
     func measureOverlay(clouds: Int = 3, seconds: Double = 6) async -> String {
         let n = min(clouds, model.rows.count)
-        guard n >= 2 else { return "Open a folder with at least two PCD files first." }
+        guard n >= 2 else { return "Open a folder with at least two point cloud files first." }
         guard begin() else { return "A measurement is already running." }
         defer { end() }
         let wasOverlay = model.snapshot.mode == .Overlay

@@ -155,7 +155,7 @@ struct FileRowView: View {
             case .Failed:
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)
-                    .help(Formatting.fileError(row.error))
+                    .help(Formatting.fileError(row.error, detail: row.errorDetail, format: row.format))
             default:
                 EmptyView()
             }
