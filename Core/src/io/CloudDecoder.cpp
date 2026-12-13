@@ -86,27 +86,27 @@ class DisplayBuilder {
     // Common layouts get a loop without per-value type dispatch.
     if (xt_ == yt_ && yt_ == zt_) {
       if (!h_.scaled && xt_ == ScalarType::Float32) {
-        consumeWith(b, [](const uint8_t* p, ScalarType, int) { return static_cast<double>(loadUnaligned<float>(p)); });
+        consumeWith<false>(b, [](const uint8_t* p, ScalarType, int) { return static_cast<double>(loadUnaligned<float>(p)); });
         return;
       }
       if (!h_.scaled && xt_ == ScalarType::Float64) {
-        consumeWith(b, [](const uint8_t* p, ScalarType, int) { return loadUnaligned<double>(p); });
+        consumeWith<false>(b, [](const uint8_t* p, ScalarType, int) { return loadUnaligned<double>(p); });
         return;
       }
       if (h_.scaled && xt_ == ScalarType::Int32) {  // LAS
-        consumeWith(b, [this](const uint8_t* p, ScalarType, int axis) {
+        consumeWith<true>(b, [this](const uint8_t* p, ScalarType, int axis) {
           return static_cast<double>(loadUnaligned<int32_t>(p)) * scale_[axis] + offset_[axis];
         });
         return;
       }
     }
     if (h_.scaled) {
-      consumeWith(b, [this](const uint8_t* p, ScalarType t, int axis) {
+      consumeWith<true>(b, [this](const uint8_t* p, ScalarType t, int axis) {
         return loadAsDouble(p, t) * scale_[axis] + offset_[axis];
       });
       return;
     }
-    consumeWith(b, [](const uint8_t* p, ScalarType t, int) { return loadAsDouble(p, t); });
+    consumeWith<false>(b, [](const uint8_t* p, ScalarType t, int) { return loadAsDouble(p, t); });
   }
 
   /// Origin for clouds with fewer valid points than the sample, compaction,
@@ -174,11 +174,19 @@ class DisplayBuilder {
     double x, y, z;
   };
 
-  template <typename Load>
+  /// kLas: the withheld count, 16-bit colours and the label mask (LAS only;
+  /// compiled out of the PCD loops).
+  template <bool kLas, typename Load>
   void consumeWith(const RecordBatch& b, Load load) {
     const FieldView xv = b.fields[static_cast<size_t>(L_.x)];
     const FieldView yv = b.fields[static_cast<size_t>(L_.y)];
     const FieldView zv = b.fields[static_cast<size_t>(L_.z)];
+    // Locals: the buffer writes below could alias header members, which
+    // would otherwise be reloaded for every point.
+    const int withheldField = h_.withheldField;
+    const uint8_t withheldMask = h_.withheldMask;
+    const LabelValue labelMask = h_.labelMask;
+    const bool rgb16 = writeColor_ && L_.colorSource == ColorSource::Rgb16;
     for (size_t k = 0; k < b.count; ++k) {
       const double x = load(xv.base + k * xv.stride, xt_, 0);
       const double y = load(yv.base + k * yv.stride, yt_, 1);
@@ -186,7 +194,7 @@ class DisplayBuilder {
       if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z))) continue;  // stays a gap
       ++valid_;
       sourceBounds_.extend({x, y, z});
-      if (h_.withheldField >= 0 && (*b.at(h_.withheldField, k) & h_.withheldMask) != 0) ++withheld_;
+      if (kLas && withheldField >= 0 && (*b.at(withheldField, k) & withheldMask) != 0) ++withheld_;
 
       const uint64_t record = b.first + k;
       const uint32_t rank = blockToRank_[static_cast<size_t>(record / kBlock)];
@@ -197,10 +205,11 @@ class DisplayBuilder {
         masks_[rank] |= 1u << offset;
         writeAttributes(slot, b, k);
       }
-      if (writeColor_ && L_.colorSource == ColorSource::Rgb16) writeRgb16(slot, b, k);
+      if (kLas && rgb16) writeRgb16(slot, b, k);
       if (writeLabel_) {
         // Counted for every valid point, loaded or not (the legend's counts).
-        const LabelValue label = loadAsLabel(b.at(L_.label, k), lt_) & h_.labelMask;
+        LabelValue label = loadAsLabel(b.at(L_.label, k), lt_);
+        if (kLas) label &= labelMask;
         labels_->add(label);
         if (slot != kNoSlot) t_.label[slot] = label;
       }

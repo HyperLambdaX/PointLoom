@@ -222,9 +222,7 @@ enum Formatting {
                 parts.append("\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())")
             }
             parts.append("\(hud.loadedPointCount.formatted(.number)) pts")
-            let e = hud.extent
-            let size = [e.x, e.y, e.z].map { Int($0.rounded()).formatted(.number) }.joined(separator: " × ")
-            parts.append("\(size) m")
+            parts.append(extent(hud.extent, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit))
             lines.append(parts.joined(separator: " · "))
         }
         let selectedName = String(hud.selectedName)
@@ -239,7 +237,8 @@ enum Formatting {
                 lines.append("Loading…")  // the title already names the file
             }
         case .Failed:
-            let reason = fileError(hud.failure, requiredBytes: hud.requiredBytes, budgetBytes: s.perf.memoryBudgetBytes)
+            let reason = fileError(hud.failure, detail: String(hud.failureDetail), format: hud.selectedFormat,
+                                   requiredBytes: hud.requiredBytes, budgetBytes: s.perf.memoryBudgetBytes)
             if hud.displayed != 0 && hud.displayed != hud.selected && !displayedName.isEmpty {
                 // SPEC 9.4: the dimmed cloud on screen is another file.
                 lines.append("Failed to load \(selectedName) · showing \(displayedName)")
@@ -262,11 +261,15 @@ enum Formatting {
             // PCD has no coordinate reference system (SPEC 8.8).
             lines.append("Alignment not verified")
         }
-        if s.hasData && hud.sourceQuantization >= 0.01 {
+        if s.hasData && hud.geographic {
+            // x / y in degrees, z in metres: not reprojected (SPEC 8.1).
+            lines.append("Geographic coordinates (degrees) · not reprojected")
+        }
+        if s.hasData && hud.coarseQuantization {  // decided by the core (SPEC 8.1)
             lines.append("Source spacing ≈ \(spacing(Double(hud.sourceQuantization)))")
         }
         if s.workspaceKind != .None && !s.hasData && hud.status == .Idle && !s.scanning && s.totalFiles == 0 {
-            lines.append("No PCD files")
+            lines.append("No point cloud files")
         }
         if s.pickingPivot {
             lines.append("Click a point to set the pivot · Esc to cancel")
@@ -288,7 +291,8 @@ enum Formatting {
         case .FramedDifferentArea: return "Framed · different area"
         case .FramedOutOfView: return "Framed · out of view"
         case .NoPointHere: return "No point here"
-        case .PivotSet: return "Pivot · \(coordinates(hud.pivotWorld))"
+        case .PivotSet:
+            return "Pivot · \(coordinates(hud.pivotWorld, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit))"
         case .NoIntensity: return "This file has no intensity"
         case .NoColors: return "This file has no colors"
         case .NoLabels: return "This file has no labels"
@@ -298,15 +302,70 @@ enum Formatting {
         }
     }
 
-    /// Display-reconstructed coordinates in metres, millimetre resolution,
-    /// without grouping (UTM values are read digit by digit).
-    static func coordinates(_ p: pointloom.Vec3d) -> String {
-        [p.x, p.y, p.z].map { String(format: "%.3f", $0) }.joined(separator: ", ")
+    /// The label of a coordinate unit (SPEC 8.1): metres when unspecified.
+    static func unitSymbol(_ unit: pointloom.AxisUnitInfo) -> String {
+        switch unit.kind {
+        case .Foot: return "ft"
+        case .UsSurveyFoot: return "US ft"
+        case .Degree: return "°"
+        case .Other:
+            let name = String(unit.name)
+            return name.isEmpty ? "units" : name
+        default: return "m"
+        }
     }
 
-    /// Ends of the colour bar: metres for Height, raw values for Intensity.
-    static func legendValue(_ value: Double, mode: pointloom.ColorMode) -> String {
-        if mode == .Height { return "\(value.formatted(.number.precision(.fractionLength(1)))) m" }
+    /// The unit's name for the Inspector ("US survey foot").
+    static func unitName(_ unit: pointloom.AxisUnitInfo) -> String {
+        switch unit.kind {
+        case .Metre: return "metre"
+        case .Foot: return "foot"
+        case .UsSurveyFoot: return "US survey foot"
+        case .Degree: return "degree"
+        case .Other: return String(unit.name).isEmpty ? "other" : String(unit.name)
+        default: return "not specified"
+        }
+    }
+
+    /// A value with its unit: degrees with significant digits ("0.0081°"),
+    /// linear units rounded to `fraction` digits ("412 m").
+    static func measure(_ value: Double, _ unit: pointloom.AxisUnitInfo, fraction: Int = 0) -> String {
+        if unit.kind == .Degree { return "\(value.formatted(.number.precision(.significantDigits(1...4))))°" }
+        return "\(value.formatted(.number.precision(.fractionLength(fraction)))) \(unitSymbol(unit))"
+    }
+
+    /// The HUD's size line, in the active cloud's units: "412 × 86 × 52 m",
+    /// or per axis when x / y and z differ ("412 ft × 86 ft × 52 m").
+    static func extent(_ e: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo, vertical: pointloom.AxisUnitInfo) -> String {
+        let h = unitSymbol(horizontal)
+        if h == unitSymbol(vertical) && horizontal.kind != .Degree {
+            let size = [e.x, e.y, e.z].map { Int($0.rounded()).formatted(.number) }.joined(separator: " × ")
+            return "\(size) \(h)"
+        }
+        return [measure(e.x, horizontal), measure(e.y, horizontal), measure(e.z, vertical)].joined(separator: " × ")
+    }
+
+    /// Display-reconstructed coordinates, millimetre resolution (degrees to
+    /// 1e-7, about 1 cm), without grouping (UTM values are read digit by
+    /// digit). Metres are not labelled; other units are.
+    static func coordinates(_ p: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo = .init(),
+                            vertical: pointloom.AxisUnitInfo = .init()) -> String {
+        let z = String(format: "%.3f", p.z)
+        if horizontal.kind == .Degree {
+            let zUnit = unitSymbol(vertical)
+            return String(format: "%.7f°, %.7f°, ", p.x, p.y) + "\(z) \(zUnit)"
+        }
+        let xy = String(format: "%.3f, %.3f", p.x, p.y)
+        let h = unitSymbol(horizontal), v = unitSymbol(vertical)
+        if h == "m" && v == "m" { return "\(xy), \(z)" }
+        if h == v { return "\(xy), \(z) \(h)" }
+        return "\(xy) \(h), \(z) \(v)"
+    }
+
+    /// Ends of the colour bar: heights in the active cloud's vertical unit,
+    /// raw values for Intensity.
+    static func legendValue(_ value: Double, mode: pointloom.ColorMode, heightUnit: String = "m") -> String {
+        if mode == .Height { return "\(value.formatted(.number.precision(.fractionLength(1)))) \(heightUnit)" }
         return value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
@@ -357,22 +416,30 @@ enum Formatting {
     }
 
     /// Why a file could not be read; the memory-budget case says how much it needs.
-    static func fileError(_ error: pointloom.FileError, requiredBytes: UInt64, budgetBytes: UInt64) -> String {
+    static func fileError(_ error: pointloom.FileError, detail: String = "", format: pointloom.FileFormat = .Unknown,
+                          requiredBytes: UInt64, budgetBytes: UInt64) -> String {
         if error == .ExceedsMemoryBudget {
             return "it needs \(bytes(requiredBytes)) of memory; the budget is \(bytes(budgetBytes))"
         }
-        return fileError(error)
+        return fileError(error, detail: detail, format: format)
     }
 
-    static func fileError(_ error: pointloom.FileError) -> String {
+    /// The reason, naming the format where it is format-specific (SPEC 9.4).
+    static func fileError(_ error: pointloom.FileError, detail: String = "", format: pointloom.FileFormat = .Unknown) -> String {
+        let las = format == .Las || format == .Laz
         switch error {
         case .NotFound: return "the file can’t be found"
         case .IoError: return "the file can’t be read"
-        case .InvalidHeader: return "the PCD header isn’t valid"
+        case .InvalidHeader: return las ? "the LAS header isn’t valid" : "the PCD header isn’t valid"
         case .UnsupportedDataFormat: return "this DATA format isn’t supported"
         case .UnsupportedFieldType: return "a field type isn’t supported"
         case .MissingCoordinates: return "the file has no usable x, y and z fields"
-        case .PointCountMismatch: return "WIDTH × HEIGHT doesn’t match POINTS"
+        case .PointCountMismatch:
+            return las ? "the point counts in the LAS header don’t match" : "WIDTH × HEIGHT doesn’t match POINTS"
+        case .NotLas: return "it isn’t a LAS file"
+        case .UnsupportedVersion: return "LAS \(detail.isEmpty ? "version" : detail) isn’t supported"
+        case .UnsupportedPointFormat: return "LAS point format \(detail) isn’t supported"
+        case .LazUnsupported: return "LAZ isn’t supported yet"
         case .TooLarge: return "the file is too large"
         case .Truncated: return "the file is truncated"
         case .CorruptData: return "the point data is damaged"
@@ -386,11 +453,24 @@ enum Formatting {
     static func rowDetail(_ row: FileItem) -> String {
         var parts: [String] = []
         if !row.subfolder.isEmpty { parts.append(row.subfolder) }
+        if let tag = formatTag(row.format, major: row.versionMajor, minor: row.versionMinor) { parts.append(tag) }
         if row.pointCount > 0 {
             parts.append("\(row.pointCount.formatted(.number.notation(.compactName).precision(.significantDigits(2)))) pts")
         }
         parts.append(ByteCountFormatter.string(fromByteCount: Int64(clamping: row.fileBytes), countStyle: .file))
         return parts.joined(separator: " · ")
+    }
+
+    /// "LAS 1.4" / "LAZ 1.4" for LAS rows (the version once the header is read);
+    /// PCD rows have no tag (SPEC 9.4).
+    static func formatTag(_ format: pointloom.FileFormat, major: UInt8, minor: UInt8) -> String? {
+        let name: String
+        switch format {
+        case .Las: name = "LAS"
+        case .Laz: name = "LAZ"
+        default: return nil
+        }
+        return major > 0 ? "\(name) \(major).\(minor)" : name
     }
 
     /// The file name with the search matches (UTF-8 byte ranges) emphasized.
@@ -438,6 +518,7 @@ struct LegendView: View {
         var classes: [Class] = []
         var untrackedLabelPoints: UInt64 = 0
         var asprs = false
+        var heightUnit = "m"  // the active cloud's vertical unit
         /// By Cloud: at most 12 lines with "+ N more" (the core picks them).
         var clouds: [Cloud] = []
         var moreClouds = 0
@@ -454,6 +535,7 @@ struct LegendView: View {
             classes = legend.classes.map { Class(value: $0.value, points: $0.points, color: LegendView.color($0.color)) }
             untrackedLabelPoints = legend.untrackedLabelPoints
             asprs = s.labelPalette == .Asprs
+            heightUnit = Formatting.unitSymbol(legend.heightUnit)
             clouds = legend.clouds.map { cloud in
                 var name = String(cloud.name)
                 if cloud.error != .None {
@@ -516,9 +598,9 @@ struct LegendView: View {
                 .frame(width: 168, height: 8)
                 .clipShape(RoundedRectangle(cornerRadius: 2))
             HStack {
-                Text(Formatting.legendValue(legend.low, mode: legend.mode))
+                Text(Formatting.legendValue(legend.low, mode: legend.mode, heightUnit: legend.heightUnit))
                 Spacer()
-                Text(Formatting.legendValue(legend.high, mode: legend.mode))
+                Text(Formatting.legendValue(legend.high, mode: legend.mode, heightUnit: legend.heightUnit))
             }
             .font(.caption2)
             .monospacedDigit()

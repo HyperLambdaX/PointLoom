@@ -439,6 +439,7 @@ UiSnapshot Engine::Impl::snapshot() const {
     // Legend: the active cloud's mode over the range shared by every drawn cloud.
     LegendInfo& legend = s.legend;
     legend.mode = s.colorMode;
+    legend.heightUnit = hud.verticalUnit;
     std::vector<const DisplayCloud*> drawn = drawnClouds();
     if (drawn.empty()) drawn.push_back(&cloud);
     const SharedRanges ranges = sharedRanges(drawn);
@@ -446,7 +447,6 @@ UiSnapshot Engine::Impl::snapshot() const {
       legend.available = true;
       legend.low = ranges.heights.min.z;
       legend.high = ranges.heights.max.z;
-      legend.heightUnit = hud.verticalUnit;
       legend.ramp = color::rampSamples(color::heightRamp(), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Intensity && ranges.intensityKnown) {
       legend.available = true;

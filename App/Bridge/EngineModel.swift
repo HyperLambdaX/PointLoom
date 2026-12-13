@@ -39,6 +39,12 @@ struct FileItem: Identifiable, Equatable {
     /// Overlay mode: visible but not matching the search, listed in the
     /// "Visible" group at the top (pinned rows come first).
     var pinned = false
+    /// LAS / LAZ rows show "LAS 1.4" (SPEC 9.4); the version is 0 before the header is read.
+    var format: pointloom.FileFormat = .Unknown
+    var versionMajor: UInt8 = 0
+    var versionMinor: UInt8 = 0
+    /// The offending value of a failure, e.g. "1.1" for an unsupported LAS version.
+    var errorDetail = ""
 }
 
 /// What the file list's header shows (SidebarView).
@@ -392,7 +398,11 @@ final class EngineModel {
                     precisionWarning: row.precisionWarning,
                     visible: row.visible,
                     color: UInt32(row.color.r) << 16 | UInt32(row.color.g) << 8 | UInt32(row.color.b),
-                    pinned: row.pinned)
+                    pinned: row.pinned,
+                    format: row.format,
+                    versionMajor: row.versionMajor,
+                    versionMinor: row.versionMinor,
+                    errorDetail: String(row.errorDetail))
             }
             if fresh != rows {
                 rows = fresh

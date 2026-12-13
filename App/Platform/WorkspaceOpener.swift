@@ -33,7 +33,7 @@ final class WorkspaceOpener {
         panel.allowsMultipleSelection = false
         panel.prompt = "Open"
         // Filter by extension, not by type identifier (see OpenTargets).
-        let filter = PCDPanelFilter()
+        let filter = PointCloudPanelFilter()
         panel.delegate = filter
         let response = panel.runModal()
         panel.delegate = nil
@@ -41,11 +41,11 @@ final class WorkspaceOpener {
         open(url)
     }
 
-    /// Opens a folder as a folder and a .pcd file as a single file.
+    /// Opens a folder as a folder and a point cloud file as a single file.
     @discardableResult
     func open(_ url: URL) -> Bool {
         guard let target = OpenTargets.target(for: url) else {
-            showAlert(message: "“\(url.lastPathComponent)” isn’t a folder or a PCD file.")
+            showAlert(message: "“\(url.lastPathComponent)” isn’t a folder or a point cloud file.")
             return false
         }
         let result: pointloom.OpenResult
@@ -86,7 +86,7 @@ final class WorkspaceOpener {
         case .NotAFolder:
             showAlert(message: "“\(name)” isn’t a folder.")
         case .NotAFile:
-            showAlert(message: "“\(name)” isn’t a PCD file.")
+            showAlert(message: "“\(name)” isn’t a point cloud file.")
         case .AccessDenied:
             showAlert(message: "Pointloom doesn’t have permission to open “\(name)”.",
                       detail: "Check Privacy & Security in System Settings.")
@@ -106,7 +106,7 @@ final class WorkspaceOpener {
 }
 
 /// Lets the Open File panel enable folders (to navigate) and .pcd files in any letter case.
-final class PCDPanelFilter: NSObject, NSOpenSavePanelDelegate {
+final class PointCloudPanelFilter: NSObject, NSOpenSavePanelDelegate {
     func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
         OpenTargets.enabledInOpenFilePanel(url)
     }

@@ -14,7 +14,9 @@ clouds sit kilometres apart at UTM-scale coordinates.
 > files), loading with a cache, prefetching of the neighbouring files, a peak
 > memory budget, a point budget while the camera moves, an Inspector and a
 > performance panel, and an overlay mode (O) with per-file display toggles
-> in which the camera orbits the active cloud. LAS arrives in M6.
+> in which the camera orbits the active cloud. M6 adds LAS 1.2–1.4 (point
+> formats 0–10, with the file's coordinate system and units shown, never
+> reprojected); LAZ files are listed but not read yet.
 
 ## Architecture
 
