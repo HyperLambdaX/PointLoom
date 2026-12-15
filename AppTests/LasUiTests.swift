@@ -192,6 +192,10 @@ final class LasUiTests: XCTestCase {
         metres.kind = .Metre
         var degrees = pointloom.AxisUnitInfo()
         degrees.kind = .Degree
+        var grads = pointloom.AxisUnitInfo()
+        grads.kind = .Other
+        grads.name = std.string("grad")
+        XCTAssertEqual(Formatting.geographicNote(grads), "Geographic coordinates (grad) · not reprojected")
         let unspecified = pointloom.AxisUnitInfo()
         var e = pointloom.Vec3d()
         e.x = 412.2

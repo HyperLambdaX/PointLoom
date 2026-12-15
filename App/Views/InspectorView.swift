@@ -175,7 +175,7 @@ struct InspectorView: View {
                 crs.append(("Horizontal Units", Formatting.unitName(h)))
                 crs.append(("Vertical Units", Formatting.unitName(v)))
                 if h.kind == .Unspecified { unitsNote = "Units not specified · assumed metres" }
-                if c.geographic { unitsNote = "Geographic coordinates (degrees) · not reprojected" }
+                if c.geographic { unitsNote = Formatting.geographicNote(h) }
             }
             if s.hud.status == .Failed && s.hud.selected == i.file && !i.loaded {
                 failure = "Couldn’t read the file: "

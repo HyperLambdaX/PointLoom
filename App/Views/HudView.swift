@@ -262,8 +262,7 @@ enum Formatting {
             lines.append("Alignment not verified")
         }
         if s.hasData && hud.geographic {
-            // x / y in degrees, z in metres: not reprojected (SPEC 8.1).
-            lines.append("Geographic coordinates (degrees) · not reprojected")
+            lines.append(geographicNote(hud.horizontalUnit))
         }
         if s.hasData && hud.coarseQuantization {  // decided by the core (SPEC 8.1)
             lines.append("Source spacing ≈ \(spacing(Double(hud.sourceQuantization)))")
@@ -325,6 +324,11 @@ enum Formatting {
         case .Other: return String(unit.name).isEmpty ? "other" : String(unit.name)
         default: return "not specified"
         }
+    }
+
+    static func geographicNote(_ horizontal: pointloom.AxisUnitInfo) -> String {
+        let unit = horizontal.kind == .Degree ? "degrees" : unitName(horizontal)
+        return "Geographic coordinates (\(unit)) · not reprojected"
     }
 
     /// A value with its unit: degrees with significant digits ("0.0081°"),
