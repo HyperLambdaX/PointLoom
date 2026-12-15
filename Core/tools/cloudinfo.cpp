@@ -155,8 +155,10 @@ FileReport inspectFile(const fs::path& path, const Options& opt, Buffers& buffer
 
   io::CloudHeader header;
   const double t0 = clock.nowSeconds();
-  const io::ReadError headerError = io::readCloudHeader(path, header);
+  io::ReadError headerError = io::readCloudHeader(path, header);
   const double headerMs = (clock.nowSeconds() - t0) * 1000.0;
+  // LAZ headers are inspectable, but no point buffers can be filled.
+  if (headerError.ok() && header.compressed()) headerError = io::ReadError::make(io::ReadErrorCode::LazUnsupported);
   if (!headerError.ok()) {
     if (opt.brief) std::printf("%-60s  FAILED %s\n", path.string().c_str(), io::readErrorName(headerError.code));
     else printError(headerError);
