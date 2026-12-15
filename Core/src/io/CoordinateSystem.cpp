@@ -222,18 +222,28 @@ AxisUnit unitOf(const WktNode& unit, bool angularDefault) {
                  : linearUnit(unit.args[1].number, unit.args[0].text);
 }
 
-/// The unit of a CRS node: a direct UNIT / LENGTHUNIT / ANGLEUNIT child, else
-/// the first one inside its AXIS children (WKT 2). Units nested deeper (a
-/// projection's parameters, a base CRS) are not the CRS's own.
-AxisUnit crsUnit(const WktNode& crs, bool angularDefault) {
-  for (const WktValue& v : crs.args) {
+AxisUnit directUnit(const WktNode& node, bool angularDefault) {
+  for (const WktValue& v : node.args) {
     if (v.kind == WktValue::Kind::Node && isUnitKeyword(v.node->keyword)) return unitOf(*v.node, angularDefault);
   }
+  return {};
+}
+
+bool verticalAxis(const WktNode& axis) {
+  if (axis.args.size() < 2 || axis.args[1].kind != WktValue::Kind::Bare) return false;
+  const auto& direction = axis.args[1].text;
+  return equalsIgnoreCase(direction, "up") || equalsIgnoreCase(direction, "down");
+}
+
+/// A CRS can declare a shared unit or give each WKT2 axis its own unit.
+AxisUnit crsUnit(const WktNode& crs, bool angularDefault) {
+  AxisUnit unit = directUnit(crs, angularDefault);
+  if (unit.specified()) return unit;
   for (const WktValue& v : crs.args) {
     if (v.kind != WktValue::Kind::Node || v.node->keyword != "AXIS") continue;
-    for (const WktValue& a : v.node->args) {
-      if (a.kind == WktValue::Kind::Node && isUnitKeyword(a.node->keyword)) return unitOf(*a.node, angularDefault);
-    }
+    if (!isVertical(crs.keyword) && verticalAxis(*v.node)) continue;
+    unit = directUnit(*v.node, angularDefault);
+    if (unit.specified()) return unit;
   }
   return {};
 }
@@ -249,6 +259,13 @@ void fillHorizontal(const WktNode& crs, CoordinateSystem& out, bool takeName) {
   out.epsg = epsgOf(crs);
   out.geographic = isGeographicKeyword(crs.keyword) || (isGeodetic(crs.keyword) && hasEllipsoidalCs(crs));
   out.horizontal = crsUnit(crs, out.geographic);
+  if (out.vertical.specified()) return;
+  for (const WktValue& v : crs.args) {
+    if (v.kind == WktValue::Kind::Node && v.node->keyword == "AXIS" && verticalAxis(*v.node)) {
+      out.vertical = directUnit(*v.node, false);
+      break;
+    }
+  }
 }
 
 void fillVertical(const WktNode& crs, CoordinateSystem& out) {
