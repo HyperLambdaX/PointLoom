@@ -74,6 +74,13 @@ TEST_CASE("WKT 1: projected, geographic, compound, engineering", "[crs][wkt]") {
 }
 
 TEST_CASE("WKT 2: projected, geographic, compound, bound", "[crs][wkt]") {
+  SECTION("geographic 3D with a separate height axis in feet") {
+    const CoordinateSystem crs = wkt(
+        R"(GEOGCRS["WGS 84",CS[ellipsoidal,3],AXIS["latitude",north,ANGLEUNIT["degree",0.0174532925199433]],)"
+        R"(AXIS["longitude",east,ANGLEUNIT["degree",0.0174532925199433]],AXIS["height",up,LENGTHUNIT["foot",0.3048]]])");
+    CHECK(crs.horizontal.kind == UnitKind::Degree);
+    CHECK(crs.vertical.kind == UnitKind::Foot);
+  }
   SECTION("units on the axes; conversion parameters are not the CRS's unit") {
     const CoordinateSystem crs = wkt(
         R"wkt(PROJCRS["WGS 84 / UTM zone 50N",BASEGEOGCRS["WGS 84",DATUM["World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],ANGLEUNIT["degree",0.0174532925199433]],CONVERSION["UTM zone 50N",METHOD["Transverse Mercator"],PARAMETER["False easting",500000,LENGTHUNIT["foot",0.3048]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1]],ID["EPSG",32650]])wkt");
