@@ -190,6 +190,33 @@ TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on r
   CHECK(recovered.perf.visibleLoadedPoints == otherPoints + 333);
 }
 
+TEST_CASE("Overlay shares physical height colors across metres and feet", "[las][engine][overlay]") {
+  Fixture f;
+  LasSpec layer;
+  layer.pointCount = 400;
+  layer.scale.z = 0.3048;
+  writeLas(f.file("a.las"), layer, point);
+  layer.scale.z = 1;
+  layer.vlrs = geoTiffRecords({{4099, 9002}}, {});
+  writeLas(f.file("b.las"), layer, point);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  f.engine->perform(Action::ToggleOverlayMode);
+  f.engine->perform(Action::ColorHeight);
+  f.engine->setVisible(f.idOf("b.las"), true);
+  f.pump();
+  const auto frame = buildRenderSnapshot(*f.engine);
+  REQUIRE(frame.clouds.size() == 2);
+  const auto& metres = frame.clouds[0];
+  const auto& feet = frame.clouds[1];
+  CHECK(metres.heightLowLocal == Catch::Approx(feet.heightLowLocal * 0.3048));
+  CHECK(metres.heightHighLocal == Catch::Approx(feet.heightHighLocal * 0.3048));
+  CHECK(f.snap().legend.high == Catch::Approx(60 * 0.3048));
+  f.select("b.las");
+  CHECK(f.snap().legend.heightUnit.kind == LengthUnit::Foot);
+  CHECK(f.snap().legend.high == Catch::Approx(60));
+}
+
 TEST_CASE("LAS in the workspace: rows, LAZ and unsupported versions", "[las][engine]") {
   Fixture f;
   writeFolder(f);

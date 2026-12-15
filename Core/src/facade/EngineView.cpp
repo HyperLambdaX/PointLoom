@@ -73,7 +73,7 @@ bool hasAttributeFor(ColorMode mode, const DisplayCloud& cloud) noexcept {
 
 /// The range the colour ramp spans, shared by every drawn cloud (SPEC 8.6).
 struct SharedRanges {
-  Bounds3d heights;  // only z is used: the union of the robust z ranges
+  Bounds3d heights;  // only z is used: the union of the robust z ranges in metres
   double intensityLo = 0.0;
   double intensityHi = 0.0;
   bool intensityKnown = false;
@@ -82,7 +82,11 @@ struct SharedRanges {
 SharedRanges sharedRanges(const std::vector<const DisplayCloud*>& clouds) {
   SharedRanges r;
   for (const DisplayCloud* c : clouds) {
-    r.heights.merge(c->stats.robustBounds);
+    // Normalize only the colour ramp. Positions stay in source coordinates.
+    Bounds3d bounds = c->stats.robustBounds;
+    bounds.min.z *= c->verticalUnit.metresPerUnit;
+    bounds.max.z *= c->verticalUnit.metresPerUnit;
+    r.heights.merge(bounds);
     if (c->intensity != 0 && c->stats.intensityLo && c->stats.intensityHi) {
       if (!r.intensityKnown) {
         r.intensityLo = *c->stats.intensityLo;
@@ -445,8 +449,8 @@ UiSnapshot Engine::Impl::snapshot() const {
     const SharedRanges ranges = sharedRanges(drawn);
     if (legend.mode == ColorMode::Height && !ranges.heights.empty()) {
       legend.available = true;
-      legend.low = ranges.heights.min.z;
-      legend.high = ranges.heights.max.z;
+      legend.low = ranges.heights.min.z / cloud.verticalUnit.metresPerUnit;
+      legend.high = ranges.heights.max.z / cloud.verticalUnit.metresPerUnit;
       legend.ramp = color::rampSamples(color::heightRamp(), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Intensity && ranges.intensityKnown) {
       legend.available = true;
@@ -613,8 +617,9 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     cloud.originRel[2] = static_cast<float>(offset.z);
     cloud.colorMode = colorModeFor(*c);
     if (!ranges.heights.empty()) {
-      cloud.heightLowLocal = static_cast<float>(ranges.heights.min.z - st.origin.z);
-      cloud.heightHighLocal = static_cast<float>(ranges.heights.max.z - st.origin.z);
+      const double metresPerUnit = c->verticalUnit.metresPerUnit;
+      cloud.heightLowLocal = static_cast<float>(ranges.heights.min.z / metresPerUnit - st.origin.z);
+      cloud.heightHighLocal = static_cast<float>(ranges.heights.max.z / metresPerUnit - st.origin.z);
     }
     if (!(cloud.heightHighLocal > cloud.heightLowLocal)) cloud.heightHighLocal = cloud.heightLowLocal + 1.0f;
     if (ranges.intensityKnown) {
