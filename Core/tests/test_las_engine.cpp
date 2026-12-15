@@ -169,6 +169,11 @@ TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on r
     f.pump();
   }
   REQUIRE(f.snap().perf.visibleLoadedPoints == 400 + otherPoints);
+  CameraState& camera = f.impl().mutableCamera();
+  camera.eyeWorld.x += 1.0;
+  camera.pivotSource = PivotSource::Picked;
+  camera.pivotWorld.x += 3.0;
+  const CameraState before = camera;
   fs::copy_file(f.file("c_tile.laz"), f.file("b_feet.las"), fs::copy_options::overwrite_existing);
   f.engine->perform(Action::ReloadFolder);
   f.pump();
@@ -181,6 +186,7 @@ TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on r
 
   LasSpec replacement;
   replacement.pointCount = 333;
+  replacement.offset = {6000000.0, 2000000.0, 0.0};
   writeLas(f.file("b_feet.las"), replacement, point);
   f.engine->perform(Action::ReloadFolder);
   f.pump();
@@ -188,6 +194,9 @@ TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on r
   CHECK(recovered.hud.status == LoadStatus::Idle);
   CHECK(recovered.hud.loadedPointCount == 333);
   CHECK(recovered.perf.visibleLoadedPoints == otherPoints + 333);
+  CHECK(camera.eyeWorld.x == before.eyeWorld.x);
+  CHECK(camera.pivotSource == PivotSource::Picked);
+  CHECK(camera.pivotWorld.x == before.pivotWorld.x);
 }
 
 TEST_CASE("Overlay shares physical height colors across metres and feet", "[las][engine][overlay]") {

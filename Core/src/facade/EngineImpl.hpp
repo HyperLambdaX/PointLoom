@@ -491,9 +491,8 @@ struct Engine::Impl final : BackendEventSink {
   ColorMode colorModeFor(const DisplayCloud& cloud) const noexcept;
   void choosePreferredColorMode(ColorMode mode);
   /// Camera when a switched-to cloud appears: Reset View for the first cloud,
-  /// otherwise the switch's intent and policy (SPEC 8.7). `previous*` describe
-  /// the cloud that was on screen until now (none when `hadPrevious` is false).
-  void applySwitchCamera(SwitchCamera camera, bool hadPrevious, FileId previousFile, const Bounds3d& previousBounds);
+  /// otherwise the switch's intent and policy (SPEC 8.7).
+  void applySwitchCamera(SwitchCamera camera, const Bounds3d& previousBounds);
   void setPivot(Vec3d pivot, PivotSource source);
   void startCenterAnimation();
   /// Finishes animations at once, before the camera is changed otherwise.
@@ -578,7 +577,9 @@ struct Engine::Impl final : BackendEventSink {
   double lastSwitchAt_ = -1.0e9;
   double switchedAt_ = 0.0;  // for PerfInfo::lastLoadMs and the switch-to-frame time
   uint64_t nextJobId_ = 1;
-  bool firstInWorkspace_ = true;
+  // Empty until the first view in this workspace. A failed reload retires the
+  // GPU buffers, but the camera and its picked pivot still belong to this file.
+  std::optional<FileId> cameraFile_;
   bool cancelledStatus_ = false;
   FileId failedFile_ = 0;
   FileError failure_ = FileError::None;

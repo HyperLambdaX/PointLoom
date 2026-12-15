@@ -124,7 +124,7 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   failure_ = FileError::None;
   failureBytes_ = 0;
   cancelledStatus_ = false;
-  firstInWorkspace_ = true;
+  cameraFile_.reset();
   lastDirection_ = 1;
   lastSwitchAt_ = -1.0e9;  // switches in the old workspace do not debounce this one
   markUiChanged();
@@ -376,7 +376,7 @@ void Engine::Impl::adoptCarry() {
   carry.cloud->file = id;
   carry.cloud->epoch = workspaceEpoch_;
   displayed_ = std::move(carry.cloud);
-  firstInWorkspace_ = false;
+  cameraFile_ = id;
   startStatCheck(id, false);  // it may have changed meanwhile
   markUiChanged();
   requestRedraw();
