@@ -241,7 +241,9 @@ uint64_t Engine::Impl::queuedVisibleBytes(FileId except) const {
     });
     if (started) continue;
     const workspace::FileEntry* e = workspace_.find(file);
-    if (e != nullptr && e->header && e->meta == workspace::MetaState::Ready) bytes += displayBytes(*e->header);
+    if (e != nullptr && e->header && e->meta == workspace::MetaState::Ready && !e->loadFailed) {
+      bytes += displayBytes(*e->header);
+    }
   }
   return bytes;
 }

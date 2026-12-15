@@ -134,6 +134,25 @@ void writeFolder(Fixture& f) {
 
 }  // namespace
 
+TEST_CASE("An unsupported LAZ layer leaves the overlay budget available", "[las][engine][overlay]") {
+  Fixture f;
+  writeFolder(f);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  f.engine->perform(Action::ToggleOverlayMode);
+  f.engine->setVisible(f.idOf("c_tile.laz"), true);
+  f.pump();
+  REQUIRE(f.row("c_tile.laz")->error == FileError::LazUnsupported);
+
+  const FileId las = f.idOf("b_feet.las");
+  const auto& header = *f.impl().workspace().find(las)->header;
+  const auto peak = io::estimateDecodePeakBytes(header, io::planDecode(header));
+  f.impl().setMemoryBudget(f.impl().ledger().committedBytes() + peak);
+  f.engine->setVisible(las, true);
+  f.pump();
+  CHECK(f.snap().perf.visibleLoadedPoints == 464);
+}
+
 TEST_CASE("LAS in the workspace: rows, LAZ and unsupported versions", "[las][engine]") {
   Fixture f;
   writeFolder(f);
