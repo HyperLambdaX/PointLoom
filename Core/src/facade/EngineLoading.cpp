@@ -688,6 +688,8 @@ void Engine::Impl::showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromC
     syntheticLoading_ = false;
   } else {
     requested_ = 0;
+    failedFile_ = 0;
+    failureBytes_ = 0;
     lastLoadMs_ = (now() - switchedAt_) * 1000.0;
   }
   stopProgress();
@@ -857,6 +859,13 @@ bool Engine::Impl::cancelLoad() {
 
 void Engine::Impl::failRequest(FileId file, FileError error, uint64_t requiredBytes) {
   if (file != 0 && file == requested_) {
+    // A failed same-path reload invalidates the previous revision. A different
+    // file can still serve as the dimmed fallback in single mode.
+    if (displayed_ && displayed_->file == file) {
+      abandonPick();
+      releaseCloud(*displayed_);
+      displayed_.reset();
+    }
     requested_ = 0;
     failedFile_ = file;
     failure_ = error;

@@ -153,6 +153,43 @@ TEST_CASE("An unsupported LAZ layer leaves the overlay budget available", "[las]
   CHECK(f.snap().perf.visibleLoadedPoints == 464);
 }
 
+TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on refresh", "[las][engine]") {
+  Fixture f;
+  writeFolder(f);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  f.select("b_feet.las");
+  REQUIRE(f.snap().hud.loadedPointCount == 400);
+
+  uint64_t otherPoints = 0;
+  SECTION("single") {}
+  SECTION("overlay keeps the PCD visible") {
+    f.engine->perform(Action::ToggleOverlayMode);
+    f.engine->setVisible(f.idOf("a_scan.pcd"), true);
+    f.pump();
+    otherPoints = 64;
+  }
+  fs::copy_file(f.file("c_tile.laz"), f.file("b_feet.las"), fs::copy_options::overwrite_existing);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  const auto failed = f.snap();
+  CHECK(failed.hud.failure == FileError::LazUnsupported);
+  CHECK(failed.hud.displayed == 0);
+  CHECK_FALSE(failed.inspector.loaded);
+  CHECK(failed.perf.visibleLoadedPoints == otherPoints);
+  CHECK(buildRenderSnapshot(*f.engine).clouds.size() == (otherPoints ? 1 : 0));
+
+  LasSpec replacement;
+  replacement.pointCount = 333;
+  writeLas(f.file("b_feet.las"), replacement, point);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  const auto recovered = f.snap();
+  CHECK(recovered.hud.status == LoadStatus::Idle);
+  CHECK(recovered.hud.loadedPointCount == 333);
+  CHECK(recovered.perf.visibleLoadedPoints == otherPoints + 333);
+}
+
 TEST_CASE("LAS in the workspace: rows, LAZ and unsupported versions", "[las][engine]") {
   Fixture f;
   writeFolder(f);
