@@ -76,6 +76,10 @@ final class LoadingUiTests: XCTestCase {
         XCTAssertEqual(info.name, "b.pcd")
         XCTAssertEqual(info.loadedPoints, "—")
         XCTAssertEqual(info.failure, "Couldn’t read the file: the file is truncated")
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("a.pcd"))
+        model.perform(.ReloadFolder)
+        XCTAssertTrue(spin { model.snapshot.hud.displayedRemoved })
+        XCTAssertTrue(Formatting.hudLines(model.snapshot).contains("Failed to load b.pcd · showing a.pcd (removed)"))
     }
 
     func testThePerformancePanelFormatsTheEnginesNumbers() throws {
@@ -193,9 +197,9 @@ final class LoadingUiTests: XCTestCase {
         var rowsAssigned = false
         var menusAssigned = false
         var toolbarAssigned = false
-        withObservationTracking { _ = model.rows } onChange: { rowsAssigned = true }
-        withObservationTracking { _ = model.menuState } onChange: { menusAssigned = true }
-        withObservationTracking { _ = model.toolbarState } onChange: { toolbarAssigned = true }
+        withObservationTracking { _ = model.rows } onChange: { MainActor.assumeIsolated { rowsAssigned = true } }
+        withObservationTracking { _ = model.menuState } onChange: { MainActor.assumeIsolated { menusAssigned = true } }
+        withObservationTracking { _ = model.toolbarState } onChange: { MainActor.assumeIsolated { toolbarAssigned = true } }
         var down = pointloom.KeyEvent()
         down.key = .Down
         XCTAssertTrue(model.handleKey(down, focus: .List))  // b, from the cache

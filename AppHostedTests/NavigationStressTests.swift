@@ -33,13 +33,15 @@ final class NavigationStressTests: XCTestCase {
         }
         XCTAssertEqual(model.rows.count, 8)
 
-        let result = await DebugBench(model: model).runStressTest(switches: 60, cancels: 20)
+        let result = await DebugBench(model: model).runStressTest(operations: 60, cancels: 20)
         XCTAssertNil(result.error)
-        XCTAssertEqual(result.switches, 60)
-        XCTAssertEqual(result.cancels, 20)
+        XCTAssertEqual(result.operations, 60)
+        XCTAssertGreaterThan(result.selectionChanges, 0)
+        XCTAssertEqual(result.cancelRequests, 20)
+        XCTAssertLessThanOrEqual(result.cancellations, result.cancelRequests)
         XCTAssertLessThanOrEqual(result.peakBytes, result.budgetBytes, result.text)
         XCTAssertEqual(result.endBytes, result.baselineBytes, result.text)
-        XCTAssertGreaterThan(result.latencies.count, 0, result.text)
+        XCTAssertGreaterThan(result.latencies.count + result.offScreen, 0, result.text)
     }
 }
 

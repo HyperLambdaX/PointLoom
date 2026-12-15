@@ -183,7 +183,7 @@ bool Engine::Impl::canPerform(Action action) const noexcept {
     case Action::Previous:
     case Action::NextKeepView:
     case Action::PreviousKeepView:
-      return !workspace_.navigation().empty();
+      return overlay() ? !visible_.empty() : !workspace_.navigation().empty();
     case Action::BrowseEnclosingFolder:
       return workspace_.kind() == WorkspaceKind::SingleFile;
     case Action::ReloadFolder:

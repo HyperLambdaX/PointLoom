@@ -110,6 +110,7 @@ struct AppCommands: Commands {
                 .disabled(!model.menuState.loading)
         }
 
+        #if DEBUG
         CommandMenu("Debug") {
             Button("Load Synthetic Cloud (100K Points)") { model.loadSyntheticCloud(points: 100_000) }
             Button("Load Synthetic Cloud (10M Points)") { model.loadSyntheticCloud(points: 10_000_000) }
@@ -131,6 +132,7 @@ struct AppCommands: Commands {
             }
             .disabled(!model.menuState.hasData)
         }
+        #endif
     }
 
     /// A colour mode with a checkmark when it is the active cloud's mode.

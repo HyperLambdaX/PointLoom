@@ -228,7 +228,7 @@ enum Formatting {
             lines.append(parts.joined(separator: " · "))
         }
         let selectedName = String(hud.selectedName)
-        let displayedName = String(hud.displayedName)
+        let displayedName = String(hud.displayedName) + (hud.displayedRemoved ? " (removed)" : "")
         switch hud.status {
         case .Loading:
             if hud.displayed != 0 && hud.displayed != hud.requested && !displayedName.isEmpty {
@@ -454,8 +454,12 @@ struct LegendView: View {
             classes = legend.classes.map { Class(value: $0.value, points: $0.points, color: LegendView.color($0.color)) }
             untrackedLabelPoints = legend.untrackedLabelPoints
             asprs = s.labelPalette == .Asprs
-            clouds = legend.clouds.map {
-                Cloud(file: $0.file, name: String($0.name), color: LegendView.color($0.color), active: $0.active)
+            clouds = legend.clouds.map { cloud in
+                var name = String(cloud.name)
+                if cloud.error != .None {
+                    name += cloud.error == .NotFound ? " (missing)" : " (failed)"
+                }
+                return Cloud(file: cloud.file, name: name, color: LegendView.color(cloud.color), active: cloud.active)
             }
             moreClouds = Int(legend.moreClouds)
         }

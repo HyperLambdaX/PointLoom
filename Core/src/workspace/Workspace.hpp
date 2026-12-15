@@ -92,7 +92,7 @@ class Workspace {
   /// entry for step > 0, the last for step < 0.
   FileId neighbor(FileId current, int step) const noexcept;
   /// Which file to select when `removed` (in the old navigation order) goes
-  /// away: the next remaining one, else the previous one, else 0.
+  /// away: the next remaining one, else the previous one, else the first new match.
   FileId replacementFor(FileId removed, const std::vector<FileId>& oldNavigation,
                         const std::vector<FileId>& stillPresent) const noexcept;
 
