@@ -347,12 +347,14 @@ UiSnapshot Engine::Impl::snapshot() const {
   UiSnapshot s;
   s.revision = uiRevision_;
   s.rowsRevision = rowsRevision();
+  s.workspaceEpoch = workspaceEpoch_;
+  s.canNavigate = canPerform(Action::Next);
   s.workspaceKind = workspace_.kind();
   if (workspace_.kind() == WorkspaceKind::Folder) {
     s.workspaceName = workspace_.root().filename().string();
     if (s.workspaceName.empty()) s.workspaceName = workspace_.root().string();
-  } else if (workspace_.kind() == WorkspaceKind::SingleFile && !workspace_.navigation().empty()) {
-    if (const workspace::FileEntry* e = workspace_.find(workspace_.navigation().front())) s.workspaceName = e->name;
+  } else if (workspace_.kind() == WorkspaceKind::SingleFile) {
+    s.workspaceName = singleFileName_;
   }
   s.totalFiles = static_cast<uint32_t>(workspace_.fileCount());
   s.matchingFiles = static_cast<uint32_t>(workspace_.navigation().size());
@@ -375,7 +377,8 @@ UiSnapshot Engine::Impl::snapshot() const {
   hud.requested = requested_;
   hud.displayed = displayed_ ? displayed_->file : 0;
   if (const workspace::FileEntry* e = workspace_.find(hud.selected)) hud.selectedName = e->name;
-  if (const workspace::FileEntry* e = workspace_.find(hud.displayed)) hud.displayedName = e->name;
+  if (displayed_) hud.displayedName = displayed_->sourceName;
+  hud.displayedRemoved = hud.displayed != 0 && workspace_.find(hud.displayed) == nullptr;
   hud.index = workspace_.navigationIndex(selected_) + 1;
   hud.total = static_cast<int32_t>(workspace_.navigation().size());
   hud.alignmentNotVerified = overlay() && visible_.size() >= 2;
@@ -457,6 +460,8 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.perf.memoryBudgetBytes = ledger_.budget();
   s.perf.cachedClouds = static_cast<uint32_t>(cache_.size());
   s.perf.lastFramePoints = lastFramePoints_;
+  s.perf.visibleLoadedPoints = hud.loadedPointCount;
+  for (const auto& [file, cloud] : overlayClouds_) s.perf.visibleLoadedPoints += cloud.pointCount;
   s.perf.lastLoadMs = lastLoadMs_;
   s.perf.lastDecodeMs = lastTimings_.totalMs;
   s.perf.lastLoad = toLoadTimings(lastTimings_, lastPublishMs_);

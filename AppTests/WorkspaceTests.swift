@@ -63,8 +63,11 @@ final class WorkspaceTests: XCTestCase {
         model.setQuery("a.p")
         XCTAssertEqual(model.rows.map(\.name), ["a.pcd"])
         XCTAssertEqual(model.rows.first?.matches, [0..<3])
-        model.setQuery("")
-        XCTAssertEqual(model.rows.count, 2)
+        XCTAssertEqual(model.openFolder(path: folder.appendingPathComponent("missing").path), .NotFound)
+        XCTAssertEqual(model.searchText, "a.p")
+        XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
+        XCTAssertEqual(model.searchText, "")
+        XCTAssertTrue(spin { model.rows.count == 2 })
         model.shutdown()
     }
 

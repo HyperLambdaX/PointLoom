@@ -4,6 +4,7 @@
 // the file, the workspace and the file revision it was decoded from.
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "data/CloudStats.hpp"
@@ -20,6 +21,7 @@ struct DisplayCloud {
   /// that produced it), see loading::MemoryLedger.
   uint64_t key = 0;
   FileId file = 0;     // 0 for the synthetic debug cloud
+  std::string sourceName;  // survives removal of the row while a replacement loads
   uint64_t epoch = 0;  // workspace it belongs to
   AllocationId positions = 0;
   AllocationId intensity = 0;  // 0 when absent

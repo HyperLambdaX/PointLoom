@@ -19,9 +19,8 @@ final class KeyboardRouter {
     func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            // Not `self?.route(event) ?? event`: a swallowed key (nil) would
-            // come back as the event and still reach the focused view.
-            MainActor.assumeIsolated { self.map { $0.route(event) } ?? event }
+            let handled = MainActor.assumeIsolated { self?.route(event) ?? false }
+            return handled ? nil : event
         }
     }
 
@@ -30,18 +29,18 @@ final class KeyboardRouter {
         monitor = nil
     }
 
-    private func route(_ event: NSEvent) -> NSEvent? {
+    private func route(_ event: NSEvent) -> Bool {
         guard let model,
               let key = KeyTranslation.key(keyCode: event.keyCode,
                                            charactersIgnoringModifiers: event.charactersIgnoringModifiers),
               KeyTranslation.shouldRoute(key, flags: event.modifierFlags)
-        else { return event }
+        else { return false }
         var keyEvent = pointloom.KeyEvent()
         keyEvent.key = key
         keyEvent.modifiers = KeyTranslation.modifiers(event.modifierFlags)
         keyEvent.down = event.type == .keyDown
         keyEvent.repeat = event.isARepeat
-        return model.handleKey(keyEvent, focus: focus(for: event)) ? nil : event
+        return model.handleKey(keyEvent, focus: focus(for: event))
     }
 
     private func focus(for event: NSEvent) -> pointloom.Focus {

@@ -660,18 +660,86 @@ TEST_CASE("Esc cancels the current load and keeps the old cloud", "[navigation][
   CHECK_FALSE(buildRenderSnapshot(*f.engine).clouds.at(0).dimmed);
 }
 
-TEST_CASE("Reload Folder in single-file mode notices a deleted file", "[navigation][refresh]") {
+TEST_CASE("Reload Folder can take over an unfinished initial scan", "[navigation][refresh]") {
+  Fixture f;
+  writeCloud(f.file("one.pcd"), 10);
+  writeCloud(f.file("two.pcd"), 20);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  SECTION("before the listing") {
+    REQUIRE(f.engine->fileRows().empty());
+  }
+  SECTION("with the first header batch pending") {
+    REQUIRE(f.io.runNext());
+    f.process();
+    REQUIRE(f.io.pending() > 0);
+  }
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK_FALSE(f.snap().scanning);
+  REQUIRE(f.engine->fileRows().size() == 2);
+  CHECK(f.engine->fileRows().back().pointCount == 20);
+  CHECK(f.snap().hud.displayedName == "one.pcd");
+}
+
+TEST_CASE("A new workspace starts with an unfiltered listing", "[navigation][search]") {
+  Fixture f;
+  writeCloud(f.file("a/one.pcd"), 10);
+  writeCloud(f.file("b/two.pcd"), 20);
+  REQUIRE(f.engine->openFolder(f.file("a").c_str()) == OpenResult::Opened);
+  f.pump();
+  f.engine->setQuery("one");
+  REQUIRE(f.engine->openFolder(f.file("b").c_str()) == OpenResult::Opened);
+  f.pump();
+  CHECK(f.snap().matchingFiles == 1);
+  CHECK(f.snap().hud.displayedName == "two.pcd");
+}
+
+TEST_CASE("Refresh replaces the only file or identifies the dimmed fallback", "[navigation][refresh]") {
+  Fixture f;
+  writeCloud(f.file("a.pcd"), 10);
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  fs::rename(f.file("a.pcd"), f.file("b.pcd"));
+  SECTION("renamed file") {
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    CHECK(f.snap().hud.displayedName == "b.pcd");
+  }
+  SECTION("replacement fails to load") {
+    fs::resize_file(f.file("b.pcd"), 10);
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    const HudInfo hud = f.snap().hud;
+    CHECK(hud.status == LoadStatus::Failed);
+    CHECK(hud.selectedName == "b.pcd");
+    CHECK(hud.displayedName == "a.pcd");
+    CHECK(hud.displayedRemoved);
+    CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).dimmed);
+  }
+}
+
+TEST_CASE("Reload Folder in single-file mode notices deletion and recreation", "[navigation][refresh]") {
   Fixture f;
   writeCloud(f.file("only.pcd"), 10);
   REQUIRE(f.engine->openFile(f.file("only.pcd").c_str()) == OpenResult::Opened);
   f.pump();
   REQUIRE(f.displayedPoints() == 10);
+  const FileId original = f.displayed();
   fs::remove(f.file("only.pcd"));
   f.engine->perform(Action::ReloadFolder);
   f.pump();
   CHECK(f.engine->fileRows().empty());
   CHECK_FALSE(f.snap().hasData);
   CHECK(f.heap.liveCount() == 0);
+  writeCloud(f.file("only.pcd"), 20);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.displayed() == original);
+  CHECK(f.displayedPoints() == 20);
+  f.engine->perform(Action::BrowseEnclosingFolder);
+  f.pump();
+  CHECK(f.snap().workspaceKind == WorkspaceKind::Folder);
+  CHECK(f.displayedPoints() == 20);
 }
 
 TEST_CASE("Shutting down with background work pending leaks nothing", "[navigation][lifecycle]") {

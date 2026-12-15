@@ -14,6 +14,7 @@ void Workspace::reset(WorkspaceKind kind, std::filesystem::path root) {
   files_.clear();
   indexById_.clear();
   idByPath_.clear();
+  query_ = {};
   navigation_.clear();
   navigationIndex_.clear();
   touch();
@@ -69,7 +70,8 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
     const FileId known = idForRelativePath(f.relativePath);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
-      if (e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
+      const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
+      if (reappeared || e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
         e.fileBytes = f.size;
         e.listedMtimeNs = f.mtimeNs;
         r.changed.push_back(e.id);
@@ -143,7 +145,8 @@ FileId Workspace::replacementFor(FileId removed, const std::vector<FileId>& oldN
     --it;
     if (present(*it)) return *it;
   }
-  return 0;
+  // All the old neighbours disappeared (for example a folder-wide rename).
+  return stillPresent.empty() ? 0 : stillPresent.front();
 }
 
 void Workspace::rebuild() {

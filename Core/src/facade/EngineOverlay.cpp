@@ -392,8 +392,10 @@ void Engine::Impl::fillCloudLegend(LegendInfo& legend) const {
   }
   for (FileId file : lines) {
     const workspace::FileEntry* e = workspace_.find(file);
-    legend.clouds.push_back(LegendCloud{file, e != nullptr ? e->name : std::string(), color::cloudColor(file),
-                                        file == selected_});
+    if (!e) continue;
+    FileError error = FileError::None;
+    rowState(*e, error);
+    legend.clouds.push_back(LegendCloud{file, e->name, color::cloudColor(file), file == selected_, error});
   }
 }
 

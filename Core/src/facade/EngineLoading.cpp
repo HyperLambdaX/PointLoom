@@ -476,6 +476,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   DisplayCloud cloud;
   cloud.key = id;
   cloud.file = file;
+  cloud.sourceName = entry->name;
   cloud.epoch = job->epoch;
   cloud.positions = job->buffers.positions;
   cloud.intensity = job->buffers.intensity;
@@ -896,43 +897,62 @@ void Engine::Impl::debugSetCacheEnabled(bool enabled) {
 
 void Engine::Impl::startStatCheck(FileId file, bool fromReload) {
   const workspace::FileEntry* entry = workspace_.find(file);
-  if (entry == nullptr) return;
-  const std::filesystem::path path = workspace_.absolutePath(*entry);
+  if (!entry && !fromReload) return;
+  const std::filesystem::path path = entry ? workspace_.absolutePath(*entry) : workspace_.root() / singleFileName_;
   const uint64_t epoch = workspaceEpoch_;
-  io_->submit([this, epoch, file, fromReload, path] {
+  const uint64_t checkId = ++nextStatCheck_;
+  const bool submitted = io_->submit([this, epoch, file, fromReload, path, checkId] {
     StatChecked ev;
     ev.epoch = epoch;
+    ev.checkId = checkId;
     ev.file = file;
     ev.fromReload = fromReload;
     ev.revision = io::statRevision(path, ev.error);
     events_.push(std::move(ev));
     notifier_.signalPendingWork();
   });
+  if (submitted) pendingStats_[file] = checkId;
 }
 
 void Engine::Impl::handleEvent(StatChecked& e) {
   if (e.epoch != workspaceEpoch_) return;
+  const auto pending = pendingStats_.find(e.file);
+  if (pending == pendingStats_.end() || pending->second != e.checkId) return;
+  pendingStats_.erase(pending);
   workspace::FileEntry* entry = workspace_.find(e.file);
-  if (entry == nullptr) return;
+  if (!entry) {
+    if (e.fromReload && e.error.ok() && workspace_.kind() == WorkspaceKind::SingleFile) {
+      workspace_.addListed({{singleFileName_, e.revision.size, e.revision.mtimeNs}});
+      navigate(e.file, SwitchCamera::Policy, /*debounce=*/false);
+    }
+    return;
+  }
   if (e.error.code == io::ReadErrorCode::NotFound) {
+    evictCached(e.file);
+    releaseOverlayCloud(e.file, false);
+    if (displayed_ && displayed_->file == e.file) {
+      releaseCloud(*displayed_);
+      displayed_.reset();
+    }
     if (e.fromReload && workspace_.kind() == WorkspaceKind::SingleFile) {
       // Reload Folder in single-file mode: the file is gone.
       workspace_.remove(e.file);
-      evictCached(e.file);
       visible_.erase(e.file);
-      releaseOverlayCloud(e.file, false);
       if (selected_ == e.file) {
         dropLoadRequests();
         selected_ = 0;
         requested_ = 0;
       }
-      if (displayed_ && displayed_->file == e.file) {
-        releaseCloud(*displayed_);
-        displayed_.reset();
+    } else {
+      // Do not leave a missing cached layer in a comparison. Keep its
+      // checked row and error until the next refresh or explicit retry.
+      entry->meta = workspace::MetaState::Failed;
+      entry->metaError = e.error;
+      entry->header.reset();
+      if (selected_ == e.file) {
+        failedFile_ = e.file;
+        failure_ = FileError::NotFound;
       }
-    } else if (selected_ == e.file) {
-      failedFile_ = e.file;
-      failure_ = FileError::NotFound;
     }
     workspace_.touch();
     markUiChanged();

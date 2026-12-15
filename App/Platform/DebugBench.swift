@@ -19,8 +19,11 @@ final class DebugBench {
     // MARK: - Stress test
 
     struct StressResult {
-        var switches = 0
-        var cancels = 0
+        var operations = 0
+        var selectionChanges = 0
+        var cancelRequests = 0
+        var cancellations = 0
+        var offScreen = 0
         var baselineBytes: UInt64 = 0  // first file on screen, cache off, before
         var endBytes: UInt64 = 0       // the same, after
         var peakBytes: UInt64 = 0      // highest committed memory seen
@@ -32,7 +35,9 @@ final class DebugBench {
         var text: String {
             if let error { return error }
             return """
-                Navigation stress test: \(switches) switches, \(cancels) cancels, \(latencies.count) switches reached the screen
+                Navigation stress test: \(operations) operations, \(selectionChanges) selection changes, \
+                \(cancellations) loads cancelled in \(cancelRequests) requests
+                First frames sampled: \(latencies.count) on screen, \(offScreen) excluded (not presented)
                 Memory with the first file on screen (cache off): start \(Formatting.bytes(baselineBytes)), \
                 end \(Formatting.bytes(endBytes))
                 Highest committed memory \(Formatting.bytes(peakBytes)) of a \(Formatting.bytes(budgetBytes)) budget\
@@ -43,11 +48,11 @@ final class DebugBench {
         }
     }
 
-    /// 300 switches with 100 cancels and screen-centre picks in between, at
+    /// 300 navigation and pick operations with 100 cancellation requests at
     /// random intervals; then back to the first file. Reports the memory at
     /// the start and the end (the cache turned off for both, so only the
     /// screen counts) and the highest committed memory against the budget.
-    func runStressTest(switches: Int = 300, cancels: Int = 100) async -> StressResult {
+    func runStressTest(operations: Int = 300, cancels: Int = 100) async -> StressResult {
         var result = StressResult()
         guard begin() else {
             result.error = "A measurement is already running."
@@ -69,13 +74,12 @@ final class DebugBench {
         let baseline = model.snapshot.perf.memoryInUseBytes
         model.setCacheEnabled(true)
         let budget = model.snapshot.perf.memoryBudgetBytes
-        var peak: UInt64 = 0
-        var latencies: [Double] = []
+        var peak = baseline
         var samples = model.snapshot.perf.switchSamples
         var lastPick = model.snapshot.perf.lastPickMs
-        let cancelEvery = max(1, switches / max(1, cancels))
-        var cancelled = 0
-        for step in 0..<switches {
+        let cancelEvery = max(1, operations / max(1, cancels))
+        for step in 0..<operations {
+            let previous = model.selectedFile
             let roll = Int.random(in: 0..<100, using: &rng)
             if roll < 70 {
                 model.perform(Bool.random(using: &rng) ? .Next : .Previous)
@@ -84,16 +88,23 @@ final class DebugBench {
             } else {
                 model.perform(.PivotAtScreenCenter)
             }
-            if step % cancelEvery == cancelEvery - 1 && cancelled < cancels {
+            if model.selectedFile != previous { result.selectionChanges += 1 }
+            if step % cancelEvery == cancelEvery - 1 && result.cancelRequests < cancels {
+                let wasLoading = model.snapshot.hud.requested != 0
                 model.perform(.CancelLoad)
-                cancelled += 1
+                result.cancelRequests += 1
+                if wasLoading && model.snapshot.hud.status == .Cancelled { result.cancellations += 1 }
             }
             try? await Task.sleep(for: .milliseconds(Int.random(in: 0...60, using: &rng)))
             let p = model.snapshot.perf
             peak = max(peak, p.memoryInUseBytes + p.memoryReservedBytes)
             if p.switchSamples != samples {
                 samples = p.switchSamples
-                latencies.append(p.lastSwitchToFrameMs)
+                if p.lastSwitchOnScreen {
+                    result.latencies.append(p.lastSwitchToFrameMs)
+                } else {
+                    result.offScreen += 1
+                }
             }
             if p.lastPickMs >= 0 && p.lastPickMs != lastPick {
                 lastPick = p.lastPickMs
@@ -106,13 +117,11 @@ final class DebugBench {
         await settleMemory()
         let end = model.snapshot.perf.memoryInUseBytes
         model.setCacheEnabled(true)
-        result.switches = switches
-        result.cancels = cancelled
+        result.operations = operations
         result.baselineBytes = baseline
         result.endBytes = end
         result.peakBytes = peak
         result.budgetBytes = budget
-        result.latencies = latencies
         return result
     }
 
@@ -203,7 +212,7 @@ final class DebugBench {
         let points = model.snapshot.perf.lastFramePoints
         key.down = false
         _ = model.handleKey(key, focus: .Viewport)
-        let loaded = model.snapshot.hud.loadedPointCount
+        let loaded = model.snapshot.perf.visibleLoadedPoints
         var viewport = ""
         if let window = NSApp.windows.first(where: { $0.isVisible }), let content = window.contentView {
             let scale = window.backingScaleFactor

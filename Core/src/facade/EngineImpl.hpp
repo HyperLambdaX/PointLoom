@@ -144,6 +144,7 @@ struct ScanListed {
 /// Headers read for the file list.
 struct HeadersRead {
   uint64_t epoch = 0;
+  uint64_t scanId = 0;
   std::vector<workspace::HeaderReadResult> results;
 };
 
@@ -161,6 +162,7 @@ struct LoadFinished {
 /// Change detection for the file on screen (SPEC 8.3).
 struct StatChecked {
   uint64_t epoch = 0;
+  uint64_t checkId = 0;
   FileId file = 0;
   bool fromReload = false;
   io::FileRevision revision;
@@ -351,6 +353,7 @@ struct Engine::Impl final : BackendEventSink {
   void beginWorkspace(WorkspaceKind kind, const std::filesystem::path& root, bool keepDisplayed = false);
   void startWalk(bool refresh);
   void scheduleHeaderReads(const std::vector<FileId>& ids);
+  void schedulePendingHeaders();
   void applyRefresh(const std::vector<workspace::ListedFile>& listing);
   void adoptCarry();
   void finishCarry();
@@ -550,6 +553,9 @@ struct Engine::Impl final : BackendEventSink {
 
   // Workspace
   workspace::Workspace workspace_;
+  std::string singleFileName_;  // retained even while the file is missing
+  uint64_t nextStatCheck_ = 0;
+  std::unordered_map<FileId, uint64_t> pendingStats_;
   uint64_t scanId_ = 0;
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;

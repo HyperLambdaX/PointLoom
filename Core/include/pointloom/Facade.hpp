@@ -216,6 +216,7 @@ struct HudInfo {
   FileId displayed = 0;
   std::string selectedName;   // file names (data, not sentences): "Loading A · showing B"
   std::string displayedName;
+  bool displayedRemoved = false;  // dimmed fallback after its row disappeared
   int32_t index = 0;
   int32_t total = 0;
   uint64_t sourcePointCount = 0;
@@ -244,6 +245,7 @@ struct LegendCloud {
   std::string name;
   Color8 color;
   bool active = false;
+  FileError error = FileError::None;
 };
 
 /// One label value of the active cloud and how many of its points carry it.
@@ -330,6 +332,7 @@ struct InspectorInfo {
 };
 
 struct PerfInfo {
+  uint64_t visibleLoadedPoints = 0;  // all drawn clouds before applying the interaction budget
   uint64_t lastFramePoints = 0;    // points drawn by the last frame (the point budget while moving)
   uint64_t memoryInUseBytes = 0;   // used: allocations (including those the GPU still holds) + index maps
   uint64_t memoryReservedBytes = 0;  // reserved for running decodes
@@ -352,6 +355,7 @@ struct UiSnapshot {
   /// Increments only when Engine::fileRows() would change (the files, the
   /// search, a row's state); a file switch alone leaves it.
   uint64_t rowsRevision = 0;
+  uint64_t workspaceEpoch = 0;
   WorkspaceKind workspaceKind = WorkspaceKind::None;
   std::string workspaceName;  // folder or file name, for the window title
   uint32_t totalFiles = 0;    // files in the workspace
@@ -377,6 +381,7 @@ struct UiSnapshot {
   bool inspectorVisible = false;
   bool perfVisible = false;
   bool canBrowseEnclosingFolder = false;
+  bool canNavigate = false;
   bool pickingPivot = false;
   float pointSizePt = 2.0f;
   ErrorCode lastError = ErrorCode::None;
