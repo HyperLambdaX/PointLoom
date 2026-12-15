@@ -679,9 +679,7 @@ std::vector<loading::EvictionCandidate> Engine::Impl::evictionCandidates(FileId 
 
 void Engine::Impl::showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromCache) {
   // The cloud on screen until now decides the Smart policy (SPEC 8.7).
-  const FileId previousFile = displayed_ ? displayed_->file : 0;
   const Bounds3d previousBounds = displayed_ ? displayed_->stats.robustBounds : Bounds3d{};
-  const bool hadPrevious = displayed_.has_value();
   stashDisplayed(cloud.file);
   displayed_ = std::move(cloud);
   if (displayed_->file == 0) {
@@ -708,7 +706,7 @@ void Engine::Impl::showCloud(DisplayCloud cloud, SwitchCamera camera, bool fromC
   firstFrameId_ = 0;
   // A pending pick refers to the cloud that was replaced.
   if (pick_ && pick_->submitted) abandonPick();
-  applySwitchCamera(camera, hadPrevious, previousFile, previousBounds);
+  applySwitchCamera(camera, previousBounds);
   markUiChanged();
   requestRedraw();
   schedulePrefetch();

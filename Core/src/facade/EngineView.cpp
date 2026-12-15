@@ -220,17 +220,17 @@ void Engine::Impl::setPivot(Vec3d pivot, PivotSource source) {
   requestRedraw();
 }
 
-void Engine::Impl::applySwitchCamera(SwitchCamera camera, bool hadPrevious, FileId previousFile,
-                                     const Bounds3d& previousBounds) {
+void Engine::Impl::applySwitchCamera(SwitchCamera camera, const Bounds3d& previousBounds) {
   const Bounds3d& next = displayed_->stats.robustBounds;
   if (next.empty()) return;  // no valid points: camera and pivot stay
   settleCamera();
-  if (firstInWorkspace_) {
+  const auto previousFile = cameraFile_;
+  cameraFile_ = displayed_->file;
+  if (!previousFile) {
     resetView();
-    firstInWorkspace_ = false;
     return;
   }
-  if (hadPrevious && previousFile == displayed_->file) {
+  if (previousFile == displayed_->file && camera != SwitchCamera::Fit) {
     // The same file again (reloaded after it changed on disk): the view stays;
     // a pivot the user chose stays too.
     if (camera_.pivotSource == PivotSource::ActiveCenter || camera_.pivotSource == PivotSource::None) {
@@ -269,8 +269,7 @@ void Engine::Impl::applySwitchCamera(SwitchCamera camera, bool hadPrevious, File
         case SwitchPolicy::Smart: {
           // Only the cloud that was actually on screen counts; files skipped
           // while switching quickly were never shown (SPEC 8.7).
-          const Bounds3d shown = hadPrevious ? previousBounds : Bounds3d{};
-          switch (camera::smartFraming(camera_, viewport_, shown, next, smartThreshold_)) {
+          switch (camera::smartFraming(camera_, viewport_, previousBounds, next, smartThreshold_)) {
             case camera::SwitchFraming::DifferentArea:
               frame = true;
               toast = ToastKind::FramedDifferentArea;
