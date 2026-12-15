@@ -208,8 +208,12 @@ struct InspectorView: View {
             } else {
                 localMagnitudes = [("Max Local Magnitude XY", Info.length(i.maxLocalHorizontal, unit: h)),
                                    ("Max Local Magnitude Z", Info.length(i.maxLocalVertical, unit: v))]
-                coordinateNote = "Display-reconstructed coordinates; spacing ≈ "
-                    + "\(Info.length(i.displayQuantizationHorizontal, unit: h)) in XY, "
+                var horizontalSpacing = Info.length(i.displayQuantizationHorizontal, unit: h)
+                // Angular spacings this small are unreadable: add the core's metres (≈, SPEC 8.1).
+                if i.crs.geographic && i.displayQuantizationHorizontalMetres > 0 {
+                    horizontalSpacing += " (≈ \(Info.length(i.displayQuantizationHorizontalMetres)))"
+                }
+                coordinateNote = "Display-reconstructed coordinates; spacing ≈ \(horizontalSpacing) in XY, "
                     + "\(Info.length(i.displayQuantizationVertical, unit: v)) in Z."
             }
             if i.coarseQuantization {

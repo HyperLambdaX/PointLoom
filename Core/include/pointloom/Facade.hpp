@@ -427,6 +427,9 @@ struct InspectorInfo {
   /// float32 spacing at those magnitudes, in the same units.
   double displayQuantizationHorizontal = 0.0;
   double displayQuantizationVertical = 0.0;
+  /// displayQuantizationHorizontal in metres; angular units on the equatorial
+  /// arc (1 degree ~ 111.32 km), so approximate for geographic files.
+  double displayQuantizationHorizontalMetres = 0.0;
   bool coarseQuantization = false;   // sourceQuantization above 1 cm
   bool largeLocalMagnitude = false;  // local magnitude in metres > 50 km
   LoadTimings timings;

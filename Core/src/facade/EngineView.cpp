@@ -560,6 +560,7 @@ void Engine::Impl::fillInspector(InspectorInfo& in) const {
   in.maxLocalVertical = st.maxLocalVertical;
   in.displayQuantizationHorizontal = float32Spacing(st.maxLocalHorizontal);
   in.displayQuantizationVertical = float32Spacing(st.maxLocalVertical);
+  in.displayQuantizationHorizontalMetres = in.displayQuantizationHorizontal * c.horizontalUnit.metresPerUnit;
   in.coarseQuantization = st.coarseQuantization();
   in.largeLocalMagnitude = st.largeLocalMagnitude();
   in.timings = toLoadTimings(c.timings, c.publishMs);
