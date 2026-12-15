@@ -10,7 +10,7 @@ Xcode 26+（含 Metal Toolchain：Xcode ▸ Settings ▸ Components，或 `xcode
 
 ## 常用命令
 
-以下命令在 M5 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
+以下命令在 M6 完成时全部实际跑通过（Xcode 27.2，CMake 4.5）。
 
 ```sh
 # 核心纯度检查（核心里不能出现 Apple 专用的头文件和宏），以及它的自测
@@ -21,11 +21,12 @@ scripts/test_check_core_purity.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
 ctest --test-dir build --output-on-failure
-build/Core/cloudinfo "$CLOUD_SAMPLE_DIR"        # 文件或文件夹（递归找 .pcd）：文件头、统计量、各阶段耗时，文件夹末尾有汇总
+build/Core/cloudinfo "$CLOUD_SAMPLE_DIR"        # 文件或文件夹（递归找 .pcd / .las / .laz）：文件头、坐标系、统计量、各阶段耗时，文件夹末尾有汇总
 build/Core/cloudinfo --brief --repeat 3 <文件或文件夹>   # 每个文件一行；--max-points N 试加载子集，--no-shuffle 测打乱开销
 build/Core/cloudinfo --synthetic 100000         # 合成点云走一遍坐标链，打印统计量和耗时
 build/Core/cloudinfo --scan "$CLOUD_SAMPLE_DIR" --next   # 用 Engine 打开文件夹：扫描文件头、第一个和下一个文件就绪的耗时
 build/Core/pcdgen /tmp/big.pcd 10000000 binary xyzi   # 生成大的合成 PCD 测性能（只在测试构建里有；文件不要提交）
+build/Core/pcdgen /tmp/big.las 8500000 las --pf 3 --crs utm   # 合成 LAS：--pf 0-10、--minor、--scale、--crs none|utm|utm-wkt|ftus|geo、--rgb8、--extra N、--laz（只设压缩位）
 build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）：平均值和 p50 / p95，平均值对应连续旋转时的帧率
 build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时（15×15 和 61×61）
 build/Metal/render_bench 10000000 2880 1800 120 4 --pick --load /tmp/big.pcd   # 后台两个线程反复解码这个文件时的帧时间和拾取耗时
@@ -40,10 +41,11 @@ cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DPOINTLOOM_ASAN=ON
 cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
 
-# 重新生成 PCL / Open3D 样本（可选工具，正常构建和测试都不需要；不进主 CMake 和 CI，只提交生成的文件，详见 Core/tests/fixtures/README.md）
+# 重新生成 PCL / Open3D / laspy 样本（可选工具，正常构建和测试都不需要；不进主 CMake 和 CI，只提交生成的文件，详见 Core/tests/fixtures/README.md）
 cmake -S Core/tests/fixtures/gen/pcl -B build-fixtures-pcl && cmake --build build-fixtures-pcl
 build-fixtures-pcl/gen_pcl_fixtures Core/tests/fixtures/pcl
 uv run Core/tests/fixtures/gen/open3d/gen_open3d_fixtures.py Core/tests/fixtures/open3d
+uv run Core/tests/fixtures/gen/laspy/gen_laspy_fixtures.py Core/tests/fixtures/las
 
 # App（修改 project.yml 或增删文件后都要重新生成工程）
 xcodegen generate
@@ -105,3 +107,5 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 - 多云模式（M5，`Core/src/facade/EngineOverlay.cpp`）：活动点云是 `displayed_`（就绪后），其余已就绪的可见点云在 `overlayClouds_`；可见点云不进缓存。非活动可见点云的加载任务角色是 `LoadJob::Role::Visible`，占用预读的解码位置，一次一个；`schedulePrefetch()` 在多云模式下改为调度它们。"最近的可见点云"按 `rowOrder()`（Pinned 行在前）的行距离算。
 - 侧边栏多云模式的显示开关是自己绘制的 AppKit 复选框（`VisibilityToggle.CheckboxButton`，`NSViewRepresentable`），颜色取 `FileRow.color`（By Cloud 颜色），这样点击不会选中这一行，`ReselectMonitor` 也会忽略它。测试窗口不是 key window 时，按钮不会响应用 `NSApp.sendEvent` 发送的点击，不托管的测试改用 `performClick`，真实鼠标点击由托管测试 `OverlayFlowTests` 覆盖。
 - 色带和调色板只在核心的 `pointloom/render/ColorTables.hpp` 里定义；Height 用的 Turbo 色表在 `Core/third_party/turbo/`（Apache-2.0）。
+- 读取层（M6，SPEC 8.1 "读取层结构"）：`io::readCloudHeader()` 按扩展名读 PCD 或 LAS 的文件头，得到 `io::CloudHeader`；它的 `layout` 用 `PcdHeader` 的结构描述记录（LAS 的点记录描述成 binary 记录），所以 `RecordReader` 和 `Dataset` 对所有格式通用；`decodeCloud()` 里的 `DisplayBuilder`（原点、块级打乱、压实、统计量）也是共用的。LAS 专用的每点处理（withheld、16 位颜色、类别位掩码）用模板参数从 PCD 的循环里去掉，改这部分后要用 `cloudinfo --repeat 5` 对比 PCD 的解码耗时（`docs/perf.md` M6）。新格式只需要新增文件头解析。
+- 坐标系和单位只识别、不换算（SPEC 8.1）：`io/CoordinateSystem` 解析 GeoTIFF 键和 WKT 1 / 2；只有 EPSG 代码、没有单位键时不推断单位（laspy 写 LAS 1.2 / 1.3 时就是这样）。

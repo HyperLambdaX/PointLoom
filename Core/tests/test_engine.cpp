@@ -34,7 +34,8 @@ TEST_CASE("a synthetic cloud is generated off-thread, published and framed", "[e
   REQUIRE(f.impl().camera().pitch == Approx(camera::kDefaultPitch));
   // UTM-scale data with a local origin.
   REQUIRE(s.inspector.origin.x > 499000.0);
-  REQUIRE(s.inspector.maxLocalMagnitude < 1000.0f);
+  REQUIRE(s.inspector.maxLocalHorizontal < 1000.0);
+  REQUIRE(s.inspector.maxLocalVertical < 1000.0);
   REQUIRE(f.heap.liveCount() == kSyntheticBuffers);
 }
 

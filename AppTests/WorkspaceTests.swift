@@ -108,7 +108,7 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testOpenTargetsUseTheFileExtension() throws {
-        let folder = try makeFolder(files: ["UPPER.PCD": 1, "x.pcd": 1])
+        let folder = try makeFolder(files: ["UPPER.PCD": 1, "x.pcd": 1, "scan.Las": 1, "tile.laz": 1])
         let text = folder.appendingPathComponent("x.txt")
         try "x".write(to: text, atomically: true, encoding: .utf8)
         XCTAssertEqual(OpenTargets.target(for: folder), .folder(folder))
@@ -116,11 +116,19 @@ final class WorkspaceTests: XCTestCase {
                        .file(folder.appendingPathComponent("UPPER.PCD")))
         XCTAssertNil(OpenTargets.target(for: text))
         XCTAssertNil(OpenTargets.target(for: folder.appendingPathComponent("missing.pcd")))
-        XCTAssertTrue(OpenTargets.isPCD(URL(fileURLWithPath: "/a/b.Pcd")))
-        XCTAssertFalse(OpenTargets.isPCD(URL(fileURLWithPath: "/a/b.pcd.gz")))
+        XCTAssertTrue(OpenTargets.isDisplayable(URL(fileURLWithPath: "/a/b.Pcd")))
+        XCTAssertFalse(OpenTargets.isDisplayable(URL(fileURLWithPath: "/a/b.pcd.gz")))
+        XCTAssertTrue(OpenTargets.isDisplayable(URL(fileURLWithPath: "/a/b.LAS")))
+        XCTAssertFalse(OpenTargets.isDisplayable(URL(fileURLWithPath: "/a/b.laz")))
+        XCTAssertTrue(OpenTargets.isPointCloud(URL(fileURLWithPath: "/a/b.laz")))
         XCTAssertTrue(OpenTargets.enabledInOpenFilePanel(folder.appendingPathComponent("UPPER.PCD")))
         XCTAssertTrue(OpenTargets.enabledInOpenFilePanel(folder))
         XCTAssertFalse(OpenTargets.enabledInOpenFilePanel(text))
+        // .las opens everywhere; .laz only when dropped or recent (it then says it isn't supported).
+        XCTAssertTrue(OpenTargets.enabledInOpenFilePanel(folder.appendingPathComponent("scan.Las")))
+        XCTAssertFalse(OpenTargets.enabledInOpenFilePanel(folder.appendingPathComponent("tile.laz")))
+        XCTAssertEqual(OpenTargets.target(for: folder.appendingPathComponent("tile.laz")),
+                       .file(folder.appendingPathComponent("tile.laz")))
     }
 
     func testRecentItemsKeepBookmarksNotPaths() throws {

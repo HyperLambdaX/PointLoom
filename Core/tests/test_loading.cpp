@@ -60,8 +60,8 @@ struct LoadFixture : ViewFixture {
   }
   /// Estimated decode peak of a file (what a load reserves).
   uint64_t peakOf(const std::string& relativePath, uint64_t maxPoints = std::numeric_limits<uint64_t>::max()) {
-    io::PcdHeader h;
-    REQUIRE(io::readPcdHeader(file(relativePath), h).ok());
+    io::CloudHeader h;
+    REQUIRE(io::readCloudHeader(file(relativePath), h).ok());
     return io::estimateDecodePeakBytes(h, io::planDecode(h, maxPoints));
   }
   void process() {
@@ -544,7 +544,7 @@ TEST_CASE("the Inspector shows the selected file; what only a load tells waits f
   REQUIRE(s.inspector.loaded);
   CHECK(s.inspector.loadedPointCount == 2000);
   CHECK(s.inspector.timings.totalMs >= 0.0);
-  CHECK(s.inspector.displayQuantization > 0.0);
+  CHECK(std::max(s.inspector.displayQuantizationHorizontal, s.inspector.displayQuantizationVertical) > 0.0);
   CHECK(s.inspector.robustBoundsMin.x > kHere.x - 100.0);
 
   f.select("f3.pcd");  // truncated

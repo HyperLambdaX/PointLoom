@@ -20,8 +20,8 @@
 
 #include "../tests/MetalTestSupport.hpp"
 #include "data/SyntheticCloud.hpp"
-#include "io/PcdDecoder.hpp"
-#include "io/PcdHeader.hpp"
+#include "io/CloudDecoder.hpp"
+#include "io/CloudHeader.hpp"
 
 using namespace pointloom;
 using namespace pointloom::metal;
@@ -135,8 +135,8 @@ int main(int argc, char** argv) {
   std::atomic<uint64_t> decodes{0};
   std::vector<std::thread> loaders;
   if (!loadPath.empty()) {
-    io::PcdHeader header;
-    if (!io::readPcdHeader(loadPath, header).ok()) {
+    io::CloudHeader header;
+    if (!io::readCloudHeader(loadPath, header).ok()) {
       std::fprintf(stderr, "cannot read %s\n", loadPath.c_str());
       return 1;
     }
@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
         target.rgba = plan.rgba ? rgb.data() : nullptr;
         target.label = plan.label ? lab.data() : nullptr;
         while (!stopLoad.load()) {
-          const io::DecodeResult r = io::decodePcd(loadPath, header, target, io::DecodeOptions{}, &stopLoad);
+          const io::DecodeResult r = io::decodeCloud(loadPath, header, target, io::DecodeOptions{}, &stopLoad);
           if (r.ok()) decodes.fetch_add(1);
         }
       });

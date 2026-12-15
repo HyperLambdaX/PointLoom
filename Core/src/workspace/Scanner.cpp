@@ -21,10 +21,6 @@ bool endsWithIgnoreCase(std::string_view s, std::string_view suffix) noexcept {
 
 }  // namespace
 
-bool hasPcdExtension(std::string_view fileName) noexcept {
-  return fileName.size() > 4 && endsWithIgnoreCase(fileName, ".pcd");
-}
-
 bool isPackageDirectory(std::string_view name) noexcept {
   static constexpr std::string_view kPackages[] = {
       ".app",      ".bundle",       ".framework",     ".plugin",     ".kext",     ".appex",
@@ -61,7 +57,7 @@ void walkFolder(const fs::path& root, const std::atomic<bool>& cancel, size_t ba
       if (!isLink && isPackageDirectory(name)) it.disable_recursion_pending();
       continue;  // links to directories are not followed (the iterator's default)
     }
-    if (!hasPcdExtension(name) || !entry.is_regular_file(typeError)) continue;
+    if (!io::hasCloudExtension(name) || !entry.is_regular_file(typeError)) continue;
     ListedFile file;
     file.relativePath = entry.path().lexically_relative(root).generic_string();
     file.size = entry.file_size(typeError);
@@ -84,9 +80,9 @@ void walkFolder(const fs::path& root, const std::atomic<bool>& cancel, size_t ba
 HeaderReadResult readHeaderFor(FileId id, const fs::path& path) {
   HeaderReadResult r;
   r.id = id;
-  auto header = std::make_shared<io::PcdHeader>();
-  r.error = io::readPcdHeader(path, *header);
-  r.revision = header->revision;
+  auto header = std::make_shared<io::CloudHeader>();
+  r.error = io::readCloudHeader(path, *header);
+  r.revision = header->revision();
   if (r.error.ok()) r.header = std::move(header);
   return r;
 }

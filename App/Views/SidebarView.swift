@@ -162,7 +162,7 @@ struct FileRowView: View {
             if row.precisionWarning {
                 Image(systemName: "ruler")
                     .foregroundStyle(.orange)
-                    .help("The source coordinates are coarse (spacing of 1 cm or more).")
+                    .help("The source coordinates are coarse (spacing greater than 1 cm).")
             }
             switch row.state {
             case .Loading:
@@ -170,7 +170,7 @@ struct FileRowView: View {
             case .Failed:
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)
-                    .help(Formatting.fileError(row.error))
+                    .help(Formatting.fileError(row.error, detail: row.errorDetail, format: row.format))
             default:
                 EmptyView()
             }

@@ -445,7 +445,7 @@ struct DecodeResult {
   ReadError error;                  // 结构化错误码 + 行号 / 偏移 / 出错的值，界面自己组织文字；ok() / cancelled() / stale()
   DecodePlan plan;
   CloudStats stats;                 // origin、sourceBounds、loadedBounds、robustBounds、principalYaw、
-                                    // intensityLo / Hi、sourceQuantization、maxLocalMagnitude、各种点数
+                                    // intensityLo / Hi、sourceQuantization、maxLocalHorizontal / Vertical / Metres、各种点数
   IndexMap indexMap;                // 显示顺序 → 源记录序号，见 8.2
   DecodeTimings timings;            // read / decompress / decode / shuffle / stats
 };
@@ -459,10 +459,10 @@ float32 相邻可表示值的间距（量化间距）是 `2^(⌊log₂|x|⌋ −
 1. **读入**：xyz 一律按 double 读取（F4 源先转成 double）。
 2. **原点**：取文件开头前 65536 个有效点（xyz 都是有限值）的各轴中位数（double，世界坐标）；有效点不足 65536 个时用全部有效点；一个有效点都没有时按空点云处理（原点为 0，包围盒为空，不加载任何点）。原点只需要落在数据范围内，不追求全局中心，局部坐标的幅度由第 4 步检查兜底。这样不需要额外的随机读取（数据放在移动硬盘或 NAS 上时，几千次随机读取可能要几十秒），三种格式也走同一条路径，binary_compressed 用解压后 x / y / z 数据块各自开头的部分。按有效点计数，结果不随读取块的大小变化，开头有大段无效点的有序点云也能取到足够的点。中位数不会被零星的飞点带偏，因此不需要"超限后重新解码"这条路径。
 3. **局部坐标**：每个点先在 double 下减去原点，再转成 float 写入缓冲区。解码过程中不能生成完整的 double 点云副本。
-4. **幅度检查**：解码时记录局部坐标的最大绝对值。超过 50 km（量化间距约 3.9 mm）时，说明这个文件本身跨度就很大，在 Inspector 里提示，不重新解码。50 km 是经验阈值，不是精度保证。
+4. **幅度检查**：解码时记录局部坐标的最大绝对值。超过 50 km（量化间距约 3.9 mm）时，说明这个文件本身跨度就很大，在 Inspector 里提示，不重新解码。50 km 是经验阈值，不是精度保证。水平（x / y）和垂直（z）分开记录，都按文件自己的单位保存，因为两者的单位可能不同（见下面"坐标参考系"）；50 km 的判断和第 7 点一样，先按各自的单位换算成米（单位未知时按米），再取较大的那个（M6 手动验证后确定）。
 5. **渲染**：每一帧在 CPU 上用 double 算出 `点云原点 − 相机位置`，再转成 float 交给着色器（见 8.6）。**不能**在着色器里用两个大的 float 坐标相减。
 6. **显示坐标**：界面上显示的拾取点坐标 = 点云原点（double）+ 局部坐标，这是"显示重建坐标"。需要原始精度时，通过显示到源的索引映射回查源数据（见 8.2）。
-7. **源坐标量化**：如果文件里的 xyz 本来就是 float32，而且坐标很大，那么精度在写文件时就已经丢失了，本程序无法恢复，局部原点只能避免继续丢失。读取时计算源坐标在最大幅度处的量化间距：F4 按 float32 的间距 `2^(⌊log₂|x|⌋ − 23)`，F8 按 float64 的间距 `2^(⌊log₂|x|⌋ − 52)`（1e7 处约 2 nm，不会触发提示，也不会被误读成"未知"），I / U 为 1（PCD 没有单位信息，本程序一律按米显示，所以整数坐标会触发提示）；三个轴的类型不同时取最大值。大于等于 1 cm 时在 Inspector 和 HUD 里提示，用"源坐标量化间距约 0.25 m"这类说法，不要说成"精度"，避免让人误以为是扫描精度。
+7. **源坐标量化**：如果文件里的 xyz 本来就是 float32，而且坐标很大，那么精度在写文件时就已经丢失了，本程序无法恢复，局部原点只能避免继续丢失。读取时计算源坐标在最大幅度处的量化间距：F4 按 float32 的间距 `2^(⌊log₂|x|⌋ − 23)`，F8 按 float64 的间距 `2^(⌊log₂|x|⌋ − 52)`（1e7 处约 2 nm，不会触发提示，也不会被误读成"未知"），I / U 为 1（PCD 没有单位信息，本程序按米显示，所以整数坐标会触发提示）；三个轴的类型不同时取最大值。LAS 的量化间距就是 scale（见下面"LAS 格式要点"）。量化间距一律换算成米后保存和显示（单位未知时按米）。**大于 1 cm** 时在 Inspector、HUD 和侧边栏提示（M6 由"大于等于"改为"大于"：LAS 最常见的 scale 正好是 0.01，不应触发；比较时留 1e-6 的相对容差，因为 double 存的 0.01 略大于 0.01）；由核心判断，三处共用同一个结果。用"源坐标量化间距约 0.25 m"这类说法，不要说成"精度"，避免让人误以为是扫描精度。
 
 #### 块级打乱（给"点预算"用）
 
@@ -488,6 +488,51 @@ float32 相邻可表示值的间距（量化间距）是 `2^(⌊log₂|x|⌋ −
 - HUD 和 Inspector 标明 "Subset · 33% of points"，并同时显示源点数和已加载点数。
 - binary_compressed 必须完整解压；如果解压后的大小本身就超出预算，报错并说明原因。
 - 可选优化（M4，先测量收益再决定）：LZF 的回溯距离最多 8 KB，因此可以流式解压，只保留需要的字段，能明显降低 binary_compressed 的峰值内存。
+
+#### 读取层结构（M6 确定）
+
+读取分两层，以后加 PLY 等格式时只新增格式相关的一层：
+
+- **格式相关**：文件头解析，得到 `io::CloudHeader`，以及按记录布局分块顺序读取的 `RecordReader`。`CloudHeader` 包含：格式（PCD / LAS）、revision、源点数、记录布局（交错记录的字段表、数据区偏移、每条记录的字节数；PCD 有三种 DATA 格式，LAS 的点数据相当于 binary）、显示属性的来源（xyz 的字段及各轴的 scale / offset，强度、颜色、类别的字段，类别的位掩码，withheld 标志所在的字段和位）、文件头警告，以及各格式自己的信息（PCD：VERSION、WIDTH、HEIGHT、VIEWPOINT；LAS：见下）。
+- **格式无关**：`planDecode` / `estimateDecodePeakBytes` / `decodeCloud` 只看 `CloudHeader`；解码后端 `DisplayBuilder`（取原点、块级打乱后的写入位置、剔除非有限点、压实、索引映射、统计量、Label 计数、显示属性写入）由所有格式共用，用模板实现，不给每个点加虚函数调用。扫描、工作区、加载、`Dataset` 和 `cloudinfo` 只用 `CloudHeader`。
+
+#### LAS 格式要点（M6，必须）
+
+文件头：
+
+- 支持 LAS 1.2、1.3、1.4，其他版本报错，界面提示里写出版本号（"LAS 1.1 isn't supported"）。文件开头不是 `LASF` 时报错。
+- header size 不能小于该版本的标准长度（1.2 为 227 字节，1.3 为 235，1.4 为 375），否则报错；多出来的自定义字节跳过。
+- 点格式 0–10，大于 10 报错。版本和点格式的组合不合法时（1.2 只定义了 0–3，1.3 定义了 0–5，1.4 定义了 0–10）记一条警告，照常按点格式读取：记录布局只由点格式决定，没有歧义（M6 计划评审时确定：影响读取正确性的才报错，不影响结果的只警告，和 PCD 的取舍一致）。
+- 记录长度不能短于点格式的标准长度（格式 0–10 依次为 20、28、26、34、57、63、30、36、38、59、67 字节），否则报错；多出来的是 extra bytes。
+- 点数：1.4 用 64 位点数，旧的 32 位字段不为 0 且和 64 位点数不同时报错；1.2 / 1.3 用 32 位点数。超过 2³² − 1 时报错（同 D11）。
+- 数据区：`offset to point data` + 点数 × 记录长度不能超出文件长度（1.4 有 EVLR 时不能超出第一个 EVLR 的起点），否则按截断报错。数据区之后的内容不检查。`offset to point data` 小于 header size 时报错。
+- scale 必须是有限值且不为 0，offset 必须是有限值，否则报错。文件头里的包围盒只保存、在 Inspector 里显示，不参与计算：包围盒一律从解码结果统计。
+- VLR 从 header size 处依次读取；某个 VLR 超出 `offset to point data` 时停止解析 VLR，记一条警告，点数据照常读取。VLR 区最多读 4 MB，超出的部分跳过并警告。
+- 1.4 的 EVLR 在文件末尾：读文件头时（扫描阶段）只读每个 EVLR 的 60 字节头，只读取坐标系相关的内容；最多 256 条，单条内容最多 1 MB，超出的跳过并警告。原因：1.3 / 1.4 的波形数据也放在 EVLR 里，可能有几个 GB。
+- 识别的 VLR / EVLR：`LASF_Projection` 的 34735（GeoKeyDirectory）、34736（GeoDoubleParams）、34737（GeoAsciiParams）、2112（WKT）；`LASF_Spec` 的 4（Extra Bytes）；`laszip encoded` 的 22204。其他的跳过。
+
+LAZ：
+
+- 是否压缩按文件内容判断，不看扩展名：点格式字节的高两位不为 0，或者有 laszip VLR。压缩的文件照常读文件头（点数、版本、点格式、坐标系都能显示），侧边栏行显示警告图标，选中时 HUD 和 Inspector 显示 "LAZ isn't supported yet"，不解码（相当于一个 revision 不变就不重试的读取失败，见 8.3）。没有压缩的 `.laz` 文件按 LAS 读取，压缩过的 `.las` 文件按 LAZ 处理。
+
+点数据：
+
+- xyz = int32 × scale + offset，按 double 计算，之后走同一条坐标链（ADR-002）。LAS 的坐标都是有限值。
+- intensity：uint16，直接作为强度值（色带范围照常取 2% / 98% 分位数）。
+- classification：点格式 0–5 取 classification 字节的低 5 位，6–10 取整个 classification 字节。
+- RGB（点格式 2、3、5、7、8、10）：按全部有效点（子集模式下没加载的点也算）三个通道的最大值判断是 8 位还是 16 位。解码时先写低 8 位；第一次遇到大于 255 的值时，把颜色缓冲区里的 RGB 清零（alpha 不动），之后一律写高 8 位。清零是精确的：在此之前所有值都不超过 255，按 16 位解释时高 8 位本来就是 0。不需要临时区。局限：真正的 16 位文件如果所有值都不超过 255（很暗的场景），会被当成 8 位。NIR 不读。
+- Withheld 标志（点格式 0–5：classification 字节的最高位；6–10：classification flags 的 withheld 位）：照常显示，解码时计数，Inspector 显示数量；以后的处理算法通过 Dataset 读出这个标志并默认排除。M6 不做过滤开关。
+- 其他字段（return number、GPS time、scan angle、波形、extra bytes 等）不读，但列在字段表里，位字段标出位数。有 Extra Bytes VLR 时按其中的名称和类型列出 extra bytes，没有时显示为一个 "extra bytes" 字段。
+- 源坐标量化间距 = 各轴 scale 的绝对值按该轴的单位换算成米后的最大值（单位见下）。
+
+坐标参考系（只识别和显示，不重投影，不引入 EPSG 数据库）：
+
+- **GeoTIFF**：从 GeoKeyDirectory 读出模型类型（投影 / 地理）、ProjectedCSType 或 GeographicType 的 EPSG 代码、VerticalCSType 的 EPSG 代码、citation（GTCitation、PCSCitation、GeogCitation、VerticalCitation，在 GeoAsciiParams 里），以及单位（ProjLinearUnits、VerticalUnits、GeogAngularUnits；用户自定义的线性单位用 ProjLinearUnitSize 换算）。
+- **WKT**：WKT1 和 WKT2 都要识别。`COMPD_CS` / `COMPOUNDCRS` 拆成水平和垂直两部分，`BOUNDCRS` 取源坐标系。读出顶层名称、`AUTHORITY["EPSG", …]` 或 `ID["EPSG", …]`、单位（`UNIT` / `LENGTHUNIT` / `ANGLEUNIT` 及换算系数）、是否为地理坐标系。完整 WKT 保留给 Inspector。
+- 两者都有时：1.4 且全局编码的 WKT 位为 1 时用 WKT，否则用 GeoTIFF。
+- **单位**：水平和垂直分开。已知单位（米、英尺、美国测量英尺、度，以及带换算系数的其他单位）按原单位标注，**不换算坐标**。只给了水平单位时，垂直单位视为相同（水平是度时，垂直视为米）。没有坐标系、或者坐标系没有给出单位时，沿用"按米"的假设，并在 Inspector 注明 "Units not specified · assumed metres"（只对 LAS 显示；PCD 没有单位信息，保持现状）。只有 EPSG 代码、没有单位键时，不推断单位（没有 EPSG 数据库），按没有给出处理。
+- **地理坐标系（度）**：HUD 状态行提示 "Geographic coordinates (degrees) · not reprojected"：x / y 是度、z 是米，不重投影的话点云在视口里会被压扁或拉长。量化间距按 1° ≈ 111.32 km 近似换算成米。
+- 单位、量化间距、坐标系都由核心算好，以结构化数据交给界面（3.2）。
 
 #### 健壮性（必须）
 
@@ -543,7 +588,7 @@ struct WorkspaceState {                 // 核心内部状态，不受 7.1 的�
 
 - 启动时什么都不加载（不自动重新打开上次的文件夹）。
 - 打开文件夹后，目录列表完成时自动选中导航列表的第一个文件，像浏览照片一样直接显示（M2）。
-- **打开文件夹**：递归扫描其中所有 PCD，进入"文件夹模式"。**打开单个文件**：进入"单文件模式"，列表里只有这一个文件；**Browse Enclosing Folder** 切换到它所在的文件夹，并保持选中这个文件。
+- **打开文件夹**：递归扫描其中所有点云文件（`.pcd`、`.las`、`.laz`，M6 起），进入"文件夹模式"。**打开单个文件**：进入"单文件模式"，列表里只有这一个文件；**Browse Enclosing Folder** 切换到它所在的文件夹，并保持选中这个文件。
 - **打开新的工作区时**：清空 `visible`、`overlayVisible` 和 `selected` / `requested` / `displayed`，`workspaceEpoch` 递增；保留当前的显示模式和着色模式。
 - 用 `std::filesystem::recursive_directory_iterator`，打开 `skip_permission_denied`，不进入指向目录的符号链接（指向文件的符号链接照常列出）；跳过以 `.` 开头的隐藏文件和目录，以及 `.app` 等 macOS 包目录（核心不能询问系统，按扩展名清单判断，见 `Core/src/workspace/Scanner.cpp`）；扩展名不区分大小写。
 - 每个文件只读文件头。后台并发读取（限制并发数，比如 8），分批把结果交回主线程，边扫描边更新列表。列表的选中状态跟随 `FileId`，扫描中途插入新文件不会让选中项跳到别的文件上。
@@ -634,7 +679,7 @@ processPendingEvents()（主线程，每次处理的事件数量有上限，没�
 | 按键 | 作用 |
 |---|---|
 | ⌘O | 打开文件夹 |
-| ⇧⌘O | 打开单个 PCD 文件 |
+| ⇧⌘O | 打开单个点云文件 |
 | ⌘R | 刷新当前文件夹（Reload Folder），见 8.3 |
 | ⇧⌘↑ | 单文件模式下，切换到这个文件所在的文件夹 |
 | ↑ / ↓ | 单云模式：切换到上一个 / 下一个文件，按 8.7 的策略处理相机。多云模式：在可见点云之间切换活动点云，见 8.8 |
@@ -831,8 +876,8 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 
 ### 9.2 系统服务
 
-- **文件**：File ▸ Open Folder…（⌘O）、Open File…（⇧⌘O）用 `NSOpenPanel`；File ▸ Reload Folder（⌘R）；也支持把文件夹或 `.pcd` 文件拖到窗口或 Dock 图标上。
-- **文件类型声明**：.pcd 没有系统内置的类型。在 `project.yml` 生成的 Info.plist 里声明 imported type（`UTImportedTypeDeclarations`，扩展名 `pcd`，遵循 `public.data`），并在 `CFBundleDocumentTypes` 里声明可以打开 .pcd 文件和文件夹。这样拖到 Dock 图标、Finder 的"打开方式"和 `NSOpenPanel` 的类型过滤才能正常工作。
+- **文件**：File ▸ Open Folder…（⌘O）、Open File…（⇧⌘O）用 `NSOpenPanel`；File ▸ Reload Folder（⌘R）；也支持把文件夹或 `.pcd`、`.las` 文件拖到窗口或 Dock 图标上；拖到窗口的 `.laz` 文件也会打开，显示 "LAZ isn't supported yet"（Dock 图标按 Info.plist 只接受声明过的类型）。打开对话框只列出 `.pcd` 和 `.las`。
+- **文件类型声明**：.pcd 没有系统内置的类型。在 `project.yml` 生成的 Info.plist 里声明 imported type（`UTImportedTypeDeclarations`，扩展名 `pcd`，遵循 `public.data`），并在 `CFBundleDocumentTypes` 里声明可以打开 .pcd 文件和文件夹。这样拖到 Dock 图标、Finder 的"打开方式"和 `NSOpenPanel` 的类型过滤才能正常工作。M6 同样声明 .las（`org.asprs.las`，遵循 `public.data`）。.laz 不声明，免得 Finder 的"打开方式"列出一个打不开它的 App。
 - **最近打开**：File ▸ Open Recent 同时记录文件夹和单个文件，保存为 bookmark（`URL.bookmarkData`），不要存纯路径；这样文件夹改名或移动后仍然能找到，以后如果要开沙盒，只需改成 security-scoped bookmark。bookmark 失效或系统拒绝访问（比如用户在"桌面""文稿"或外接硬盘的隐私提示里点了不允许）时，显示错误信息，并把它从最近列表里移除，不能崩溃。
 - **内存**：启动时把物理内存大小传给核心；监听内存压力并转发给核心。
 - **菜单**：所有命令都放进菜单栏（File / View / Navigate），菜单命令调用 `Engine::perform`。按 ADR-017，只有带 ⌘ 的字母快捷键注册为菜单快捷键，其余按键不在菜单上注册。
@@ -868,13 +913,13 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - **工具栏**（常用操作不超过 6 个）：Single / Overlay 分段控件、着色模式分段控件、点大小控制、"Camera on switch"下拉菜单（Smart / Always Frame / Keep View，只在单云模式下可用，多云模式下置灰）、Inspector 开关。其余操作放进菜单。M3 先放着色模式（当前文件没有的属性置灰）、点大小菜单（1–8 pt）和 Camera on Switch；Single / Overlay 在 M5 加入；Inspector 开关 M4 已加入。工具栏里的选择在 M7 的设置窗口之前不保存到下次启动。
 - **侧边栏**：
   - 顶部是搜索框（自定义的 `NSSearchField`，用 `NSViewRepresentable` 包装，不用 `.searchable`），占位文字为 "Search files"；下方一行小字显示文件计数。⌘F 的菜单动作在返回之前就把搜索框设为第一响应者，所以紧跟在 ⌘F 后面、已经排进事件队列的按键也会进入搜索框，不会被 KeyboardRouter 当成快捷键（`@FocusState` 要到 SwiftUI 下一次更新界面时才生效，赶不上这些按键）。列表的焦点仍用 `@FocusState`。
-  - 每个条目两行：第一行是文件名（按匹配位置高亮），第二行是灰色小字 "subfolder · 2.1M pts · 50 MB"。正在加载时显示小转圈，读取失败时显示警告图标，源坐标量化间距过大时显示一个小提示标记。
+  - 每个条目两行：第一行是文件名（按匹配位置高亮），第二行是灰色小字 "subfolder · 2.1M pts · 50 MB"；LAS 和 LAZ 行在点数前加上格式和版本，比如 "subfolder · LAS 1.4 · 2.1M pts · 50 MB"、"LAZ 1.4 · …"（按文件内容判断，见 8.1），PCD 行保持现状（M6 确定）。正在加载时显示小转圈，读取失败时（包括 LAZ）显示警告图标，源坐标量化间距过大时显示一个小提示标记（悬停提示 "The source coordinates are coarse (spacing greater than 1 cm)."，和 8.1 第 7 点的阈值一致）。
   - **多云模式下**，每行左侧有显示开关：一个复选框，颜色就是这个点云的 By Cloud 颜色（和视口、色标里的一致，参考"日历"App 的日历列表），勾上表示显示。点击它只切换显示、不选中这一行；没有可见点云时打开的那一个同时成为活动点云，见 8.8。活动点云的那一行就是选中高亮的行；可见与否只由复选框表示，可见的行不另加底色（M5 验证前维护者确定）；不匹配搜索条件的可见点云（`pinned`）显示在列表顶部的 "Visible" 分组里。用户打开了显示开关、正在加载的行也显示转圈。打开显示开关或单击一行被拒绝时（放不下，见 8.8），复选框保持关闭，选中高亮留在活动点云那一行，和核心的状态一致（M5 手动验证后补充）。
   - 列表的选中项始终和活动点云同步，并自动滚动保持可见（`ScrollViewReader`）。没有匹配结果时显示 `No files match "xxx"`。列表不做按字母选行（`NSTableView.allowsTypeSelect = false`）：列表有焦点时字母键是 8.5 的快捷键，按字母选行会同时把 F 当成选中第一个以 f 开头的文件（M5 手动验证时发现）。
-- **视口 HUD**（叠在视口上方，`.ultraThinMaterial` 圆角背景）：左上角显示文件名和 "3 of 12 · 2,104,377 pts · 412 × 86 × 52 m"；需要时再加一行状态（"Loading A · showing B"、多云模式下的 "Loading A"、源坐标量化间距、子集比例、"Alignment not verified"、"No visible clouds"、"No points"等）；toast 在视口顶部居中，短暂显示后淡出，会挡住左上角 HUD 或右上角性能面板时移到它们下方（仍居中）；左下角是色标（Height / Intensity 是两端标出真实数值的色条，Label 列出类别、颜色和点数，最多 12 行；By Cloud 只在多云模式下显示，列出可见点云的文件名和颜色，活动点云加粗，最多 12 行，超出时写 "+ N more"）；拾取模式下状态行提示 "Click a point to set the pivot · Esc to cancel"；右下角是按键提示（给 GPU 画的方向轴留出位置），3 秒无操作后淡出。
-- **Inspector**（⌥⌘I）：完整的字段列表（名称、类型、字节数、COUNT）、DATA 格式、源点数和已加载点数、源包围盒和稳健包围盒（世界坐标）、点云原点、源坐标量化间距、局部坐标最大幅度、坐标显示说明（"显示重建坐标，量化间距约 x mm"）、加载各阶段耗时。Inspector 显示选中的文件（M4 确定）：字段表、DATA 格式、源点数来自文件头，随时可看；需要加载后才有的数据，在这个文件显示之前一律显示 "—"，不能显示视口里还留着的旧文件的数据（重新加载同一个文件时也一样）；读取失败时显示失败原因。
+- **视口 HUD**（叠在视口上方，`.ultraThinMaterial` 圆角背景）：左上角显示文件名和 "3 of 12 · 2,104,377 pts · 412 × 86 × 52 m"；尺寸按活动点云的单位标注（8.1 "坐标参考系"）：水平和垂直单位相同时写 "412 × 86 × 52 ft"，不同时按轴写 "412 ft × 86 ft × 52 m"，度写 "°"，单位未知时按米；需要时再加一行状态（"Loading A · showing B"、多云模式下的 "Loading A"、源坐标量化间距、子集比例、"Alignment not verified"、"No visible clouds"、"No points"、"Geographic coordinates (degrees) · not reprojected"等）；toast 在视口顶部居中，短暂显示后淡出，会挡住左上角 HUD 或右上角性能面板时移到它们下方（仍居中）；左下角是色标（Height / Intensity 是两端标出真实数值的色条，Height 的数值按活动点云的垂直单位标注，Label 列出类别、颜色和点数，最多 12 行；By Cloud 只在多云模式下显示，列出可见点云的文件名和颜色，活动点云加粗，最多 12 行，超出时写 "+ N more"）；拾取模式下状态行提示 "Click a point to set the pivot · Esc to cancel"；右下角是按键提示（给 GPU 画的方向轴留出位置），3 秒无操作后淡出。
+- **Inspector**（⌥⌘I）：完整的字段列表（名称、类型、字节数、COUNT；LAS 的位字段写位数）、DATA 格式（LAS 写版本和点格式）、文件头警告（M6 起显示，由核心给出警告代码）、源点数和已加载点数、源包围盒和稳健包围盒（世界坐标）、点云原点、源坐标量化间距、局部坐标最大幅度、坐标显示说明（"显示重建坐标，量化间距约 x mm"）、加载各阶段耗时。Inspector 显示选中的文件（M4 确定）：字段表、DATA 格式、源点数来自文件头，随时可看；需要加载后才有的数据，在这个文件显示之前一律显示 "—"，不能显示视口里还留着的旧文件的数据（重新加载同一个文件时也一样）；读取失败时显示失败原因。 LAS 另有（M6）：版本、点格式、记录长度和 extra bytes 字节数、system identifier、生成软件、创建日期、scale / offset、文件头里的包围盒、withheld 点数（加载后）；"Coordinate System" 一节显示坐标系名称、EPSG 代码（有垂直坐标系时一并显示）、来源（WKT / GeoTIFF）、水平和垂直单位，完整 WKT 放在默认收起的可选中文本框里，没有坐标系时显示 "None"，单位未知时注明 "Units not specified · assumed metres"。坐标、包围盒和原点按点云的单位标注（同 HUD）；源坐标量化间距按米显示（8.1 第 7 点）。局部坐标最大幅度和坐标显示说明里的量化间距也按点云的单位标注：水平和垂直单位相同时各显示一个值（一行 "Max Local Magnitude"）；不同时（比如地理坐标系的度和米）分成 XY 和 Z 两个值（"Max Local Magnitude XY" / "Max Local Magnitude Z"，说明写 "spacing ≈ … in XY, … in Z"），不能把 z 的数值标成水平单位（M6 手动验证后确定）。
 - **性能面板**（⌥⌘P，叠在视口右上角；视口宽度放不下左上角的 HUD 和性能面板时，比如窗口较窄又打开了 Inspector，性能面板移到 HUD 下方，仍靠右，两者互不遮挡；隐藏 HUD 时性能面板留在右上角）：帧率和每帧 GPU 时间（桥接层统计，空闲时显示 Idle；连续绘制不到 0.25 s 的零星几帧，比如窗口尺寸变化、切换后的完整补绘，不算帧率，同样显示 Idle）、本帧绘制点数、内存预算的使用情况（已用 / 预留 / 总额）、缓存中的点云数、最近一次加载各阶段耗时、从切换到新点云第一帧呈现的耗时、最近一次拾取的耗时。
-- **空状态（启动后的首页）**：侧边栏和视口都是空的，只在视口中央用一行浅色小字提示 "Open a folder (⌘O) or a PCD file (⇧⌘O)"。
+- **空状态（启动后的首页）**：侧边栏和视口都是空的，只在视口中央用一行浅色小字提示 "Open a folder (⌘O) or a point cloud file (⇧⌘O)"。界面文字不写死 PCD（M6）："No point cloud files"、"isn't a folder or a point cloud file"、"isn't a point cloud file"；只针对某种格式的失败原因写出格式（"the PCD header isn't valid"、"the LAS header isn't valid"、"LAZ isn't supported yet"、"LAS 1.1 isn't supported"、"LAS point format 11 isn't supported"）。
 - 动画要克制：切换文件时视口不加过场动画（要快）；HUD 文字变化时可以有很短的淡入淡出。
 
 ## 10. 测试与 CI
@@ -886,7 +931,8 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - **读取器**：
   - 自己生成的合成文件，覆盖：三种 DATA 格式 × xyz 为 F4 / F8 × 字段组合（只有 xyz；xyz + intensity；xyz + rgb（F4 和 U4 两种）；xyz + rgba + label；带 `_` 填充字段；带 COUNT>1 的字段；带 cluster_id 等额外字段；省略 COUNT）× 含 NaN × `\r\n` 换行 × HEIGHT>1 × 空点云 × 单个点 × 全部点都是 NaN。
   - **用 PCL 和 Open3D 生成的小样本文件**（每个几 KB，放在 `tests/fixtures/`，附上生成脚本和所用版本），避免"用自己写的写入器验证自己的读取器"而共同保留同一个格式误解。
-- **读取精度**：同一个形状分别放在原点、(1e6, 1e6, 0)、(1e7, 1e7, 0)，用 F8 存储；读入后三者的局部坐标应在量化间距以内一致。用 F4 存一个 UTM 量级的版本，验证源坐标量化间距的计算。文件开头有远处飞点时，原点仍然落在主体附近。
+  - **LAS（M6）**：测试里自己写的 LAS 写入器覆盖点格式 0–10 × 对应版本（格式 4、5 要 1.3 以上，6–10 要 1.4；另测版本和点格式不匹配时只警告）、多组 scale / offset（0.01、0.001、不规整的 scale、1e6 / 1e7 量级的 offset、负 offset）、RGB 的 8 位和 16 位写法（包括第一个大于 255 的值出现在中途）、classification 的低 5 位和整字节、withheld 计数、1.4 旧点数字段为 0、header 比标准长、记录带 extra bytes（有无 Extra Bytes VLR）、VLR 和 EVLR（GeoTIFF、WKT1、WKT2、复合坐标系、各种单位、长度非法的 VLR）、LAZ 的判断（按内容，不按扩展名），以及各种不合法的文件头。另用 laspy 生成的小样本（`tests/fixtures/las/`，生成脚本用 uv 固定 laspy、pyproj、numpy 的版本，和 PCL / Open3D 样本一样只提交生成的文件，不进主构建和 CI）。
+- **读取精度**：同一个形状分别放在原点、(1e6, 1e6, 0)、(1e7, 1e7, 0)，用 F8 存储；读入后三者的局部坐标应在量化间距以内一致。LAS 用 scale 0.001 做同样的测试。用 F4 存一个 UTM 量级的版本，验证源坐标量化间距的计算。水平和垂直单位不同的 LAS（地理坐标系：度和米）局部坐标最大幅度按水平、垂直分开；以英尺为单位的文件 50 km 的判断按米（6 万英尺不提示，20 万英尺提示）。文件开头有远处飞点时，原点仍然落在主体附近。
 - **统计量**：XY 主方向在 0°、45°、120° 的合成走廊上算得正确；接近各向同性的点云不给出主方向。
 - **健壮性**：在随机位置截断合法文件后读取，必须返回错误；读取过程中改写文件（模拟算法正在输出），必须返回 `stale` 而不是崩溃；解码中途取消必须很快返回且不泄漏。全部测试用 AddressSanitizer 再跑一遍。
 - **索引映射**：随机选取显示点，重建出的源记录序号和直接读源文件得到的坐标一致（包括有 NaN、有子集的情况）。
@@ -917,7 +963,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 
 **App（少量）**：桥接冒烟测试（创建 Engine、打开合成文件夹、快照内容正确、销毁顺序正确）；Debug 菜单里的 "Run Navigation Stress Test"，在真实界面下复现上面的压力测试。
 
-**手动检查清单**：窗口缩放、最小化、在内置屏幕和外接屏幕之间拖动、Retina 和非 Retina 屏幕、搜索框打字时不误触快捷键（包括 F、P、数字）、按住 → 时切到别的 App 再切回、拖一个 .pcd 到 Dock 图标、8.8 的典型流程。
+**手动检查清单**：窗口缩放、最小化、在内置屏幕和外接屏幕之间拖动、Retina 和非 Retina 屏幕、搜索框打字时不误触快捷键（包括 F、P、数字）、按住 → 时切到别的 App 再切回、拖一个 .pcd 到 Dock 图标、8.8 的典型流程；M6 起加上 .las（拖到 Dock 图标和窗口、打开对话框）和 .laz（拖到窗口）。
 
 **核心纯度检查（必须）**：`scripts/check_core_purity.sh` 扫描 `Core/` 下除 `Core/third_party/` 以外的所有源文件和 CMake 文件，出现以下任何内容即失败：`#include <dispatch/`、`<CoreFoundation/`、`<Foundation/`、`<simd/`、`<os/`、`<objc/`、`<Metal`、`<QuartzCore/`、`<TargetConditionals.h>`、`__APPLE__`、`__OBJC__`、`@import`，以及在 CMake 里链接任何 framework。这个脚本同时注册为一个 ctest 用例。原因：在 Mac 上单独编译核心时，编译器照样能找到 Apple SDK，"能编译通过"证明不了核心没有依赖 Apple。v1 不另设 Linux 构建任务；以后真要迁移时，第一步就是加一个 Linux 的核心构建任务。
 
@@ -963,8 +1009,26 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
   - [x] 手动验证清单全部通过（2026-12-06，2ab6135 构建，维护者确认）。
   - CI（2026-12-06）：首次推送后，托管测试在 CI（macOS 26，1024×768 屏幕）上失败。查明 KeyboardRouter 从来没有真正吞掉按键：监视器闭包写成 `self?.route(event) ?? event`，`route` 返回 nil（吞掉）时又被换回原事件，核心处理过的键仍会送到焦点视图。列表里的 F 因此触发按字母选行（上面第 1 项的根本原因），在 macOS 26 上还会匹配 Window 菜单的 Enter Full Screen，窗口进入全屏，过渡期间的点击和按键丢失。已修正（84f43a3），新增托管测试 `KeyRoutingTests`（修正前失败）；`allowsTypeSelect = false` 保留，核心不处理的字母也不应选行。
   - 复测（2026-12-13，维护者，84f43a3 构建）：核心处理过的按键不再同时送到列表或视口，列表里的 ↑/↓、Esc、数字、+/− 等行为正常。
-- [ ] **M6 LAS**：LAS 1.2–1.4，点格式 0–10（不压缩）；xyz = 整数 × scale + offset，按 double 计算；读取 intensity、classification（格式 0–5 是低 5 位，6–10 是整个字节）、RGB（16 位转 8 位）；1.4 的 64 位点数；能识别 GeoTIFF / WKT 坐标参考系的 VLR，并在 Inspector 里显示（不做重投影）；源坐标量化间距 = scale；扫描、搜索、侧边栏、Info.plist 的类型声明都加上 `.las`，条目显示格式标记；遇到 `.laz` 时显示 "LAZ isn't supported yet"。测试要覆盖不同的点格式和 scale / offset。
-- [ ] **M7 打磨与发布**：EDL、监听文件夹变化并自动刷新（在 ⌘R 的基础上）、设置窗口（内存预算、点预算、旋转步长、Smart 阈值、相机策略、转动中心标记、屏幕外自动拾取开关）、App 图标、辅助功能标签；按第 13 节准备开源（README、LICENSE、Release 打包）；打包时在 .app 里附上第三方许可证清单（Turbo、metal-cpp、fast_float 等）。
+- [x] **M6 LAS**（2026-12-13 完成；commit d367937、a4bde53，手动验证后的修正 ff192df，分支 `m6`）：LAS 1.2–1.4，点格式 0–10（不压缩）；xyz = 整数 × scale + offset，按 double 计算；读取 intensity、classification（格式 0–5 是低 5 位，6–10 是整个字节）、RGB（16 位转 8 位）；1.4 的 64 位点数；能识别 GeoTIFF / WKT 坐标参考系的 VLR，并在 Inspector 里显示（不做重投影）；源坐标量化间距 = scale；扫描、搜索、侧边栏、Info.plist 的类型声明都加上 `.las`，条目显示格式标记；遇到 `.laz` 时显示 "LAZ isn't supported yet"。测试要覆盖不同的点格式和 scale / offset。细则（RGB 的 8 / 16 位判断、LAZ 按内容判断、版本和点格式不匹配只警告、withheld、坐标系和单位、量化提示改为大于 1 cm、界面文字）见 8.1 "LAS 格式要点"和 9.4（M6 计划评审时确定）。
+  - 实现：读取层拆成格式相关的 `CloudHeader`（LAS 的点记录描述成 binary 记录，`RecordReader` 和 `Dataset` 通用）和共用的 `DisplayBuilder`；LAS 文件头、VLR、1.4 的 EVLR、GeoTIFF / WKT 1 / WKT 2 坐标系和单位、LAZ 按内容判断、RGB 的 8 / 16 位判断（复用颜色缓冲区）、withheld 计数、extra bytes 的名称；源坐标量化间距换算成米、提示阈值改为大于 1 cm；Inspector 新增 LAS 信息、坐标系和文件头警告（PCD 的文件头警告也从这时起显示），HUD、色标、拾取坐标按点云的单位标注；界面文字不再写死 PCD；Info.plist 声明 .las。自动测试：核心新增 22 个 LAS / 坐标系测试用例（自己的写入器覆盖点格式 0–10 × 版本、scale / offset、RGB、withheld、extra bytes、文件头变体和错误、LAZ、坐标系和单位、精度、截断和改写），12 个 laspy 2.7.0 生成的样本，以及通过 Engine 的行、HUD、Inspector 测试；App 新增 3 个测试。laspy 写 LAS 1.2 / 1.3 的 GeoTIFF 键时只有 EPSG 代码、没有单位键，按 8.1 不推断单位（显示 "Units not specified · assumed metres"）；LAS 1.4 写 WKT，单位能识别。
+  - 实测（`docs/perf.md`）：850 万点 LAS 点格式 3（289 MB），缓存未命中时从按键到第一帧 p50 215–245 ms、p95 250–290 ms（目标 < 500 ms），解码约 145 ms，比同样属性的 PCD 慢约 10%；缓存命中与 PCD 相同（路径与格式无关）；扫描 2000 个 LAS 文件头 54–55 ms。读取层重构后 PCD 解码与 `main` 相差约 1%（第一版慢 4–8%，已改为用模板参数把 LAS 专用的处理从 PCD 循环里去掉）。
+  - 手动验证（2026-12-13，维护者，06:25 的 Release 构建，代码同 a4bde53；`~/Downloads/m6-las` 的 15 个模拟样本）：LAS 读取、颜色、坐标系识别、LAZ 提示、真实鼠标拖放（LAS 和 LAZ 拖进窗口、LAS 拖到 Dock）、LAS 和 PCD 混合叠加、大文件性能均正常。850 万点 LAS 首帧 250 ms、旋转 60.3 fps；850 万点 PCD 首帧 217 ms、旋转 58.1 fps。发现两个问题：P1，地理坐标系的文件（`e_geographic_pf3.las`，x / y 是度、z 是米）在 Inspector 里把来自 z 的局部坐标最大幅度 31.8 m 标成 31.8°，显示重建坐标的量化间距 1.91 µm 标成 0.00000191°，原因是三个轴只记一个最大值、统一按水平单位标注；P2，侧边栏量化提示的悬停文字还是旧阈值 "spacing of 1 cm or more"。
+  - 修正（ff192df）：局部坐标最大幅度按水平和垂直分开记录（8.1 第 4 点），Inspector 在两者单位不同时分成 XY 和 Z 两行，相同时保持一行（9.4）；悬停文字改为 "spacing greater than 1 cm"。按维护者的要求检查了 50 km 的判断，确认有同类问题并一起修正：原来直接拿文件单位下的数值和 50,000 比较，英尺文件在约 15 km 处就提示，以度为单位的文件永远不提示，现在先换算成米。新增 1 个核心测试用例（地理坐标系、英尺）和 1 个 App 测试，并在 Engine 和 App 的地理坐标系样本上加了断言；恢复旧行为时这些测试失败。核心 212 个用例、App 41 个测试全部通过（含 ASan、WERROR、只构建核心、纯度检查）。
+  - 复测（2026-12-13，ff192df 的 Release 构建；维护者要求修正后只复测这两项，不重跑完整清单；由实现方完成，不是维护者手动操作）：把 `e_geographic_pf3.las` 交给真实的 Engine 和 Inspector 视图并渲染出来检查，显示 "Max Local Magnitude XY 0.00289°"、"Max Local Magnitude Z 31.8 m"、"spacing ≈ 0.000000000233° in XY, 1.91 µm in Z"；单位相同的 `d_ftus_pf7.las`（903 US ft）和 `a_utm_pf3_v12.las`（275 m）仍是一行。Release 可执行文件里只有新的悬停文字，没有旧的；悬停提示没有在运行中的 App 里用鼠标实测。
+  - [x] 手动验证清单全部通过（2026-12-13，维护者确认 15 个样本；P1、P2 修正后按维护者的要求只复测这两项，ff192df 构建）。
+- [ ] **M7 打磨与发布**：EDL、监听文件夹变化并自动刷新（在 ⌘R 的基础上）、设置窗口（内存预算、点预算、旋转步长、Smart 阈值、相机策略、转动中心标记、屏幕外自动拾取开关）、App 图标、辅助功能标签；按第 13 节准备开源（README、LICENSE、Release 打包）；打包时在 .app 里附上第三方许可证清单（Turbo、metal-cpp、fast_float 等）；LAS 点云的 Label 默认用 ASPRS 调色板（LAS 规范把 classification 定义为 ASPRS 类别；多云模式下 PCD 和 LAS 混合时按点云分别选择调色板，要改渲染快照和着色器参数。M6 计划评审时决定放到 M7）。
+
+### 待办（不属于某个里程碑的未完成项）
+
+集中记录暂时不做、但不能忘的事；做完后在对应里程碑下记录结果，并从这里删掉。
+
+- **跨屏拖动**（M4 手动验证第 21 项）：把窗口拖到外接屏再拖回内置屏。等接上第二块屏后补测，结果记在 M4 下（2026-12-13 维护者决定暂缓）。
+- **冷缓存的首次读取**：上面性能目标表的第一项要求"另外单独记录首次从磁盘读取的数据（内置 SSD 和外接硬盘各一次）"，M4 起一直没测。需要 `sudo purge`，由维护者执行，结果记进 `docs/perf.md`。
+- **真实 LAS 文件**（M6）：M6 只用了模拟数据和 laspy 样本。拿到真实文件（不同软件、版本、点格式和坐标系）后补测一次，记在 M6 下。已同意但暂缓的两种补充来源：用 PDAL 命令行（`brew install pdal`，只是维护者机器上的工具，不是依赖）把真实 PCD 转成各种 LAS；公开样本（USGS 3DEP 瓦片、PDAL 测试数据里的 autzen），只用于手动验证、不提交，下载前确认许可证。
+- **GeoTIFF 只有 EPSG 代码、没有单位键**（M6 发现，laspy 写 LAS 1.2 / 1.3 时就是这样）：现在按 8.1 "未给出单位"处理，英尺坐标会按米标注、Inspector 注明 "Units not specified · assumed metres"。如果真实文件里也常见，再考虑内置一张常用 EPSG 代码的单位表；这和"不引入 EPSG 数据库"有取舍，由维护者决定。
+- **带 EVLR 的 LAS 1.4 扫描耗时**（M6）：每个这样的文件扫描时多 1–2 次 `pread`，没有单独测。
+
+已知性能偏差（不是待办，记录在案）：850 万点缓存命中切换 p95 > 50 ms，维护者 2026-12-06 决定保留 8.6 的完整绘制规则（见 M4 和 `docs/perf.md`）。
 
 ### 性能目标（在开发机上实测并汇报）
 
@@ -1042,3 +1106,5 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-12-06 | M5 多云细则：没有可见点云时打开显示开关同时设为活动点云；↑/↓ 和活动点云转移按侧边栏行顺序（Visible 分组在前，距离相同取下面）；还有其他可见点云时放不下的文件不加载子集、拒绝打开显示开关；非活动可见点云用预读空出来的解码位置按列表顺序逐个加载，只按 epoch / revision / 仍然可见校验；打开显示开关后正在加载的行转圈；多云模式不变暗，活动点云加载、失败、取消都不影响其他可见点云的亮度和视角，Esc 只取消活动点云的加载；切换活动点云不提示 Kept view，双击行仍提示 Framed；可见集合 ≥ 2 时提示 Alignment not verified；By Cloud 色标只在多云模式显示（活动点云加粗，最多 12 行，超出写 "+ N more"，颜色按 FileId 在工作区内稳定） | M5 计划评审时维护者确认 | ADR-010、ADR-016；第 6 节、8.4、8.6、8.8、9.4；M5 | 核心、Metal、App 测试全部通过（含 ASan、WERROR）；新增多云核心测试和 App 测试，并确认去掉"打平取下面"和"不变暗"的实现时测试失败 | 否 |
 | 2026-12-06 | M5 界面调整：9.4 多云模式的显示开关由眼睛图标改为 By Cloud 颜色的复选框（`FileRow` 带上颜色），可见的行不再加底色 | 维护者认为眼睛图标和底色不美观，在两种候选（彩色复选框、色点）和"悬停时才显示"中选了彩色复选框，并选择去掉底色 | 9.4；M5 | 核心、App 测试全部通过 | 否 |
 | 2026-12-06 | M5 手动验证后的修正：9.4 文件列表关闭按字母选行；打开显示开关或单击行被拒绝时，复选框和选中高亮显示核心的实际状态；性能面板的帧率要求连续绘制至少 0.25 s | 维护者手动验证 M5：列表有焦点时按 F 选中了 far_A（维护者定位到按字母选行）；内存不足被拒绝后复选框仍勾选、选中高亮停在被拒绝的行；反复开关 Inspector 时出现 5 万多 fps（GPU 上排队的两帧几乎同时完成） | 9.4、第 11 节；M5 | 原生测试（新增桥接层的帧率测试）和 App 测试全部通过；新增列表有焦点时按 F 的托管测试（去掉修正时失败）、被拒绝的复选框和行的测试（修正前失败） | 否 |
+| 2026-12-13 | M6 计划：8.1 新增"读取层结构"（`CloudHeader` + 共用 `RecordReader` 和 `DisplayBuilder`）和"LAS 格式要点"：只支持 1.2–1.4，版本和点格式不匹配只警告（影响读取正确性的才报错）；RGB 按全部有效点的最大通道值判断 8 / 16 位，复用颜色缓冲区，首次遇到大于 255 时清零已写入的 RGB 再统一取高 8 位；withheld 照常显示、Inspector 计数；LAZ 按内容判断，读文件头和坐标系、不解码；GeoTIFF / WKT 坐标系和 EVLR，不引入 EPSG 数据库、不重投影；水平 / 垂直单位分开，已知非米单位按原单位标注，未知按米并注明，地理坐标系在 HUD 提示；源坐标量化间距一律换算成米，提示阈值由"大于等于 1 cm"改为"大于 1 cm"（留 1e-6 相对容差）；9.2 声明 .las、不声明 .laz；9.4 只有 LAS / LAZ 行显示格式和版本，Inspector 显示文件头警告和 LAS 信息，界面文字不写死 PCD；第 10 节加入 LAS 测试和 laspy 样本；LAS 默认 ASPRS 调色板放到 M7 | M6 计划评审时维护者确认 | 8.1、8.3、8.5、9.2、9.4、第 10、11 节，ADR-002、ADR-005、ADR-007；M6、M7 | — | 否 |
+| 2026-12-13 | M6 手动验证后的修正：8.1 第 4 点的局部坐标最大幅度按水平（x / y）和垂直（z）分开记录，都按文件的单位保存，50 km 的判断先换算成米；9.4 Inspector 的局部坐标最大幅度和显示重建坐标的量化间距按点云的单位标注，水平和垂直单位不同时分成 XY 和 Z 两个值；侧边栏量化提示的悬停文字改为 "spacing greater than 1 cm" | 维护者手动验证 M6：地理坐标系的文件（x / y 是度、z 是米）在 Inspector 里把来自 z 的 31.8 m 标成 31.8°，显示重建坐标的量化间距也标成度；检查后确认 50 km 的判断同样没有换算单位（英尺文件在 15 km 处就提示，以度为单位的文件永远不提示）；侧边栏的悬停文字还是旧阈值 "1 cm or more" | 8.1、9.4、第 10、11 节，ADR-002；M6 | 核心（含 ASan、WERROR、只构建核心）和 App 测试全部通过；新增的核心和 App 测试在恢复旧行为时失败 | 否 |

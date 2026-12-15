@@ -17,10 +17,39 @@ struct InspectorView: View {
                 row("Points", info.sourcePoints)
                 row("Loaded", info.loadedPoints)
                 if !info.grid.isEmpty { row("Width × Height", info.grid) }
+                ForEach(info.headerWarnings, id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
             if let failure = info.failure {
                 Section("Load") {
                     Text(failure).foregroundStyle(.secondary)
+                }
+            }
+            if !info.las.isEmpty {
+                Section("LAS Header") {
+                    ForEach(info.las, id: \.0) { label, value in row(label, value) }
+                }
+            }
+            if info.hasCoordinateSystem {
+                Section("Coordinate System") {
+                    ForEach(info.crs, id: \.0) { label, value in row(label, value) }
+                    if let note = info.unitsNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !info.wkt.isEmpty {
+                        DisclosureGroup("WKT") {
+                            ScrollView {
+                                Text(info.wkt)
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 160)
+                        }
+                    }
                 }
             }
             if !info.fields.isEmpty {
@@ -41,7 +70,7 @@ struct InspectorView: View {
             }
             Section("Coordinates") {
                 row("Source Spacing", info.sourceSpacing)
-                row("Max Local Magnitude", info.maxLocal)
+                ForEach(info.localMagnitudes, id: \.0) { label, value in row(label, value) }
                 Text(info.coordinateNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -77,6 +106,13 @@ struct InspectorView: View {
 
         var name = ""
         var format = "—"
+        var headerWarnings: [String] = []
+        var las: [(String, String)] = []
+        /// LAS files have a coordinate system section ("None" without one).
+        var hasCoordinateSystem = false
+        var crs: [(String, String)] = []
+        var unitsNote: String?
+        var wkt = ""
         var sourcePoints = "—"
         var loadedPoints = "—"
         var grid = ""
@@ -84,28 +120,67 @@ struct InspectorView: View {
         var fields: [Field] = []
         var sourceMin = "—", sourceMax = "—", robustMin = "—", robustMax = "—", origin = "—"
         var sourceSpacing = "—"
-        var maxLocal = "—"
+        /// One row, or x / y and z apart when their units differ.
+        var localMagnitudes = [("Max Local Magnitude", "—")]
         var coordinateNote = "Display-reconstructed coordinates (origin + local float32)."
         var warnings: [String] = []
         var timings: [(String, String)] = []
 
         init(_ s: pointloom.UiSnapshot) {
             let i = s.inspector
+            let h = i.horizontalUnit, v = i.verticalUnit
             name = String(i.name)
             if i.hasHeader {
-                format = Info.format(i.format)
+                format = i.hasLas ? Info.lasFormat(i.las) : Info.format(i.format)
                 sourcePoints = i.sourcePointCount.formatted(.number)
-                grid = "\(Int(i.width).formatted(.number)) × \(Int(i.height).formatted(.number))"
+                if !i.hasLas {
+                    grid = "\(Int(i.width).formatted(.number)) × \(Int(i.height).formatted(.number))"
+                }
                 fields = i.fields.map { f in
+                    if f.bits > 0 { return Field(name: String(f.name), detail: f.bits == 1 ? "1 bit" : "\(f.bits) bits") }
                     let type = f.kind == .Float ? "F" : (f.kind == .Signed ? "I" : "U")
                     let count = f.count == 1 ? "" : " × \(f.count)"
                     return Field(name: String(f.name), detail: "\(type)\(f.size)\(count)")
                 }
+                headerWarnings = i.warnings.map(Info.warning)
+            }
+            if i.hasLas {
+                let l = i.las
+                let extra = l.extraBytes > 0 ? " (\(l.extraBytes) extra)" : ""
+                las.append(("Record Length", "\(l.recordLength) bytes\(extra)"))
+                if !String(l.systemIdentifier).isEmpty { las.append(("System", String(l.systemIdentifier))) }
+                if !String(l.generatingSoftware).isEmpty { las.append(("Software", String(l.generatingSoftware))) }
+                if l.creationYear > 0 { las.append(("Created", "Day \(l.creationDay) of \(l.creationYear)")) }
+                las.append(("File Source ID", "\(l.fileSourceId)"))
+                las.append(("Scale", Info.triple(l.scale)))
+                las.append(("Offset", Info.triple(l.offset)))
+                las.append(("Header Min", Formatting.coordinates(l.headerMin, horizontal: h, vertical: v)))
+                las.append(("Header Max", Formatting.coordinates(l.headerMax, horizontal: h, vertical: v)))
+                las.append(("Withheld", i.loaded ? i.withheldPointCount.formatted(.number) : "—"))
+
+                hasCoordinateSystem = true
+                let c = i.crs
+                if c.source == .None {
+                    crs.append(("Name", "None"))
+                } else {
+                    crs.append(("Name", String(c.name).isEmpty ? "—" : String(c.name)))
+                    crs.append(("EPSG", c.epsg > 0 ? "\(c.epsg)" : "—"))
+                    if c.verticalEpsg > 0 || !String(c.verticalName).isEmpty {
+                        let code = c.verticalEpsg > 0 ? "EPSG \(c.verticalEpsg)" : ""
+                        crs.append(("Vertical", [String(c.verticalName), code].filter { !$0.isEmpty }.joined(separator: " · ")))
+                    }
+                    crs.append(("Source", c.source == .Wkt ? "WKT" : "GeoTIFF"))
+                    wkt = String(c.wkt)
+                }
+                crs.append(("Horizontal Units", Formatting.unitName(h)))
+                crs.append(("Vertical Units", Formatting.unitName(v)))
+                if h.kind == .Unspecified { unitsNote = "Units not specified · assumed metres" }
+                if c.geographic { unitsNote = "Geographic coordinates (degrees) · not reprojected" }
             }
             if s.hud.status == .Failed && s.hud.selected == i.file && !i.loaded {
                 failure = "Couldn’t read the file: "
-                    + Formatting.fileError(s.hud.failure, requiredBytes: s.hud.requiredBytes,
-                                           budgetBytes: s.perf.memoryBudgetBytes)
+                    + Formatting.fileError(s.hud.failure, detail: String(s.hud.failureDetail), format: i.fileFormat,
+                                           requiredBytes: s.hud.requiredBytes, budgetBytes: s.perf.memoryBudgetBytes)
             }
             let stages = ["Read", "Decompress", "Decode", "Shuffle", "Statistics", "Publish", "Total"]
             guard i.loaded else {
@@ -117,14 +192,26 @@ struct InspectorView: View {
             if i.subset {
                 loadedPoints += " (\(Formatting.subsetPercent(loaded: i.loadedPointCount, source: i.sourcePointCount)))"
             }
-            sourceMin = Formatting.coordinates(i.sourceBoundsMin)
-            sourceMax = Formatting.coordinates(i.sourceBoundsMax)
-            robustMin = Formatting.coordinates(i.robustBoundsMin)
-            robustMax = Formatting.coordinates(i.robustBoundsMax)
-            origin = Formatting.coordinates(i.origin)
-            sourceSpacing = Info.length(i.sourceQuantization)
-            maxLocal = Info.length(i.maxLocalMagnitude)
-            coordinateNote = "Display-reconstructed coordinates; spacing ≈ \(Info.length(i.displayQuantization))."
+            sourceMin = Formatting.coordinates(i.sourceBoundsMin, horizontal: h, vertical: v)
+            sourceMax = Formatting.coordinates(i.sourceBoundsMax, horizontal: h, vertical: v)
+            robustMin = Formatting.coordinates(i.robustBoundsMin, horizontal: h, vertical: v)
+            robustMax = Formatting.coordinates(i.robustBoundsMax, horizontal: h, vertical: v)
+            origin = Formatting.coordinates(i.origin, horizontal: h, vertical: v)
+            sourceSpacing = Info.length(i.sourceQuantization)  // metres (SPEC 8.1)
+            // Local magnitudes and their float32 spacing in the file's units: x / y
+            // and z apart when the units differ (geographic: degrees and metres).
+            if Formatting.unitSymbol(h) == Formatting.unitSymbol(v) {
+                let magnitude = max(i.maxLocalHorizontal, i.maxLocalVertical)
+                let spacing = max(i.displayQuantizationHorizontal, i.displayQuantizationVertical)
+                localMagnitudes = [("Max Local Magnitude", Info.length(magnitude, unit: h))]
+                coordinateNote = "Display-reconstructed coordinates; spacing ≈ \(Info.length(spacing, unit: h))."
+            } else {
+                localMagnitudes = [("Max Local Magnitude XY", Info.length(i.maxLocalHorizontal, unit: h)),
+                                   ("Max Local Magnitude Z", Info.length(i.maxLocalVertical, unit: v))]
+                coordinateNote = "Display-reconstructed coordinates; spacing ≈ "
+                    + "\(Info.length(i.displayQuantizationHorizontal, unit: h)) in XY, "
+                    + "\(Info.length(i.displayQuantizationVertical, unit: v)) in Z."
+            }
             if i.coarseQuantization {
                 warnings.append("The source coordinates are coarse (spacing ≈ \(Info.length(i.sourceQuantization))).")
             }
@@ -143,6 +230,44 @@ struct InspectorView: View {
             case .BinaryCompressed: return "binary_compressed"
             default: return "—"
             }
+        }
+
+        /// "LAS 1.4 · Point Format 7", "LAZ 1.4 · Point Format 6".
+        static func lasFormat(_ l: pointloom.LasHeaderInfo) -> String {
+            "\(l.compressed ? "LAZ" : "LAS") \(l.versionMajor).\(l.versionMinor) · Point Format \(l.pointFormat)"
+        }
+
+        static func triple(_ v: pointloom.Vec3d) -> String {
+            [v.x, v.y, v.z].map { $0.formatted(.number.grouping(.never).precision(.significantDigits(1...12))) }
+                .joined(separator: ", ")
+        }
+
+        /// Header warnings in words (SPEC 8.1; the core gives codes).
+        static func warning(_ w: pointloom.HeaderWarningInfo) -> String {
+            let token = String(w.token)
+            switch w.kind {
+            case .UnknownKeyword: return "Unknown header keyword “\(token)” (line \(w.line)) was skipped."
+            case .DuplicateFieldName: return "Field “\(token)” appears more than once; the first one is used."
+            case .FieldRoleIgnored: return "Field “\(token)” can’t be displayed; it is only listed."
+            case .FieldDropped: return "Field “\(token)” has COUNT 0 and was removed."
+            case .PointFormatVersion:
+                let parts = token.split(separator: "/")
+                if parts.count == 2 { return "Point format \(parts[1]) isn’t defined in LAS \(parts[0]); it was read anyway." }
+                return "The point format isn’t defined for this LAS version; it was read anyway."
+            case .VlrOverflow: return "A VLR runs past the point data; the remaining VLRs weren’t read."
+            case .VlrSkipped: return "A VLR (\(token)) is too large and wasn’t read."
+            case .EvlrSkipped: return "An EVLR (\(token)) couldn’t be read."
+            case .CrsInvalid: return "The \(token) coordinate system record couldn’t be read."
+            case .ExtraBytesMismatch: return "The extra bytes description doesn’t match the records; they are listed as raw bytes."
+            default: return "Header warning (\(token))."
+            }
+        }
+
+        /// A length in the file's units: metres as below, other units labelled.
+        static func length(_ value: Double, unit: pointloom.AxisUnitInfo) -> String {
+            if unit.kind == .Unspecified || unit.kind == .Metre { return length(value) }
+            if unit.kind == .Degree { return "\(value.formatted(.number.precision(.significantDigits(3))))°" }
+            return "\(value.formatted(.number.precision(.significantDigits(3)))) \(Formatting.unitSymbol(unit))"
         }
 
         /// Metres, with a unit that keeps a few significant digits.

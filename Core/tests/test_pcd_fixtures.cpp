@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "data/Dataset.hpp"
-#include "io/PcdDecoder.hpp"
+#include "io/CloudDecoder.hpp"
 #include "pointloom/data/Stats.hpp"
 #include "support/ReferenceCloud.hpp"
 
@@ -84,7 +84,7 @@ std::vector<double> readField(const std::filesystem::path& path, const PcdHeader
                               uint32_t element) {
   const int index = fieldIndex(header, name);
   REQUIRE(index >= 0);
-  const Dataset dataset(path, header, 0.0);
+  const Dataset dataset(path, io::CloudHeader::fromPcd(header), 0.0);
   std::vector<double> values(dataset.sourcePointCount());
   REQUIRE(dataset.readFieldAsDouble(static_cast<size_t>(index), element, values.data()).ok());
   return values;

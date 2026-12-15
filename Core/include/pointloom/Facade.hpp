@@ -157,6 +157,10 @@ enum class FileError : uint8_t {
   OutOfMemory,
   ExceedsMemoryBudget,  // cannot be read within the memory budget; HudInfo::requiredBytes says how much it needs
   Internal,
+  NotLas,                  // a .las / .laz file without the LAS signature
+  UnsupportedVersion,      // LAS version other than 1.2-1.4; the detail is "major.minor"
+  UnsupportedPointFormat,  // LAS point format above 10; the detail is the format
+  LazUnsupported,          // compressed LAS: the header is shown, the points are not read
 };
 /// NoVisibleClouds: overlay mode with every display toggle off (SPEC 8.8).
 enum class LoadStatus : uint8_t { Idle, Loading, Cancelled, Failed, Subset, NoPoints, NoVisibleClouds };
@@ -187,6 +191,20 @@ struct Toast {
 
 enum class ErrorCode : uint8_t { None, OutOfMemory, Internal };
 
+/// The file's format, judged from its content once the header is read
+/// (compressed LAS is Laz whatever the extension), else from the extension.
+enum class FileFormat : uint8_t { Unknown, Pcd, Las, Laz };
+
+/// Units of the coordinates as the file's coordinate system declares them
+/// (SPEC 8.1). Never converted: the App labels the numbers with the unit.
+/// Unspecified: no coordinate system or no unit; the App assumes metres.
+enum class LengthUnit : uint8_t { Unspecified, Metre, Foot, UsSurveyFoot, Degree, Other };
+
+struct AxisUnitInfo {
+  LengthUnit kind = LengthUnit::Unspecified;
+  std::string name;  // as declared; the label for Other
+};
+
 /// One row of the navigation list. Rows carry what the list shows, not the
 /// selection: the selected file is HudInfo::selected, so switching files does
 /// not change the rows (UiSnapshot::rowsRevision stays).
@@ -199,6 +217,11 @@ struct FileRow {
   std::vector<MatchRange> matches;
   RowState state = RowState::Unloaded;
   FileError error = FileError::None;  // when state == Failed
+  std::string errorDetail;            // the offending value, e.g. "1.1" for UnsupportedVersion
+  FileFormat format = FileFormat::Unknown;
+  /// LAS / LAZ once the header is read (0 before): the row shows "LAS 1.4" (SPEC 9.4).
+  uint8_t versionMajor = 0;
+  uint8_t versionMinor = 0;
   bool visible = false;  // overlay mode's display toggle (M5); false in single mode
   /// The cloud's By Cloud colour, the same in the viewport and the legend;
   /// overlay mode's display toggle is drawn in it (SPEC 9.4).
@@ -221,12 +244,20 @@ struct HudInfo {
   int32_t total = 0;
   uint64_t sourcePointCount = 0;
   uint64_t loadedPointCount = 0;
-  Vec3d extent;                     // robust bounding box size, metres
+  Vec3d extent;                     // robust bounding box size, in the cloud's units
+  /// Units of the displayed (active) cloud: x and y, and z (SPEC 8.1).
+  AxisUnitInfo horizontalUnit;
+  AxisUnitInfo verticalUnit;
+  /// The displayed cloud's horizontal axes are angular (degrees): not reprojected.
+  bool geographic = false;
   float sourceQuantization = 0.0f;  // metres, see SPEC 8.1
+  bool coarseQuantization = false;  // above 1 cm: show the hint (decided by the core)
   LoadStatus status = LoadStatus::Idle;
   FileError failure = FileError::None;  // why `selected` failed (status == Failed)
+  std::string failureDetail;            // see FileRow::errorDetail
+  FileFormat selectedFormat = FileFormat::Unknown;
   Toast toast;
-  Vec3d pivotWorld;  // display-reconstructed coordinates (origin + local), metres
+  Vec3d pivotWorld;  // display-reconstructed coordinates (origin + local), in the active cloud's units
   PivotSource pivotSource = PivotSource::None;
   /// The load has taken more than 300 ms: show a progress indicator (SPEC 8.4).
   bool showProgress = false;
@@ -262,8 +293,9 @@ struct LegendInfo {
   /// Height / Intensity: a colour bar with `ramp` from `low` to `high`. The
   /// range is shared by every cloud drawn (SPEC 8.6), so one bar fits all.
   bool available = false;
-  double low = 0.0;   // Height: robust z in metres; Intensity: the 2% quantile
-  double high = 0.0;  // Height: robust z in metres; Intensity: the 98% quantile
+  double low = 0.0;   // Height: robust z (in `heightUnit`); Intensity: the 2% quantile
+  double high = 0.0;  // Height: robust z (in `heightUnit`); Intensity: the 98% quantile
+  AxisUnitInfo heightUnit;  // the active cloud's vertical unit
   std::vector<Color8> ramp;  // evenly spaced samples, low to high
   /// Label: every label value of the active cloud with its point count,
   /// ascending (counted over all points while decoding).
@@ -278,15 +310,69 @@ struct LegendInfo {
   uint32_t moreClouds = 0;
 };
 
-enum class DataFormat : uint8_t { Unknown, Ascii, Binary, BinaryCompressed };
+enum class DataFormat : uint8_t { Unknown, Ascii, Binary, BinaryCompressed };  // PCD DATA
 enum class ScalarKind : uint8_t { Float, Signed, Unsigned };  // PCD TYPE F / I / U
 
-/// One field of a PCD header (SPEC 9.4 Inspector).
+/// One field of the file (SPEC 9.4 Inspector).
 struct InspectorField {
   std::string name;
   ScalarKind kind = ScalarKind::Float;
-  uint32_t size = 0;   // bytes per element
+  uint32_t size = 0;   // bytes per element (0 for a bit field)
   uint32_t count = 1;  // elements
+  uint32_t bits = 0;   // > 0: a bit field (LAS) of this many bits
+};
+
+/// Header warnings (SPEC 8.1); the App words them.
+enum class HeaderWarningKind : uint8_t {
+  UnknownKeyword,      // PCD: a header keyword this reader does not know; the line was skipped
+  DuplicateFieldName,  // PCD: the first field with this name is used
+  FieldRoleIgnored,    // PCD: e.g. intensity with COUNT 2, kept in the field list, not displayed
+  FieldDropped,        // PCD: COUNT 0, the field was removed
+  PointFormatVersion,  // LAS: the point format is not defined for this version; token "1.2/6"
+  VlrOverflow,         // LAS: a VLR runs past the point data; the rest were not read
+  VlrSkipped,          // LAS: a VLR beyond the size limit was not read; token = user id
+  EvlrSkipped,         // LAS: an EVLR could not be read or exceeds the limits; token = user id
+  CrsInvalid,          // LAS: a coordinate system record could not be parsed; token "WKT" / "GeoTIFF"
+  ExtraBytesMismatch,  // LAS: the Extra Bytes VLR does not match the record length
+};
+
+struct HeaderWarningInfo {
+  HeaderWarningKind kind = HeaderWarningKind::UnknownKeyword;
+  std::string token;
+  uint64_t line = 0;  // PCD header line, when known
+};
+
+enum class CrsSourceKind : uint8_t { None, GeoTiff, Wkt };
+
+/// The coordinate reference system a LAS file declares (SPEC 8.1): shown
+/// only, never used to reproject.
+struct CrsInfo {
+  CrsSourceKind source = CrsSourceKind::None;
+  std::string name;        // WKT name or GeoTIFF citation (may be empty)
+  uint32_t epsg = 0;       // 0 = not given
+  std::string verticalName;
+  uint32_t verticalEpsg = 0;
+  bool geographic = false;
+  std::string wkt;         // the full WKT (WKT source)
+};
+
+/// What only a LAS header tells (SPEC 9.4 Inspector).
+struct LasHeaderInfo {
+  uint8_t versionMajor = 0;
+  uint8_t versionMinor = 0;
+  uint8_t pointFormat = 0;
+  bool compressed = false;
+  uint16_t recordLength = 0;
+  uint16_t extraBytes = 0;  // record length beyond the point format's standard length
+  std::string systemIdentifier;
+  std::string generatingSoftware;
+  uint16_t creationDay = 0;  // day of year, 0 = not given
+  uint16_t creationYear = 0;
+  uint16_t fileSourceId = 0;
+  Vec3d scale;
+  Vec3d offset;
+  Vec3d headerMin;  // bounds as stored in the header
+  Vec3d headerMax;
 };
 
 /// Time spent in each stage of a load, milliseconds.
@@ -309,8 +395,17 @@ struct InspectorInfo {
   std::string name;
   // From the header (known from the scan on).
   bool hasHeader = false;
-  DataFormat format = DataFormat::Unknown;
+  FileFormat fileFormat = FileFormat::Unknown;
+  DataFormat format = DataFormat::Unknown;  // PCD DATA
   std::vector<InspectorField> fields;
+  std::vector<HeaderWarningInfo> warnings;
+  bool hasLas = false;
+  LasHeaderInfo las;
+  CrsInfo crs;
+  /// Units of the coordinates (SPEC 8.1). Unspecified for PCD; for LAS the
+  /// App notes "Units not specified · assumed metres".
+  AxisUnitInfo horizontalUnit;
+  AxisUnitInfo verticalUnit;
   uint32_t width = 0;
   uint32_t height = 0;
   uint64_t sourcePointCount = 0;
@@ -323,11 +418,17 @@ struct InspectorInfo {
   Vec3d sourceBoundsMax;
   Vec3d robustBoundsMin;
   Vec3d robustBoundsMax;
+  uint64_t withheldPointCount = 0;   // LAS: points flagged withheld (displayed anyway)
   double sourceQuantization = 0.0;   // metres (SPEC 8.1)
-  double maxLocalMagnitude = 0.0;    // metres
-  double displayQuantization = 0.0;  // float32 spacing at maxLocalMagnitude, metres
-  bool coarseQuantization = false;   // sourceQuantization >= 1 cm
-  bool largeLocalMagnitude = false;  // maxLocalMagnitude > 50 km
+  /// Largest |local coordinate| of the loaded points in the file's units:
+  /// x / y in horizontalUnit, z in verticalUnit (they can differ, SPEC 8.1).
+  double maxLocalHorizontal = 0.0;
+  double maxLocalVertical = 0.0;
+  /// float32 spacing at those magnitudes, in the same units.
+  double displayQuantizationHorizontal = 0.0;
+  double displayQuantizationVertical = 0.0;
+  bool coarseQuantization = false;   // sourceQuantization above 1 cm
+  bool largeLocalMagnitude = false;  // local magnitude in metres > 50 km
   LoadTimings timings;
 };
 

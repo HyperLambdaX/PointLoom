@@ -24,7 +24,8 @@ enum class PcdDataFormat : uint8_t { Ascii, Binary, BinaryCompressed };
 
 enum class FieldRole : uint8_t { None, Padding, X, Y, Z, Intensity, Rgba, Rgb, Red, Green, Blue, Label };
 
-enum class ColorSource : uint8_t { None, Rgba, Rgb, SeparateRgb };
+/// Rgb16: separate 16-bit red, green, blue (LAS); 8-bit values are detected (SPEC 8.1).
+enum class ColorSource : uint8_t { None, Rgba, Rgb, SeparateRgb, Rgb16 };
 
 struct PcdField {
   std::string name;
@@ -68,7 +69,7 @@ struct PcdHeader {
   int red = -1, green = -1, blue = -1;
   int label = -1;
 
-  std::vector<PcdWarning> warnings;
+  std::vector<HeaderWarning> warnings;
 
   bool hasIntensity() const noexcept { return intensity >= 0; }
   bool hasColor() const noexcept { return colorSource != ColorSource::None; }
@@ -77,7 +78,7 @@ struct PcdHeader {
 
 // Hard limits that keep every size computation bounded.
 inline constexpr uint64_t kMaxHeaderBytes = uint64_t{1} << 20;
-inline constexpr uint64_t kMaxPcdPoints = 0xFFFFFFFFull;  // display indices are 32-bit
+inline constexpr uint64_t kMaxCloudPoints = 0xFFFFFFFFull;  // display indices are 32-bit
 inline constexpr uint64_t kMaxRecordBytes = uint64_t{1} << 20;
 inline constexpr size_t kMaxFields = 4096;
 

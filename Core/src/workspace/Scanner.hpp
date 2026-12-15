@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-#include "io/PcdHeader.hpp"
+#include "io/CloudHeader.hpp"
 #include "pointloom/Types.hpp"
 
 namespace pointloom::workspace {
@@ -22,9 +22,6 @@ struct ListedFile {
   uint64_t size = 0;
   int64_t mtimeNs = 0;
 };
-
-/// `.pcd` in any letter case.
-bool hasPcdExtension(std::string_view fileName) noexcept;
 
 /// macOS package directories (`.app`, `.bundle`, ...): never scanned. The core
 /// cannot ask the system, so this is a fixed list of extensions.
@@ -42,7 +39,7 @@ void walkFolder(const std::filesystem::path& root, const std::atomic<bool>& canc
 
 struct HeaderReadResult {
   FileId id = 0;
-  std::shared_ptr<const io::PcdHeader> header;  // set when the header is valid
+  std::shared_ptr<const io::CloudHeader> header;  // set when the header is valid
   io::ReadError error;
   io::FileRevision revision;  // also set for invalid headers when the file could be stat'ed
 };

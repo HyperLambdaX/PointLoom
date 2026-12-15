@@ -93,6 +93,8 @@ targets:
         # kMDItemContentType`), so Finder and the Dock work either way.
         # Alternate: Pointloom appears in "Open With" but never takes over the
         # default handler, and never opens folders for Finder.
+        # .las the same way (dynamic identifier dyn.ah62d4rv4ge8022px); .laz
+        # is not declared, Pointloom cannot read it (SPEC 9.2).
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: org.pointclouds.pcd
             UTTypeDescription: PCD Point Cloud
@@ -101,6 +103,13 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - pcd
+          - UTTypeIdentifier: org.asprs.las
+            UTTypeDescription: LAS Point Cloud
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - las
         CFBundleDocumentTypes:
           - CFBundleTypeName: PCD Point Cloud
             CFBundleTypeRole: Viewer
@@ -108,6 +117,12 @@ targets:
             LSItemContentTypes:
               - org.pointclouds.pcd
               - dyn.ah62d4rv4ge81a25e
+          - CFBundleTypeName: LAS Point Cloud
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.asprs.las
+              - dyn.ah62d4rv4ge8022px
           - CFBundleTypeName: Folder
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate

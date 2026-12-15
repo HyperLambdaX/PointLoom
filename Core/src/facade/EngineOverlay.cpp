@@ -24,7 +24,7 @@ constexpr size_t kLegendCloudLines = 12;  // SPEC 8.8: at most 12 lines, "+ N mo
 uint64_t saturatingSub(uint64_t a, uint64_t b) noexcept { return a > b ? a - b : 0; }
 
 /// What a full decode of the file leaves allocated (its display buffers).
-uint64_t displayBytes(const io::PcdHeader& header) {
+uint64_t displayBytes(const io::CloudHeader& header) {
   const io::DecodePlan plan = io::planDecode(header);
   return plan.capacity * plan.displayBytesPerPoint();
 }
