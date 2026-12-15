@@ -48,12 +48,13 @@ struct ListState: Equatable {
     var matchingFiles: UInt32 = 0
     var scanning = false
     var overlay = false  // rows show display toggles
+    var filteredSelection: String?
 }
 
 /// What the menus enable, check and title (AppCommands).
 struct MenuState: Equatable {
     var hasData = false
-    var hasFiles = false        // the navigation list is not empty
+    var hasFiles = false        // navigable rows, including pinned visible clouds
     var rowCount = 0
     var hasWorkspace = false
     var canBrowseEnclosingFolder = false
@@ -116,6 +117,7 @@ final class EngineModel {
     private(set) var rows: [FileItem] = []
     /// The selected file (0: none), apart from the rows: a switch changes only this.
     private(set) var selectedFile: UInt64 = 0
+    private(set) var searchText = ""
     // Narrow states, each assigned only when it changes, so a view is updated
     // only when what it shows changes (the snapshot changes on every switch).
     private(set) var listState = ListState()
@@ -192,6 +194,7 @@ final class EngineModel {
 
     func setQuery(_ text: String) {
         guard let engine else { return }
+        searchText = text
         text.withCString { engine.setQuery($0) }
         afterEngineCall()
     }
@@ -371,6 +374,7 @@ final class EngineModel {
         let latest = engine.snapshot()
         let rowsChanged = latest.rowsRevision != snapshot.rowsRevision
         if latest.revision != snapshot.revision || rowsChanged {
+            if latest.workspaceEpoch != snapshot.workspaceEpoch { searchText = "" }
             snapshot = latest
             updateNarrowStates()
         }
@@ -404,12 +408,15 @@ final class EngineModel {
         displayedFile = s.hud.displayed
         if selectedFile != s.hud.selected { selectedFile = s.hud.selected }
         let overlay = s.mode == .Overlay
-        let list = ListState(hasWorkspace: s.workspaceKind != .None, totalFiles: s.totalFiles,
+        var list = ListState(hasWorkspace: s.workspaceKind != .None, totalFiles: s.totalFiles,
                              matchingFiles: s.matchingFiles, scanning: s.scanning, overlay: overlay)
+        if !overlay && s.hud.selected != 0 && s.hud.index == 0 {
+            list.filteredSelection = String(s.hud.selectedName)
+        }
         if list != listState { listState = list }
         var menu = MenuState()
         menu.hasData = s.hasData
-        menu.hasFiles = s.matchingFiles > 0
+        menu.hasFiles = s.canNavigate
         menu.rowCount = rows.count
         menu.hasWorkspace = s.workspaceKind != .None
         menu.canBrowseEnclosingFolder = s.canBrowseEnclosingFolder

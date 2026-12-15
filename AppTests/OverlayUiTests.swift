@@ -127,6 +127,22 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertEqual(model.selectedFile, model.rows[0].id)
     }
 
+    func testNavigationAndFilteredSelectionFollowTheDisplayMode() throws {
+        let model = try openFolder(["a.pcd": 3, "b.pcd": 5])
+        defer { model.shutdown() }
+        model.setOverlayMode(true)
+        model.setVisible(model.rows[1].id, true)
+        model.setQuery("zzz")
+        XCTAssertTrue(model.menuState.hasFiles)
+        model.setQuery("b.pcd")
+        model.setOverlayMode(false)
+        XCTAssertEqual(model.listState.filteredSelection, "a.pcd")
+        XCTAssertEqual(model.rows.map(\.name), ["b.pcd"])
+        model.setQuery("")
+        XCTAssertNil(model.listState.filteredSelection)
+        XCTAssertEqual(model.selectedFile, model.rows.first?.id)
+    }
+
     func testTheByCloudLegendListsTheVisibleCloudsInOverlayModeOnly() throws {
         let model = try openFolder(["a.pcd": 3, "b.pcd": 5])
         defer { model.shutdown() }

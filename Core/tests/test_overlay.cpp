@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <string>
@@ -211,6 +212,16 @@ TEST_CASE("overlay mode: hiding the active cloud passes it to the nearest visibl
   CHECK(s.hud.status == LoadStatus::NoVisibleClouds);
   CHECK(f.drawn().empty());
   CHECK(f.frame().clouds.empty());
+  // Keep navigation disabled, but don't let the list select a hidden row.
+  CHECK_FALSE(s.canNavigate);
+  for (Key key : {Key::Up, Key::Down}) {
+    CHECK(f.key(key, true, 0, Focus::List));
+    CHECK(f.key(key, false, 0, Focus::List));
+    CHECK(f.key(key, true, static_cast<uint32_t>(Modifier::Primary), Focus::List));
+    CHECK_FALSE(f.key(key, true, 0, Focus::TextField));
+  }
+  CHECK(f.snap().hud.selected == 0);
+  CHECK(f.visible().empty());
   // The first toggle turned on with nothing visible makes that cloud active.
   f.show(4);
   s = f.snap();
@@ -564,6 +575,63 @@ TEST_CASE("overlay mode: a search changes neither the active cloud nor the visib
   // Single mode does not pin.
   REQUIRE(f.key(Key::O));
   CHECK(f.rowIds() == std::vector<FileId>{f.f(1)});
+}
+
+TEST_CASE("overlay mode: visible rows remain navigable when every row is pinned", "[overlay][search]") {
+  OverlayFixture f;
+  f.openFolder();
+  f.overlay();
+  f.show(2);
+  f.engine->setQuery("zzz");
+  REQUIRE(f.snap().matchingFiles == 0);
+  REQUIRE(f.key(Key::Down));
+  f.pump();
+  CHECK(f.snap().hud.selected == f.f(2));
+  REQUIRE(f.key(Key::Up));
+  f.pump();
+  CHECK(f.snap().hud.selected == f.f(1));
+}
+
+TEST_CASE("overlay mode: a cached visible cloud missing on disk leaves the frame", "[overlay][refresh]") {
+  OverlayFixture f;
+  f.openFolder();
+  f.overlay();
+  f.engine->perform(Action::ColorByCloud);
+  f.show(2);
+  f.show(2, false);
+  std::filesystem::remove(f.file("f2.pcd"));
+  f.show(2);
+  CHECK(f.row(2)->state == RowState::Failed);
+  CHECK(f.row(2)->error == FileError::NotFound);
+  CHECK(f.snap().legend.clouds.at(1).error == FileError::NotFound);
+  CHECK(f.drawn() == f.ids({1}));
+  CHECK(f.snap().hud.selected == f.f(1));
+  f.write(2, 1600);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.drawn() == f.ids({1, 2}));
+  CHECK(f.row(2)->pointCount == 1600);
+  CHECK(f.snap().legend.clouds.at(1).error == FileError::None);
+}
+
+TEST_CASE("overlay mode: finishing a partial ASCII file retries a failed visible decode", "[overlay][refresh]") {
+  OverlayFixture f;
+  std::ofstream(f.file("f6.pcd")) << "VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\n"
+                                  << "WIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n1 2 3\n4.5000 5.6 ";
+  f.openFolder();
+  f.overlay();
+  f.show(6);
+  REQUIRE(f.impl().workspace().find(f.f(6))->loadFailed);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.row(6)->state == RowState::Failed);
+  std::ofstream(f.file("f6.pcd"), std::ios::app) << "6.7\n";
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.row(6)->state == RowState::Ready);
+  CHECK(f.drawn() == f.ids({1, 6}));
+  CHECK(f.snap().perf.visibleLoadedPoints == 1002);
+  CHECK(f.snap().hud.selected == f.f(1));
 }
 
 TEST_CASE("overlay mode: Reload Folder drops removed visible clouds and reloads changed ones",

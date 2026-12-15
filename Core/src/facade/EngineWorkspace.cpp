@@ -75,6 +75,7 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
   }
   const fs::path folder = path.parent_path();
   beginWorkspace(WorkspaceKind::SingleFile, folder.empty() ? fs::path(".") : folder);
+  singleFileName_ = listed.relativePath;
   const std::vector<FileId> ids = workspace_.addListed({listed});
   if (!ids.empty()) navigate(ids.front(), SwitchCamera::Policy);
   markUiChanged();
@@ -111,6 +112,8 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   carry_.reset();
 
   workspace_.reset(kind, root);
+  singleFileName_.clear();
+  pendingStats_.clear();
   walking_ = false;
   autoSelectAfterWalk_ = false;
   refreshListing_.clear();
@@ -157,6 +160,16 @@ void Engine::Impl::startWalk(bool refresh) {
   markUiChanged();
 }
 
+void Engine::Impl::schedulePendingHeaders() {
+  // A refresh cancels the previous walk's header batches, including those
+  // for entries whose size and modification time have not changed.
+  std::vector<FileId> pending;
+  for (const auto& entry : workspace_.files()) {
+    if (entry.meta == workspace::MetaState::Pending) pending.push_back(entry.id);
+  }
+  scheduleHeaderReads(pending);
+}
+
 void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
   for (size_t begin = 0; begin < ids.size(); begin += kHeaderBatch) {
     std::vector<std::pair<FileId, fs::path>> batch;
@@ -166,9 +179,10 @@ void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
     if (batch.empty()) continue;
     const uint64_t epoch = workspaceEpoch_;
     const std::shared_ptr<std::atomic<bool>> cancel = scanCancel_;
-    const bool submitted = io_->submit([this, epoch, cancel, batch = std::move(batch)] {
+    const bool submitted = io_->submit([this, epoch, scanId = scanId_, cancel, batch = std::move(batch)] {
       HeadersRead ev;
       ev.epoch = epoch;
+      ev.scanId = scanId;
       for (const auto& [id, path] : batch) {
         if (cancel && cancel->load(std::memory_order_relaxed)) break;
         ev.results.push_back(workspace::readHeaderFor(id, path));
@@ -192,15 +206,16 @@ void Engine::Impl::handleEvent(ScanListed& e) {
     if (e.complete) {
       applyRefresh(listing);
     } else {
-      scheduleHeaderReads(workspace_.addListed(listing));  // partial walk: add, never remove
+      workspace_.addListed(listing);  // partial walk: add, never remove
+      schedulePendingHeaders();
     }
-    markUiChanged();
-    return;
+  } else {
+    const std::vector<FileId> added = workspace_.addListed(e.files);
+    scheduleHeaderReads(added);
   }
 
-  const std::vector<FileId> added = workspace_.addListed(e.files);
+  // A refresh can supersede the initial listing, including a Browse Enclosing Folder.
   if (carry_) adoptCarry();
-  scheduleHeaderReads(added);
   if (e.done) {
     walking_ = false;
     finishCarry();
@@ -215,10 +230,15 @@ void Engine::Impl::handleEvent(ScanListed& e) {
 void Engine::Impl::handleEvent(HeadersRead& e) {
   if (e.epoch != workspaceEpoch_) return;
   if (pendingHeaderReads_ > 0) --pendingHeaderReads_;
+  if (e.scanId != scanId_) {
+    markUiChanged();
+    return;
+  }
   for (workspace::HeaderReadResult& r : e.results) {
     workspace::FileEntry* entry = workspace_.find(r.id);
-    if (entry == nullptr) continue;
+    if (entry == nullptr || entry->meta != workspace::MetaState::Pending) continue;
     entry->metaRevision = r.revision;
+    if (entry->loadFailed && r.revision != entry->loadFailedRevision) entry->loadFailed = false;
     if (r.error.ok()) {
       entry->meta = workspace::MetaState::Ready;
       entry->header = std::move(r.header);
@@ -242,7 +262,7 @@ void Engine::Impl::reloadFolder() {
       startWalk(true);
       break;
     case WorkspaceKind::SingleFile:
-      if (!workspace_.files().empty()) startStatCheck(workspace_.files().front().id, true);
+      startStatCheck(workspace_.idForRelativePath(singleFileName_), true);
       break;
     case WorkspaceKind::None:
       break;
@@ -257,6 +277,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
   // Removed and changed files: their cached clouds and loads are out of date.
   for (const std::vector<FileId>* ids : {&r.removed, &r.changed}) {
     for (FileId id : *ids) {
+      pendingStats_.erase(id);
       evictCached(id);
       releaseOverlayCloud(id, false);  // a changed visible cloud loads again
       if (LoadJob* job = liveJobFor(id); job != nullptr && id != requested_) cancelJob(*job);
@@ -265,6 +286,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
   // Removed visible clouds leave the visible set (SPEC 8.3).
   for (FileId id : r.removed) {
     visible_.erase(id);
+    overlayVisible_.erase(id);
     retryVisible_.erase(id);
   }
   sweepJobs();
@@ -290,16 +312,14 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
     displayed_.reset();
   }
 
-  // New and changed files: read their headers (again).
-  std::vector<FileId> reread = r.added;
+  // New, changed and interrupted entries all need headers.
   for (FileId id : r.changed) {
     if (workspace::FileEntry* e = workspace_.find(id)) {
       e->meta = workspace::MetaState::Pending;
       e->header.reset();
-      reread.push_back(id);
     }
   }
-  scheduleHeaderReads(reread);
+  schedulePendingHeaders();
 
   // The file on screen changed on disk: reload it. A file that failed is
   // retried if it changed.
@@ -324,11 +344,10 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
 }
 
 void Engine::Impl::browseEnclosingFolder() {
-  if (workspace_.kind() != WorkspaceKind::SingleFile || workspace_.files().empty()) return;
-  const workspace::FileEntry& entry = workspace_.files().front();
+  if (workspace_.kind() != WorkspaceKind::SingleFile) return;
   Carry carry;
-  carry.relativePath = entry.name;
-  if (displayed_ && displayed_->file == entry.id) {
+  carry.relativePath = singleFileName_;
+  if (displayed_ && displayed_->file == workspace_.idForRelativePath(singleFileName_)) {
     carry.cloud = std::move(displayed_);
     displayed_.reset();
   }

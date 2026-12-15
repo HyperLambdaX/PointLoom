@@ -8,7 +8,6 @@ struct SidebarView: View {
     let model: EngineModel
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
-    @State private var query = ""
     @FocusState private var listFocused: Bool
     /// A row the core refused to make active (overlay mode: the cloud does not
     /// fit, SPEC 8.8), read as the selection for one update. The List keeps
@@ -18,19 +17,30 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SearchField(text: $query, focus: searchFocus,
+            SearchField(text: Binding(get: { model.searchText }, set: model.setQuery), focus: searchFocus,
                         onMoveToList: { listFocused = true },
                         onCancel: {
-                            query = ""
+                            model.setQuery("")
                             listFocused = true
                         })
-                .onChange(of: query) { _, text in model.setQuery(text) }
                 .padding(.horizontal, 10)
             Text(countText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .padding(.horizontal, 12)
+            if let name = model.listState.filteredSelection {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Selection outside search: \(name)")
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .help(name)
+                    Button("Clear Search") { model.setQuery("") }
+                        .buttonStyle(.link)
+                }
+                .font(.caption)
+                .padding(.horizontal, 12)
+            }
             ScrollViewReader { proxy in
                 // One view type per row with the rows' ids as selection
                 // values: SwiftUI diffs the list on every update (a selection
@@ -66,6 +76,11 @@ struct SidebarView: View {
                 .onChange(of: model.selectedFile) { _, id in
                     if id != 0 { proxy.scrollTo(id) }
                 }
+                .onChange(of: model.listState.filteredSelection) { previous, current in
+                    if previous != nil && current == nil && model.selectedFile != 0 {
+                        proxy.scrollTo(model.selectedFile)
+                    }
+                }
                 .onChange(of: refusedRow) { _, id in
                     if id != nil { refusedRow = nil }
                 }
@@ -75,8 +90,8 @@ struct SidebarView: View {
                     if id != 0 { DispatchQueue.main.async { proxy.scrollTo(id) } }
                 }
                 .overlay {
-                    if model.rows.isEmpty && !query.isEmpty {
-                        Text("No files match “\(query)”")
+                    if model.rows.isEmpty && !model.searchText.isEmpty {
+                        Text("No files match “\(model.searchText)”")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -112,7 +127,7 @@ struct SidebarView: View {
         let total = Int(s.totalFiles)
         let files = total == 1 ? "file" : "files"
         if s.scanning { return "Scanning… \(total.formatted()) \(files)" }
-        if query.isEmpty { return "\(total.formatted()) \(files)" }
+        if model.searchText.isEmpty { return "\(total.formatted()) \(files)" }
         return "\(Int(s.matchingFiles).formatted()) of \(total.formatted()) \(files)"
     }
 }
