@@ -200,6 +200,8 @@ final class LasUiTests: XCTestCase {
         XCTAssertEqual(Formatting.extent(e, horizontal: unspecified, vertical: unspecified), "412 × 86 × 52 m")
         XCTAssertEqual(Formatting.extent(e, horizontal: feet, vertical: feet), "412 × 86 × 52 ft")
         XCTAssertEqual(Formatting.extent(e, horizontal: feet, vertical: metres), "412 ft × 86 ft × 52 m")
+        e.x = 1e20
+        XCTAssertTrue(Formatting.extent(e, horizontal: feet, vertical: feet).hasSuffix(" × 86 × 52 ft"))
         var p = pointloom.Vec3d()
         p.x = 500123.25
         p.y = 3500456.5
