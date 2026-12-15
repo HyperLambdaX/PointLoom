@@ -333,6 +333,8 @@ TEST_CASE("LAS in the HUD, legend and Inspector: units, coordinate system, heade
   CHECK(in.warnings.empty());
   CHECK(in.loaded);
   CHECK(in.withheldPointCount == 40);
+  CHECK(in.displayQuantizationHorizontalMetres ==
+        Catch::Approx(in.displayQuantizationHorizontal * 0.304800609601219).epsilon(1e-9));
   bool bitField = false;
   for (const InspectorField& field : in.fields) bitField = bitField || field.bits > 0;
   CHECK(bitField);
@@ -355,6 +357,9 @@ TEST_CASE("LAS in the HUD, legend and Inspector: units, coordinate system, heade
   CHECK(g.maxLocalVertical >= 0.02);
   CHECK(g.displayQuantizationHorizontal == float32Spacing(g.maxLocalHorizontal));
   CHECK(g.displayQuantizationVertical == float32Spacing(g.maxLocalVertical));
+  // The x / y spacing in metres on the equatorial arc, for the Inspector's "(≈ …)".
+  CHECK(g.displayQuantizationHorizontalMetres ==
+        Catch::Approx(g.displayQuantizationHorizontal * 111319.49).epsilon(1e-6));
   CHECK_FALSE(g.largeLocalMagnitude);
 
   // PCD: no units, no coordinate system, PCD header facts.

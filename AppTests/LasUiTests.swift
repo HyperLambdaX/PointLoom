@@ -155,7 +155,9 @@ final class LasUiTests: XCTestCase {
         XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude XY", "Max Local Magnitude Z"])
         XCTAssertTrue(info.localMagnitudes[0].1.hasSuffix("°"))
         XCTAssertEqual(info.localMagnitudes[1].1, "1.08 m")
-        XCTAssertTrue(info.coordinateNote.contains("° in XY, "))
+        // The angular x / y spacing also in metres from the core, marked approximate.
+        XCTAssertTrue(info.coordinateNote.contains("° (≈ "))
+        XCTAssertTrue(info.coordinateNote.contains(" µm) in XY, "))
         XCTAssertTrue(info.coordinateNote.hasSuffix(" µm in Z."))
     }
 
@@ -170,10 +172,29 @@ final class LasUiTests: XCTestCase {
         s.inspector.maxLocalVertical = 31.761
         s.inspector.displayQuantizationHorizontal = 0x1p-32  // float32 spacing at 0.0029
         s.inspector.displayQuantizationVertical = 0x1p-19    // at 31.761
+        s.inspector.displayQuantizationHorizontalMetres = 0x1p-32 * 111_319.49
+        s.inspector.crs.geographic = true
         var info = InspectorView.Info(s)
         XCTAssertEqual(info.localMagnitudes.map(\.0), ["Max Local Magnitude XY", "Max Local Magnitude Z"])
         XCTAssertEqual(info.localMagnitudes.map(\.1), ["0.00290°", "31.8 m"])
-        XCTAssertEqual(info.coordinateNote, "Display-reconstructed coordinates; spacing ≈ 0.000000000233° in XY, 1.91 µm in Z.")
+        XCTAssertEqual(info.coordinateNote,
+                       "Display-reconstructed coordinates; spacing ≈ 0.000000000233° (≈ 25.9 µm) in XY, 1.91 µm in Z.")
+
+        // Any angular unit (grads here) gets the metres.
+        s.inspector.horizontalUnit.kind = .Other
+        s.inspector.horizontalUnit.name = std.string("grad")
+        s.inspector.displayQuantizationHorizontalMetres = 0x1p-32 * 111_319.49 * 0.9
+        info = InspectorView.Info(s)
+        XCTAssertEqual(info.coordinateNote,
+                       "Display-reconstructed coordinates; spacing ≈ 0.000000000233 grad (≈ 23.3 µm) in XY, 1.91 µm in Z.")
+
+        // Linear units stay as they are: feet need no "≈ metres".
+        s.inspector.crs.geographic = false
+        s.inspector.horizontalUnit.kind = .Foot
+        s.inspector.displayQuantizationHorizontal = 0x1p-14
+        s.inspector.displayQuantizationHorizontalMetres = 0x1p-14 * 0.3048
+        info = InspectorView.Info(s)
+        XCTAssertEqual(info.coordinateNote, "Display-reconstructed coordinates; spacing ≈ 0.0000610 ft in XY, 1.91 µm in Z.")
 
         // Same units (metres assumed for unspecified): one row, the larger value.
         s.inspector.horizontalUnit.kind = .Unspecified
