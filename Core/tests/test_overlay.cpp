@@ -212,6 +212,16 @@ TEST_CASE("overlay mode: hiding the active cloud passes it to the nearest visibl
   CHECK(s.hud.status == LoadStatus::NoVisibleClouds);
   CHECK(f.drawn().empty());
   CHECK(f.frame().clouds.empty());
+  // Keep navigation disabled, but don't let the list select a hidden row.
+  CHECK_FALSE(s.canNavigate);
+  for (Key key : {Key::Up, Key::Down}) {
+    CHECK(f.key(key, true, 0, Focus::List));
+    CHECK(f.key(key, false, 0, Focus::List));
+    CHECK(f.key(key, true, static_cast<uint32_t>(Modifier::Primary), Focus::List));
+    CHECK_FALSE(f.key(key, true, 0, Focus::TextField));
+  }
+  CHECK(f.snap().hud.selected == 0);
+  CHECK(f.visible().empty());
   // The first toggle turned on with nothing visible makes that cloud active.
   f.show(4);
   s = f.snap();
