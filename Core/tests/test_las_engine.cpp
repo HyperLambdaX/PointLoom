@@ -161,14 +161,14 @@ TEST_CASE("Replacing an active LAS with LAZ drops stale points and recovers on r
   f.select("b_feet.las");
   REQUIRE(f.snap().hud.loadedPointCount == 400);
 
-  uint64_t otherPoints = 0;
-  SECTION("single") {}
-  SECTION("overlay keeps the PCD visible") {
+  const bool overlay = GENERATE(false, true);
+  const uint64_t otherPoints = overlay ? 64 : 0;
+  if (overlay) {
     f.engine->perform(Action::ToggleOverlayMode);
     f.engine->setVisible(f.idOf("a_scan.pcd"), true);
     f.pump();
-    otherPoints = 64;
   }
+  REQUIRE(f.snap().perf.visibleLoadedPoints == 400 + otherPoints);
   fs::copy_file(f.file("c_tile.laz"), f.file("b_feet.las"), fs::copy_options::overwrite_existing);
   f.engine->perform(Action::ReloadFolder);
   f.pump();
