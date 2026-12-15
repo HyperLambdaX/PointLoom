@@ -25,7 +25,14 @@ bool Engine::Impl::handleKey(const KeyEvent& event, Focus focus) {
   context.focus = focus;
   context.pickingPivot = pickingPivot_;
   const std::optional<Action> action = input::mapKey(event.key, event.modifiers, context);
-  if (!action || !canPerform(*action)) return false;
+  if (!action) return false;
+  if (!canPerform(*action)) {
+    // With all clouds hidden, native list navigation would select a row
+    // and turn its visibility back on through the selection binding.
+    return focus == Focus::List && overlay() &&
+           (*action == Action::Next || *action == Action::Previous ||
+            *action == Action::NextKeepView || *action == Action::PreviousKeepView);
+  }
   if (event.down && (!event.repeat || input::repeatsWhileHeld(*action))) perform(*action);
   return true;  // key-up of a handled key is swallowed too
 }
