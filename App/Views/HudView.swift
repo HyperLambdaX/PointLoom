@@ -222,7 +222,8 @@ enum Formatting {
                 parts.append("\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())")
             }
             parts.append("\(hud.loadedPointCount.formatted(.number)) pts")
-            parts.append(extent(hud.extent, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit))
+            parts.append(extent(hud.extent, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit,
+                                geographic: hud.geographic))
             lines.append(parts.joined(separator: " · "))
         }
         let selectedName = String(hud.selectedName)
@@ -331,23 +332,26 @@ enum Formatting {
         return "Geographic coordinates (\(unit)) · not reprojected"
     }
 
-    /// A value with its unit: degrees with significant digits ("0.0081°"),
-    /// linear units rounded to `fraction` digits ("412 m").
-    static func measure(_ value: Double, _ unit: pointloom.AxisUnitInfo, fraction: Int = 0) -> String {
-        if unit.kind == .Degree { return "\(value.formatted(.number.precision(.significantDigits(1...4))))°" }
-        return "\(value.formatted(.number.precision(.fractionLength(fraction)))) \(unitSymbol(unit))"
+    /// Preserve small angular ranges in every geographic unit, including grads.
+    static func measure(_ value: Double, _ unit: pointloom.AxisUnitInfo, angular: Bool = false) -> String {
+        let number = angular || unit.kind == .Degree
+            ? value.formatted(.number.precision(.significantDigits(1...4)))
+            : value.formatted(.number.precision(.fractionLength(0)))
+        return unit.kind == .Degree ? "\(number)°" : "\(number) \(unitSymbol(unit))"
     }
 
     /// The HUD's size line, in the active cloud's units: "412 × 86 × 52 m",
     /// or per axis when x / y and z differ ("412 ft × 86 ft × 52 m").
-    static func extent(_ e: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo, vertical: pointloom.AxisUnitInfo) -> String {
+    static func extent(_ e: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo, vertical: pointloom.AxisUnitInfo,
+                       geographic: Bool = false) -> String {
         let h = unitSymbol(horizontal)
-        if h == unitSymbol(vertical) && horizontal.kind != .Degree {
+        if h == unitSymbol(vertical) && !geographic && horizontal.kind != .Degree {
             let size = [e.x, e.y, e.z].map { $0.rounded().formatted(.number.precision(.fractionLength(0))) }
                 .joined(separator: " × ")
             return "\(size) \(h)"
         }
-        return [measure(e.x, horizontal), measure(e.y, horizontal), measure(e.z, vertical)].joined(separator: " × ")
+        return [measure(e.x, horizontal, angular: geographic), measure(e.y, horizontal, angular: geographic),
+                measure(e.z, vertical)].joined(separator: " × ")
     }
 
     /// Display-reconstructed coordinates, millimetre resolution (degrees to
