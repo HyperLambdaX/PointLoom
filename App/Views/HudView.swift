@@ -339,7 +339,8 @@ enum Formatting {
     static func extent(_ e: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo, vertical: pointloom.AxisUnitInfo) -> String {
         let h = unitSymbol(horizontal)
         if h == unitSymbol(vertical) && horizontal.kind != .Degree {
-            let size = [e.x, e.y, e.z].map { Int($0.rounded()).formatted(.number) }.joined(separator: " × ")
+            let size = [e.x, e.y, e.z].map { $0.rounded().formatted(.number.precision(.fractionLength(0))) }
+                .joined(separator: " × ")
             return "\(size) \(h)"
         }
         return [measure(e.x, horizontal), measure(e.y, horizontal), measure(e.z, vertical)].joined(separator: " × ")
