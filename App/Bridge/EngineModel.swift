@@ -271,6 +271,17 @@ final class EngineModel {
         engine?.frameStats() ?? pointloom.mac.FrameStats()
     }
 
+    /// What the GPU is doing right now, read from the engine rather than the
+    /// last published snapshot (frames are drawn without an engine call):
+    /// the points of the last frame drawn, the frames not completed yet, and
+    /// whether a decode is running (the fixed-interval measurement).
+    func gpuProbe() -> (lastFramePoints: UInt64, loadedPoints: UInt64, framesInFlight: Int, decoding: Bool) {
+        guard let engine else { return (0, 0, 0, false) }
+        let perf = engine.snapshot().perf
+        return (perf.lastFramePoints, perf.visibleLoadedPoints, Int(engine.framesInFlight()),
+                perf.memoryReservedBytes > 0)
+    }
+
     // MARK: - Viewport and input
 
     func setViewport(widthPx: UInt32, heightPx: UInt32, backingScale: Float) {
