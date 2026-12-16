@@ -183,6 +183,161 @@ final class DebugBench {
             """
     }
 
+    // MARK: - Fixed-interval switching
+
+    struct CadenceSwitch {
+        enum Kind: String { case warmUp = "warm-up", valid, miss, offScreen = "not-on-screen", noSample = "no-sample" }
+        var kind: Kind
+        var intervalMs: Double
+        var lastFramePoints: UInt64
+        var fullFrame: Bool    // the last frame drew every loaded point (the full redraw, SPEC 8.6)
+        var framesInFlight: Int
+        var decoding: Bool
+        var immediate: Bool    // drawn before the call returned (ADR-023)
+        var latencyMs: Double  // switch to first frame on screen; -1 without a sample
+    }
+
+    /// Switches back and forth between the first two files, both ready (every
+    /// switch should hit the cache), each switch `intervalMs` after the
+    /// previous one with a strict timer, until `wanted` switches were valid
+    /// (cache hit, frame on screen). Right before each switch it reads what
+    /// is still on the GPU: the points of the last frame drawn (the full
+    /// redraw 150 ms after a switch, SPEC 8.6, or a budget frame) and the
+    /// frames not completed yet. Warm-up switches, misses, frames not on
+    /// screen and switches without a sample are counted apart, not dropped:
+    /// every switch is a CSV row (docs/perf.md, scripts/measure_cadence.sh).
+    /// `window` resizes the window's content first (points).
+    func measureCadence(intervalMs: Int, wanted: Int = 100, warmUp: Int = 4, maxSwitches: Int = 300,
+                        window: CGSize? = nil) async -> String {
+        guard begin() else { return "A measurement is already running." }
+        defer { end() }
+        guard model.rows.count >= 2 else { return "Open a folder with at least two point cloud files first." }
+        if let window, let w = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) {
+            w.setContentSize(window)
+            try? await Task.sleep(for: .milliseconds(500))  // layout, then the viewport's new size
+        }
+        if model.snapshot.inspectorVisible { model.perform(.ToggleInspector) }
+        if model.snapshot.perfVisible { model.perform(.TogglePerf) }
+        model.setCacheEnabled(true)
+        model.setPointSize(2)
+        model.perform(.ColorRgb)
+        select(row: 0)
+        guard await waitUntil(timeout: 30, {
+            self.model.rows.count >= 2
+                && self.model.rows.prefix(2).allSatisfy { self.model.coreRowState($0.id) == .Ready }
+        }) else { return "The first two files did not get ready." }
+        let view = model.viewport as? PointloomMetalView
+        var switches: [CadenceSwitch] = []
+        var previous = 0.0
+        var valid = 0
+        let warmUp = max(1, warmUp)
+        for i in 0..<(warmUp + maxSwitches) {
+            if valid >= wanted { break }
+            if i == warmUp - 1 {
+                // Prefetching settles before the measured switches (no decode
+                // competing with them); the warm-up also filled the cache.
+                // The last warm-up switch starts the measured cadence.
+                _ = await waitUntil(timeout: 20) { !self.model.gpuProbe().decoding }
+                try? await Task.sleep(for: .milliseconds(400))
+                previous = 0
+            }
+            if previous > 0 {
+                let remaining = previous + Double(intervalMs) / 1000 - ProcessInfo.processInfo.systemUptime
+                if remaining > 0 {
+                    await withCheckedContinuation { (resume: CheckedContinuation<Void, Never>) in
+                        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+                        timer.setEventHandler {
+                            timer.cancel()
+                            resume.resume()
+                        }
+                        timer.schedule(deadline: .now() + remaining, leeway: .nanoseconds(0))
+                        timer.resume()
+                    }
+                }
+            }
+            let samples = model.snapshot.perf.switchSamples
+            let probe = model.gpuProbe()
+            let immediateBefore = view?.immediateFrames ?? 0
+            let now = ProcessInfo.processInfo.systemUptime
+            let gap = previous > 0 ? (now - previous) * 1000 : 0
+            previous = now
+            model.perform(i % 2 == 0 ? .Next : .Previous)
+            let immediate = (view?.immediateFrames ?? 0) > immediateBefore
+            let arrived = await waitUntil(timeout: 2) { self.model.snapshot.perf.switchSamples != samples }
+            let perf = model.snapshot.perf
+            let kind: CadenceSwitch.Kind = i < warmUp ? .warmUp
+                : !arrived ? .noSample
+                : !perf.lastSwitchFromCache ? .miss
+                : !perf.lastSwitchOnScreen ? .offScreen : .valid
+            if kind == .valid { valid += 1 }
+            switches.append(CadenceSwitch(
+                kind: kind, intervalMs: gap, lastFramePoints: probe.lastFramePoints,
+                fullFrame: probe.loadedPoints > 0 && probe.lastFramePoints >= probe.loadedPoints,
+                framesInFlight: probe.framesInFlight, decoding: probe.decoding, immediate: immediate,
+                latencyMs: arrived ? perf.lastSwitchToFrameMs : -1))
+        }
+        return cadenceReport(intervalMs: intervalMs, wanted: wanted, switches: switches)
+    }
+
+    private func cadenceReport(intervalMs: Int, wanted: Int, switches: [CadenceSwitch]) -> String {
+        let measured = switches.filter { $0.kind == .valid }
+        let latencies = measured.map(\.latencyMs)
+        func count(_ kind: CadenceSwitch.Kind) -> Int { switches.filter { $0.kind == kind }.count }
+        let slow = measured.filter { $0.latencyMs >= 50 }
+        let slowBusy = slow.filter { $0.framesInFlight > 0 }.count
+        let f1 = { (v: Double) in v.formatted(.number.precision(.fractionLength(1)).grouping(.never)) }
+        var lines: [String] = []
+        let gap = measured.count < wanted ? " (\(wanted - measured.count) short of \(wanted))" : ""
+        lines.append("Fixed-interval switching, \(intervalMs) ms: \(measured.count) valid switches\(gap)")
+        if let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+           let content = window.contentView {
+            let scale = window.backingScaleFactor
+            let px = (model.viewport as? PointloomMetalView)?.drawableSize ?? .zero
+            let hz = window.screen?.maximumFramesPerSecond ?? 0
+            lines.append("""
+                Conditions: window content \(Int(content.bounds.width)) × \(Int(content.bounds.height)) pt at \
+                \(scale.formatted())×, viewport \(Int(px.width)) × \(Int(px.height)) px, screen up to \(hz) Hz, \
+                point size \(model.snapshot.pointSizePt.formatted()) pt, colour \(Self.colorName(model.snapshot.colorMode)), \
+                \(model.snapshot.perf.visibleLoadedPoints.formatted(.number)) points per cloud
+                """)
+        }
+        lines.append("""
+            Left out: \(count(.warmUp)) warm-up, \(count(.miss)) cache misses, \(count(.offScreen)) not on screen, \
+            \(count(.noSample)) without a sample
+            """)
+        lines.append("Actual interval: \(Self.percentiles(measured.map(\.intervalMs)))")
+        lines.append("First frame (cache hits on screen): \(Self.percentiles(latencies)); ≥ 50 ms: \(slow.count), "
+                     + "\(slowBusy) of them with GPU frames in flight")
+        lines.append("By the frame before the switch:")
+        for full in [true, false] {
+            for busy in [true, false] {
+                let group = measured.filter { $0.fullFrame == full && ($0.framesInFlight > 0) == busy }
+                guard !group.isEmpty else { continue }
+                let points = group[0].lastFramePoints.formatted(.number)
+                lines.append("  \(full ? "full" : "budget") frame (\(points) points), GPU \(busy ? "busy" : "idle"): "
+                             + "\(Self.percentiles(group.map(\.latencyMs))); ≥ 50 ms: "
+                             + "\(group.filter { $0.latencyMs >= 50 }.count)")
+            }
+        }
+        let sorted = latencies.sorted(), intervals = measured.map(\.intervalMs).sorted()
+        func at(_ values: [Double], _ p: Double) -> String {
+            values.isEmpty ? "" : f1(values[Int((p * Double(values.count - 1)).rounded())])
+        }
+        // One machine-readable line for scripts/measure_cadence.sh.
+        lines.append("summary,interval_ms=\(intervalMs),valid=\(measured.count),wanted=\(wanted),"
+                     + "warm_up=\(count(.warmUp)),miss=\(count(.miss)),not_on_screen=\(count(.offScreen)),"
+                     + "no_sample=\(count(.noSample)),p50=\(at(sorted, 0.5)),p95=\(at(sorted, 0.95)),"
+                     + "max=\(sorted.last.map(f1) ?? ""),over_50=\(slow.count),over_50_in_flight=\(slowBusy),"
+                     + "interval_p50=\(at(intervals, 0.5)),interval_p95=\(at(intervals, 0.95))")
+        lines.append("n,kind,target_ms,interval_ms,last_frame_points,full_frame,frames_in_flight,decoding,immediate,latency_ms")
+        for (n, s) in switches.enumerated() {
+            lines.append("\(n),\(s.kind.rawValue),\(intervalMs),\(s.intervalMs > 0 ? f1(s.intervalMs) : ""),"
+                         + "\(s.lastFramePoints),\(s.fullFrame),\(s.framesInFlight),\(s.decoding),\(s.immediate),"
+                         + "\(s.latencyMs >= 0 ? f1(s.latencyMs) : "")")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - Rotation
 
     /// Holds → for `seconds` and reads the frame rate of the last second
@@ -372,6 +527,17 @@ final class DebugBench {
             try? await Task.sleep(for: .milliseconds(10))
         }
         return true
+    }
+
+    nonisolated static func colorName(_ mode: pointloom.ColorMode) -> String {
+        switch mode {
+        case .Height: return "Height"
+        case .Intensity: return "Intensity"
+        case .Rgb: return "RGB"
+        case .Label: return "Label"
+        case .ByCloud: return "By Cloud"
+        default: return "other"
+        }
     }
 
     nonisolated static func percentiles(_ values: [Double]) -> String {
