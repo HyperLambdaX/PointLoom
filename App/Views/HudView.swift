@@ -359,12 +359,13 @@ enum Formatting {
     /// digit). Metres are not labelled; other units are.
     static func coordinates(_ p: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo = .init(),
                             vertical: pointloom.AxisUnitInfo = .init()) -> String {
-        let z = String(format: "%.3f", p.z)
+        let z = String(format: "%.3f", unsignedZero(p.z, digits: 3))
         if horizontal.kind == .Degree {
             let zUnit = unitSymbol(vertical)
-            return String(format: "%.7f°, %.7f°, ", p.x, p.y) + "\(z) \(zUnit)"
+            return String(format: "%.7f°, %.7f°, ", unsignedZero(p.x, digits: 7), unsignedZero(p.y, digits: 7))
+                + "\(z) \(zUnit)"
         }
-        let xy = String(format: "%.3f, %.3f", p.x, p.y)
+        let xy = String(format: "%.3f, %.3f", unsignedZero(p.x, digits: 3), unsignedZero(p.y, digits: 3))
         let h = unitSymbol(horizontal), v = unitSymbol(vertical)
         if h == "m" && v == "m" { return "\(xy), \(z)" }
         if h == v { return "\(xy), \(z) \(h)" }
@@ -374,8 +375,19 @@ enum Formatting {
     /// Ends of the colour bar: heights in the active cloud's vertical unit,
     /// raw values for Intensity.
     static func legendValue(_ value: Double, mode: pointloom.ColorMode, heightUnit: String = "m") -> String {
-        if mode == .Height { return "\(value.formatted(.number.precision(.fractionLength(1)))) \(heightUnit)" }
-        return value.formatted(.number.precision(.fractionLength(0...2)))
+        if mode == .Height {
+            return "\(unsignedZero(value, digits: 1).formatted(.number.precision(.fractionLength(1)))) \(heightUnit)"
+        }
+        return unsignedZero(value, digits: 2).formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    /// Zero for a value that shows as zero with `digits` decimals, so a range
+    /// that starts a float rounding below 0 reads "0.0 m", not "-0.0 m";
+    /// negatives that remain visible keep their sign. Rounds like the
+    /// formatters (to nearest, ties to even).
+    static func unsignedZero(_ value: Double, digits: Int) -> Double {
+        let scale = pow(10, Double(digits))
+        return (value * scale).rounded(.toNearestOrEven) == 0 ? 0 : value
     }
 
     /// ASPRS standard class names (LAS 1.4 R15).

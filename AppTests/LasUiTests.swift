@@ -245,4 +245,37 @@ final class LasUiTests: XCTestCase {
         XCTAssertEqual(Formatting.legendValue(52.26, mode: .Height, heightUnit: "ft"), "52.3 ft")
         XCTAssertEqual(Formatting.legendValue(52.25, mode: .Intensity, heightUnit: "ft"), "52.25")
     }
+
+    /// The maintainer's D2 check showed "-0.0 m" and "-0.0 ft" at the bottom of
+    /// the Height legend: the metres layer (z 0 / 9.144 / 18.288 m, origin z
+    /// 9.144) has a robust minimum of 9.144 + Float(-9.144), a float rounding
+    /// below 0, and the feet layer shares that range converted to feet.
+    func testValuesThatRoundToZeroHaveNoSign() {
+        let low = 9.144 + Double(Float(-9.144))
+        XCTAssertLessThan(low, 0)
+        XCTAssertEqual(Formatting.legendValue(low, mode: .Height, heightUnit: "m"), "0.0 m")
+        XCTAssertEqual(Formatting.legendValue(low / 0.3048, mode: .Height, heightUnit: "ft"), "0.0 ft")
+        XCTAssertEqual(Formatting.legendValue(-0.04, mode: .Height, heightUnit: "m"), "0.0 m")
+        // The D2 upper ends, and heights below 0 that show stay negative.
+        XCTAssertEqual(Formatting.legendValue(18.288, mode: .Height, heightUnit: "m"), "18.3 m")
+        XCTAssertEqual(Formatting.legendValue(60, mode: .Height, heightUnit: "ft"), "60.0 ft")
+        XCTAssertEqual(Formatting.legendValue(-0.06, mode: .Height, heightUnit: "m"), "-0.1 m")
+        XCTAssertEqual(Formatting.legendValue(-12.34, mode: .Height, heightUnit: "ft"), "-12.3 ft")
+        XCTAssertEqual(Formatting.legendValue(-0.001, mode: .Intensity), "0")
+        XCTAssertEqual(Formatting.legendValue(-0.25, mode: .Intensity), "-0.25")
+
+        // Coordinates at their own precision (mm; 1e-7 for degrees).
+        var p = pointloom.Vec3d()
+        p.x = -85
+        p.y = -0.0000004
+        p.z = low
+        XCTAssertEqual(Formatting.coordinates(p), "-85.000, 0.000, 0.000")
+        p.z = -0.0006
+        XCTAssertEqual(Formatting.coordinates(p), "-85.000, 0.000, -0.001")
+        var degrees = pointloom.AxisUnitInfo()
+        degrees.kind = .Degree
+        p.x = -0.00000004
+        p.y = -0.0000001
+        XCTAssertEqual(Formatting.coordinates(p, horizontal: degrees), "0.0000000°, -0.0000001°, -0.001 m")
+    }
 }
