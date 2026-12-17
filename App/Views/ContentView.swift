@@ -8,10 +8,13 @@ struct ContentView: View {
     let searchFocus: SearchFocus
     @State private var dropTargeted = false
     @State private var inspectorPage = InspectorPage.info
-    @State private var toolbarLayout = ViewToolbar.Layout.regular
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var windowRight: CGFloat = 0
+    @State private var viewport = CGRect.zero
+    private static let inspectorMinimum: CGFloat = 260
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 260, max: 320)
         } detail: {
@@ -43,6 +46,7 @@ struct ContentView: View {
                     LoadProgressOverlay(model: model)
                 }
                 HudView(model: model)
+                    .environment(\.colorScheme, .dark)
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: 3)
@@ -55,25 +59,31 @@ struct ContentView: View {
             // An overlay, so the panels' text never sizes the window.
             .overlay(alignment: .topLeading) {
                 HudTopRow {
-                    HudInfoPanel(model: model, showingInfo: model.contentState.inspectorVisible && inspectorPage == .info)
+                    HudInfoPanel(model: model, sidebarVisible: columns != .detailOnly)
                     HudToast(model: model).hudTopRowSlot(.toast)
                     if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
                 }
                 .padding(12)
+                .environment(\.colorScheme, .dark)
                 .allowsHitTesting(false)
             }
-            .onGeometryChange(for: ViewToolbar.Layout.self) { proxy in
-                ViewToolbar.Layout(viewportWidth: proxy.size.width)
-            } action: { layout in
-                toolbarLayout = layout
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                viewport = frame
             }
-            .toolbar { ViewToolbar(model: model, layout: toolbarLayout) }
+            .toolbar { ViewToolbar(model: model, layout: .init(viewportWidth: viewport.width)) }
         }
+        // Constrain the sidebar and canvas together. On macOS 26 a minimum
+        // on the detail column counts the inspector width twice.
+        .frame(minWidth: max(0, viewport.minX) + 400)
         .inspector(isPresented: inspectorShown) {
             InspectorColumn(model: model, page: inspectorPage)
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+                .inspectorColumnWidth(min: Self.inspectorMinimum, ideal: 300, max: 420)
                 .toolbar {
-                    if model.contentState.inspectorVisible {
+                    // Change both sets of controls on the same layout pass. The
+                    // visibility binding changes before AppKit moves the divider.
+                    if viewport.width > 0 && windowRight - viewport.maxX >= Self.inspectorMinimum {
                         ToolbarItem(placement: .principal) {
                             Picker("Inspector", selection: $inspectorPage) {
                                 Text("Info").tag(InspectorPage.info)
@@ -94,7 +104,16 @@ struct ContentView: View {
                     }
                 }
         }
+        // AppKit otherwise moves the toggle and installs the inspector items
+        // while the canvas still has its previous toolbar layout.
+        .transaction(value: model.contentState.inspectorVisible) { transaction in
+            transaction.disablesAnimations = true
+            transaction.animation = nil
+        }
         .navigationTitle(windowTitle)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: { right in
+            windowRight = right
+        }
         // A fixed minimum overrides the split view's own minimum. With both
         // panels open, this can center a wider split view and clip both edges.
         .frame(minWidth: model.contentState.inspectorVisible ? nil : 800, minHeight: 500)

@@ -130,7 +130,21 @@ final class OverlayFlowTests: XCTestCase {
                     return bounds.minX >= 0 && bounds.maxX <= window.frame.width
                 }
             }, "Both sides of the split view must fit inside the window at \(width) pt")
+            XCTAssertGreaterThanOrEqual(view.bounds.width, 400, "Canvas width at \(width) pt")
         }
+        XCTAssertEqual(view.bounds.width, 400, accuracy: 1, "Count each panel only once at the minimum")
+        // Opening the inspector in an already narrow window must also leave room.
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(spin(timeout: 3) { window.frame.width - view.convert(view.bounds, to: nil).maxX < 1 })
+        window.setContentSize(NSSize(width: 800, height: 680))
+        XCTAssertTrue(spin(timeout: 3) {
+            abs(window.frame.width - 800) < 1 && abs(view.convert(view.bounds, to: nil).maxX - 800) < 1
+        })
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(spin(timeout: 3) {
+            let frame = view.convert(view.bounds, to: nil)
+            return frame.minX >= 240 && frame.width >= 400 && window.frame.width - frame.maxX >= 260
+        }, "The window should accommodate all three columns when reopening the inspector")
     }
 
     // MARK: - Helpers
