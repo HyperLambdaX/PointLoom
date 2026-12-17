@@ -186,7 +186,10 @@ final class DebugBench {
     // MARK: - Fixed-interval switching
 
     struct CadenceSwitch {
-        enum Kind: String { case warmUp = "warm-up", valid, miss, offScreen = "not-on-screen", noSample = "no-sample" }
+        enum Kind: String {
+            case warmUp = "warm-up", valid, miss, offScreen = "not-on-screen", noSample = "no-sample"
+            case missedDeadline = "missed-deadline"
+        }
         var kind: Kind
         var intervalMs: Double
         var lastFramePoints: UInt64
@@ -241,8 +244,12 @@ final class DebugBench {
                 try? await Task.sleep(for: .milliseconds(400))
                 previous = 0
             }
+            // If the previous presentation took longer than the interval,
+            // this switch starts a new cadence and cannot represent the target gap.
+            var missedDeadline = false
             if previous > 0 {
                 let remaining = previous + Double(intervalMs) / 1000 - ProcessInfo.processInfo.systemUptime
+                missedDeadline = remaining <= 0
                 if remaining > 0 {
                     await withCheckedContinuation { (resume: CheckedContinuation<Void, Never>) in
                         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
@@ -268,7 +275,8 @@ final class DebugBench {
             let kind: CadenceSwitch.Kind = i < warmUp ? .warmUp
                 : !arrived ? .noSample
                 : !perf.lastSwitchFromCache ? .miss
-                : !perf.lastSwitchOnScreen ? .offScreen : .valid
+                : !perf.lastSwitchOnScreen ? .offScreen
+                : missedDeadline ? .missedDeadline : .valid
             if kind == .valid { valid += 1 }
             switches.append(CadenceSwitch(
                 kind: kind, intervalMs: gap, lastFramePoints: probe.lastFramePoints,
@@ -306,7 +314,7 @@ final class DebugBench {
         }
         lines.append("""
             Left out: \(count(.warmUp)) warm-up, \(count(.miss)) cache misses, \(count(.offScreen)) not on screen, \
-            \(count(.noSample)) without a sample
+            \(count(.noSample)) without a sample, \(count(.missedDeadline)) missed deadlines
             """)
         lines.append("Actual interval: \(Self.percentiles(measured.map(\.intervalMs)))")
         lines.append("First frame (cache hits on screen): \(Self.percentiles(latencies)); ≥ 50 ms: \(slow.count), "
@@ -329,7 +337,8 @@ final class DebugBench {
         // One machine-readable line for scripts/measure_cadence.sh.
         lines.append("summary,interval_ms=\(intervalMs),valid=\(measured.count),wanted=\(wanted),"
                      + "warm_up=\(count(.warmUp)),miss=\(count(.miss)),not_on_screen=\(count(.offScreen)),"
-                     + "no_sample=\(count(.noSample)),p50=\(at(sorted, 0.5)),p95=\(at(sorted, 0.95)),"
+                     + "no_sample=\(count(.noSample)),missed_deadline=\(count(.missedDeadline)),"
+                     + "p50=\(at(sorted, 0.5)),p95=\(at(sorted, 0.95)),"
                      + "max=\(sorted.last.map(f1) ?? ""),over_50=\(slow.count),over_50_in_flight=\(slowBusy),"
                      + "interval_p50=\(at(intervals, 0.5)),interval_p95=\(at(intervals, 0.95))")
         lines.append("n,kind,target_ms,interval_ms,last_frame_points,full_frame,frames_in_flight,decoding,immediate,latency_ms")
