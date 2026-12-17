@@ -187,6 +187,7 @@ struct InspectorView: View {
         }
         .frame(minHeight: 28)
         .overlay(alignment: .bottom) { Divider().opacity(0.55) }
+        .accessibilityElement(children: .combine)
     }
 
     /// Swift values taken from the snapshot (views keep no C++ structs).
