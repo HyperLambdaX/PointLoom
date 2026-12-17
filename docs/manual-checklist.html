@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PointLoom 手动验证与待决定清单</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1f24; --muted: #646a73; --line: #d9dce1; --bg: #f6f7f9; --card: #fff;
+          --todo: #b26a00; --fixed: #0a6cce; --done: #1f8a3b; --decide: #b0256f; --blocked: #6b6f78; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e8eb; --muted: #9aa1ab; --line: #343842; --bg: #15171b; --card: #1d2026;
+            --todo: #f0a53a; --fixed: #5aa8ff; --done: #4cc46b; --decide: #f06bb0; --blocked: #8d929b; }
+  }
+  body { font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: var(--fg);
+         background: var(--bg); margin: 0; padding: 24px; }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  p.note { color: var(--muted); margin: 4px 0 12px; }
+  .item { display: grid; grid-template-columns: 22px 1fr auto; gap: 4px 10px; align-items: start;
+          background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .item input { margin-top: 3px; }
+  .item.checked { opacity: 0.55; }
+  .item .title { font-weight: 600; }
+  .item .body { grid-column: 2 / 4; color: var(--fg); }
+  .item .body ol, .item .body ul { margin: 4px 0; padding-left: 20px; }
+  .tag { font-size: 12px; border-radius: 10px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
+  .todo { color: var(--todo); } .fixed { color: var(--fixed); } .done { color: var(--done); }
+  .decide { color: var(--decide); } .blocked { color: var(--blocked); }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(127,127,127,0.14);
+         padding: 0 4px; border-radius: 4px; }
+  .legend span { margin-right: 10px; }
+  .meta { color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+<h1>PointLoom 手动验证与待决定清单</h1>
+<p class="note">维护者在 M7 全部完成后统一测试。每个 M7 阶段的 PR 都会更新这份清单（新增的手动检查、修好的问题、新的决定）。勾选状态只保存在本机浏览器里（localStorage），不影响仓库。</p>
+<p class="legend meta">
+  <span class="tag todo">待测</span>需要手动检查
+  <span class="tag fixed">已修 · 待复测</span>代码已改，需要实机确认
+  <span class="tag decide">待决定</span>需要维护者决定
+  <span class="tag blocked">需要条件</span>需要硬件或数据
+  <span class="tag done">已完成</span>只作记录
+</p>
+<p class="meta">最后更新：2026-12-17（审阅 PR #4 / #5 后的修正分支 <code>review-followups</code>）</p>
+
+<h2>一、审阅 PR #4 / #5 时发现的问题</h2>
+
+<div class="item" data-id="review-capsule-focus">
+  <input type="checkbox"><span class="title">点过工具栏的分段控件后，← / → 仍然旋转视图</span><span class="tag fixed">已修 · 待复测</span>
+  <div class="body">
+    原因：<code>CapsuleSegmentedView</code> 的 <code>acceptsFirstResponder</code> 恒为 true，点击后焦点留在控件上，KeyboardRouter 把 ← / → 交给它。现在和系统分段控件一样，只在打开"全键盘控制"时接受焦点。测试窗口不能成为 key window，合成的点击送不到，所以要实机确认：
+    <ol>
+      <li>打开一个文件夹，点工具栏着色模式里当前选中的那一段（比如 Height），再按 ←：视图应旋转，着色模式不变。</li>
+      <li>点 Single / Overlay 里的 Single，再按 →：视图应旋转，不切到 Overlay。</li>
+      <li>系统设置 ▸ 键盘 ▸ 打开"键盘导航"后，用 Tab 移到分段控件，← / → 改选中项（这是预期的），再点一下视口，← / → 回到旋转。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="review-docs">
+  <input type="checkbox"><span class="title">SPEC 补记 PR #4 / #5</span><span class="tag done">已完成</span>
+  <div class="body">8.6 深度规则（第一个点云 <code>greater</code>、之后 <code>greater-equal</code>）和画布主题，8.8 绘制顺序（点数多的先画），第 14 节三行变更记录。不需要 ADR（都是渲染细则，不改架构）。</div>
+</div>
+
+<div class="item" data-id="review-tests">
+  <input type="checkbox"><span class="title">补测试：绘制顺序、深度相同时后画的胜出</span><span class="tag done">已完成</span>
+  <div class="body">核心 <code>test_overlay.cpp</code> 和 Metal <code>test_metal_color.cpp</code> 各一个，还原旧行为时都失败。更正上次的汇报：带偏移的子视口渲染其实已有测试（<code>render(..., 42, 20)</code>），是我搜漏了。</div>
+</div>
+
+<div class="item" data-id="review-background">
+  <input type="checkbox"><span class="title">删掉 <code>MetalRenderer.hpp</code> 里重复的浅色背景值</span><span class="tag done">已完成</span>
+  <div class="body">背景色只在核心的 <code>ColorTables</code> 定义，渲染器启动时取两套。</div>
+</div>
+
+<h2>二、M6 收尾留下的手动检查</h2>
+
+<div class="item" data-id="m6-coarse-tooltip">
+  <input type="checkbox"><span class="title">侧边栏粗间距标记的悬停弹窗（复测 D3）</span><span class="tag todo">待测</span>
+  <div class="body">打开 M6 验证数据包的 <code>format</code> 文件夹，鼠标停在 <code>coarse.las</code> 的标记上，截图确认写的是 "spacing greater than 1 cm"；1 cm 的样本没有标记。</div>
+</div>
+
+<div class="item" data-id="m6-real-las-pick">
+  <input type="checkbox"><span class="title">真实 LAS：拾取坐标和 DJI Terra 对比</span><span class="tag todo">待测</span>
+  <div class="body">打开 3 个 DJI Terra 导出的 LAS，按 P 拾取一个容易辨认的点，在 DJI Terra 里找同一位置比较坐标（UTM 50N，米）。差别应在量化间距（0.1 mm）和拾取精度以内。</div>
+</div>
+
+<div class="item" data-id="m6-real-las-open">
+  <input type="checkbox"><span class="title">真实 LAS：四种打开方式</span><span class="tag todo">待测</span>
+  <div class="body">分别用 Finder 打开、拖到 Dock 图标、拖进窗口、File ▸ Open Recent 打开真实 LAS，都能正常显示。</div>
+</div>
+
+<div class="item" data-id="m6-white-rgb">
+  <input type="checkbox"><span class="title">全白 RGB 的 LAS 保持现状</span><span class="tag done">已决定</span>
+  <div class="body">维护者决定：按文件真实属性显示（整片白色），能直接暴露"导出时没着色"的问题，按 1 切到 Height。已写进 SPEC 8.6，从待办删除。M7 的 EDL 打开后单色点云也有立体感（见第四节）。</div>
+</div>
+
+<div class="item" data-id="m6-a9">
+  <input type="checkbox"><span class="title">A9：真实算法输出叠加在原始点云上</span><span class="tag blocked">需要条件</span>
+  <div class="body">需要一对同一坐标系的原始点云和算法结果。核对对齐、显示开关、切换活动点云、F / ⇧F、拾取，以及 PR #5 的"重合点上稀疏结果在上面"。</div>
+</div>
+
+<div class="item" data-id="m6-cold-cache">
+  <input type="checkbox"><span class="title">冷缓存首次读取</span><span class="tag blocked">需要条件</span>
+  <div class="body">执行 <code>sudo purge</code> 后打开 850 万点文件，内置 SSD 和外接硬盘各一次，结果记进 <code>docs/perf.md</code>。</div>
+</div>
+
+<div class="item" data-id="m6-external">
+  <input type="checkbox"><span class="title">外接盘 / NAS、第二块屏、macOS 15</span><span class="tag blocked">需要条件</span>
+  <div class="body">慢盘上的大文件加载、Esc、切换和 ⌘R；窗口拖到外接屏再拖回（M4 第 21 项）；macOS 15 上用标准 Release 走一遍启动、打开、搜索、多云、快捷键、菜单和多屏（macOS 15 没有玻璃效果，面板用系统材质）。</div>
+</div>
+
+<h2>三、决定</h2>
+
+<div class="item" data-id="decide-branches">
+  <input type="checkbox"><span class="title">清理已合并的分支</span><span class="tag decide">待决定</span>
+  <div class="body">都已合进 <code>main</code>：本地 <code>m0</code>–<code>m6</code>、<code>m6-wrapup</code>、<code>fix/hud-layout</code>；远程 <code>devin/1797477138-inspector-layout</code>、<code>devin/1797499047-floating-viewport</code>、<code>fix/hud-layout</code>。删除前需要你确认。</div>
+</div>
+
+<div class="item" data-id="decide-redraw">
+  <input type="checkbox"><span class="title">补绘策略：v1 保留 150 ms 规则</span><span class="tag done">已决定</span>
+  <div class="body">采用之前的建议。"分块完整补绘"已列入 SPEC 第 12 节 v1 之后的候选。</div>
+</div>
+
+<div class="item" data-id="decide-license">
+  <input type="checkbox"><span class="title">许可证：MIT</span><span class="tag done">已决定</span>
+  <div class="body">M7 第 4 阶段加 <code>LICENSE</code>。SPEC 第 13 节已更新。</div>
+</div>
+
+<div class="item" data-id="decide-m7">
+  <input type="checkbox"><span class="title">M7 拆成 4 个 PR 依次推进</span><span class="tag done">已决定</span>
+  <div class="body">
+    <ol>
+      <li>EDL + LAS 默认 ASPRS 调色板</li>
+      <li>文件夹监听自动刷新 + ⌘, 设置窗口</li>
+      <li>App 图标 + 辅助功能</li>
+      <li>开源文档、许可证和 Release 打包</li>
+    </ol>
+    Canvas Background、点大小、EDL 开关保存到下次启动。默认值按之前的方案：EDL 默认关，文件夹监听默认开。另有一个审阅修正的小 PR（<code>review-followups</code>）排在最前。
+  </div>
+</div>
+
+<h2>四、M7 各阶段的手动检查</h2>
+<p class="note">每个阶段完成后在这里补充。</p>
+
+</main>
+<script>
+  for (const item of document.querySelectorAll('.item')) {
+    const box = item.querySelector('input');
+    const key = 'pointloom-checklist:' + item.dataset.id;
+    box.checked = localStorage.getItem(key) === '1';
+    item.classList.toggle('checked', box.checked);
+    box.addEventListener('change', () => {
+      localStorage.setItem(key, box.checked ? '1' : '0');
+      item.classList.toggle('checked', box.checked);
+    });
+  }
+</script>
+</body>
+</html>
