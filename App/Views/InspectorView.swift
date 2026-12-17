@@ -7,9 +7,12 @@ struct DisplayInspector: View {
     var body: some View {
         Form {
             Section("Display") {
-                Picker("Point Size", selection: pointSize) {
-                    ForEach(1...8, id: \.self) { size in
-                        Text("\(size) pt").tag(size)
+                LabeledContent("Point Size") {
+                    HStack(spacing: 6) {
+                        Text("\(model.toolbarState.pointSize) pt")
+                            .monospacedDigit()
+                        Stepper("Point Size", value: pointSize, in: 1...8)
+                            .labelsHidden()
                     }
                 }
                 Picker("Camera on Switch", selection: switchPolicy) {
@@ -18,6 +21,11 @@ struct DisplayInspector: View {
                     Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
                 }
                 .disabled(model.toolbarState.overlay)
+                if model.toolbarState.overlay {
+                    Text("Overlay keeps the current view when you switch clouds.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)

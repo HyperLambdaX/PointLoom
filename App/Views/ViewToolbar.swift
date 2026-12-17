@@ -12,9 +12,9 @@ struct ViewToolbar: ToolbarContent {
         case regular, compact, overflow
 
         init(viewportWidth: CGFloat) {
-            if viewportWidth >= 660 {
+            if viewportWidth >= 720 {
                 self = .regular
-            } else if viewportWidth >= 390 {
+            } else if viewportWidth >= 440 {
                 self = .compact
             } else {
                 self = .overflow
@@ -26,12 +26,16 @@ struct ViewToolbar: ToolbarContent {
         if layout == .overflow {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    modePicker
-                    Divider()
-                    colorChoices
+                    Section("Display Mode") {
+                        modePicker.pickerStyle(.inline).labelsHidden()
+                    }
+                    Section("Color By") {
+                        colorChoices
+                    }
                 } label: {
                     Label("View Options", systemImage: "ellipsis")
                 }
+                .menuIndicator(.hidden)
                 .help("View Options")
             }
         } else {

@@ -20,7 +20,7 @@ struct PerfOverlay: View {
             .font(.caption.monospacedDigit())
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
         }
         .allowsHitTesting(false)
     }
