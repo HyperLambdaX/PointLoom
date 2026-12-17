@@ -25,6 +25,8 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(first.toolbarState.pointSize, 2, "nothing saved yet: the defaults")
         XCTAssertFalse(first.toolbarState.eyeDomeLighting, "EDL is off by default")
         XCTAssertEqual(first.canvasBackground, .auto)
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.pointSize), "defaults are not written")
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.switchPolicy))
 
         first.perform(.PointSizeUp)  // the + key goes through the core as well
         first.perform(.PointSizeUp)

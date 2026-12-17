@@ -7,29 +7,70 @@ overlay an algorithm's output on the raw scan when you need to compare; and
 the camera always orbits the cloud you are actually looking at, even when
 clouds sit kilometres apart at UTM-scale coordinates.
 
-> **Status:** early development. Milestones M0–M5 (the first complete
-> version) are done: PCD reading (ascii, binary, binary_compressed), folder
-> browsing with search and ↑/↓, camera and rendering (five colour modes,
-> picking the pivot with P or a double-click, smart framing when switching
-> files), loading with a cache, prefetching of the neighbouring files, a peak
-> memory budget, a point budget while the camera moves, an Inspector and a
-> performance panel, and an overlay mode (O) with per-file display toggles
-> in which the camera orbits the active cloud. M6 adds LAS 1.2–1.4 (point
-> formats 0–10, with the file's coordinate system and units shown, never
-> reprojected); LAZ files are listed but not read yet.
+<!-- Screenshots (dark and light canvas) go in docs/images/ and here. -->
 
-## Architecture
+> **Status:** pre-release (0.1.0). Every planned v1 feature is implemented;
+> the final manual verification pass is still to come.
 
-| Target | Language | Role |
-|---|---|---|
-| `PointLoomCore` (`Core/`) | C++20 | All domain logic: workspace, camera math, loading, input semantics, render scene description. No Apple SDK, no GPU API. |
-| `PointLoomMetal` (`Metal/`) | C++ + [metal-cpp](https://github.com/apple/metal-cpp) | GPU memory, pipelines and drawing. |
-| `PointLoomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
-| App (`App/`) | SwiftUI + a little AppKit | Windows, menus, input capture, text formatting. |
+## Features
 
-World coordinates are kept in double precision; each cloud has its own origin
-and float32 local coordinates, and rendering is camera-relative, so clouds at
-coordinates like (500000, 3500000) render without jitter.
+- **Formats**: PCD (ascii, binary, binary_compressed) and LAS 1.2–1.4 (point
+  formats 0–10). The file's coordinate system and units are shown, never
+  reprojected. LAZ files are listed but not read yet.
+- **Browsing**: open a folder (searched recursively) or a single file; search
+  by name; ↑/↓ to switch files; the neighbouring files are prefetched and
+  recently viewed ones cached within a memory budget. The folder refreshes by
+  itself when files are added, removed or rewritten (or press ⌘R).
+- **Precision**: world coordinates stay in double precision; every cloud has
+  its own origin and is rendered relative to the camera, so clouds at
+  coordinates like (500000, 3500000) render without jitter.
+- **Camera**: orbit, pan and zoom around a separate pivot; pick the pivot on a
+  point (P or a double-click); Smart framing decides whether a new file needs
+  reframing.
+- **Overlay mode** (O): show several clouds at once with per-file toggles, for
+  example an algorithm's result on top of its source scan.
+- **Colours**: Height, Intensity, RGB, Label (ASPRS classes for LAS) and By
+  Cloud; optional Eye-Dome Lighting brings out shape in uncoloured clouds; dark
+  and light canvases.
+- **Inspector** (⌥⌘I) with the file's fields, header, coordinate system and
+  load timings, and a performance panel (⌥⌘P).
+
+## Download and first launch
+
+Download `PointLoom-<version>-macOS-arm64.zip` from
+[Releases](https://github.com/HyperLambdaX/PointLoom/releases), unzip it and
+move `PointLoom.app` to Applications. It needs macOS 15 or later on Apple
+Silicon.
+
+The app is not notarized yet, so macOS blocks it the first time. Open it once,
+then go to **System Settings ▸ Privacy & Security** and click **Open Anyway**
+next to the message about PointLoom.
+
+## Keyboard and mouse
+
+| Key | Action |
+|---|---|
+| ⌘O / ⇧⌘O | Open a folder / a point cloud file |
+| ⌘R | Reload the folder |
+| ↑ / ↓ | Previous / next file (overlay mode: previous / next visible cloud) |
+| ⌘↑ / ⌘↓ | Switch files and keep the view |
+| ⇧⌘↑ | Browse the folder of the open file |
+| ← / → | Rotate around the pivot (press for a step, hold to keep turning) |
+| F / ⌥F / ⇧F | Fit the active cloud (robust bounds / full extent) / fit all visible clouds |
+| R | Reset the view |
+| P / ⇧P | Pick the pivot with a click / take the point at the screen centre |
+| 1–5 | Colour by Height, Intensity, RGB, Label, Cloud |
+| + / − | Larger / smaller points |
+| O | Single / overlay mode |
+| H | Show / hide the HUD |
+| ⌘F | Search |
+| ⌥⌘I / ⌥⌘P | Inspector / performance panel |
+| ⌘, | Settings |
+| Esc | Cancel picking or the current load |
+
+Drag to rotate, right-drag or Shift-drag to pan, scroll to zoom, and
+double-click a point to make it the pivot. On a trackpad, swipe with two
+fingers to rotate (with Shift to pan) and pinch to zoom.
 
 ## Building
 
@@ -71,6 +112,25 @@ cmake --build build-core-only -j
 ctest --test-dir build-core-only --output-on-failure
 ```
 
+### Packaging a release
+
+```sh
+scripts/package_release.sh            # dist/PointLoom-<version>-macOS-arm64.zip and .sha256
+```
+
+The script builds the standard Release configuration (no Debug menu), signs
+the app ad hoc and zips it. Upload the zip to GitHub Releases, for example
+with `gh release create v<version> dist/PointLoom-<version>-macOS-arm64.zip*`.
+
+## Architecture
+
+| Target | Language | Role |
+|---|---|---|
+| `PointLoomCore` (`Core/`) | C++20 | All domain logic: workspace, camera math, loading, input semantics, render scene description. No Apple SDK, no GPU API. |
+| `PointLoomMetal` (`Metal/`) | C++ + [metal-cpp](https://github.com/apple/metal-cpp) | GPU memory, pipelines and drawing. |
+| `PointLoomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
+| App (`App/`) | SwiftUI + a little AppKit | Windows, menus, input capture, text formatting. |
+
 ## Documentation
 
 - `SPEC.md` – requirements and architecture (Chinese)
@@ -79,4 +139,15 @@ ctest --test-dir build-core-only --output-on-failure
 
 ## License
 
-To be decided before the first release.
+PointLoom is released under the [MIT License](LICENSE).
+
+It includes the following third-party code, each under its own licence (the
+app carries the full texts: Help ▸ Third-Party Notices):
+
+| Library | Licence | Used for |
+|---|---|---|
+| [fast_float](https://github.com/fastfloat/fast_float) | MIT / Apache-2.0 / BSL-1.0 | ASCII PCD parsing |
+| [Turbo colormap](https://gist.github.com/mikhailov-work/6a308c20e494d9e0ccc29036b28faa7a) | Apache-2.0 | the Height colour ramp |
+| [metal-cpp](https://github.com/apple/metal-cpp) | Apache-2.0 | the Metal backend |
+| [Catch2](https://github.com/catchorg/Catch2) | BSL-1.0 | tests only |
+| [liblzf](http://software.schmorp.de/pkg/liblzf.html) | BSD-2-Clause | tests only |
