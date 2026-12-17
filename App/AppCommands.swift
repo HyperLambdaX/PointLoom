@@ -79,10 +79,12 @@ struct AppCommands: Commands {
                 colorToggle("By Cloud", .ByCloud, .ColorByCloud, enabled: s.hasData)
                 Divider()
                 Picker("Label Colors", selection: labelPalette) {
+                    Text("Automatic").tag(pointloom.LabelPalette.Automatic.rawValue)
                     Text("Categorical").tag(pointloom.LabelPalette.Categorical.rawValue)
                     Text("ASPRS Classes").tag(pointloom.LabelPalette.Asprs.rawValue)
                 }
             }
+            Toggle("Eye-Dome Lighting", isOn: eyeDomeLighting)
             Button("Increase Point Size") { model.perform(.PointSizeUp) }
             Button("Decrease Point Size") { model.perform(.PointSizeDown) }
             Divider()
@@ -148,6 +150,10 @@ struct AppCommands: Commands {
                 set: { raw in
                     if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
                 })
+    }
+
+    private var eyeDomeLighting: Binding<Bool> {
+        Binding(get: { model.menuState.eyeDomeLighting }, set: { model.setEyeDomeLighting($0) })
     }
 
     private var labelPalette: Binding<UInt8> {

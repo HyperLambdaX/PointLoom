@@ -39,6 +39,7 @@ struct DisplayCloud {
   io::AxisUnit horizontalUnit;
   io::AxisUnit verticalUnit;
   bool geographic = false;
+  io::CloudFormat format = io::CloudFormat::Pcd;  // picks the automatic label palette
   io::DecodeTimings timings;  // decoding (or generating) stages
   double publishMs = 0.0;     // from the end of decoding until the GPU could use it
 

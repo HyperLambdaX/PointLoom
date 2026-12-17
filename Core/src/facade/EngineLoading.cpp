@@ -498,6 +498,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
     cloud.horizontalUnit = job->header->crs.horizontal;
     cloud.verticalUnit = job->header->crs.vertical;
     cloud.geographic = job->header->crs.geographic;
+    cloud.format = job->header->format;
   }
   cloud.timings = r.timings;
   ledger_.charge(id, cloud.indexMap.memoryBytes());

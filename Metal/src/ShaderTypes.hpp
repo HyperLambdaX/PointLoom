@@ -16,14 +16,13 @@ struct FrameUniforms {
   float viewRotation[16];  // float4x4, rotation only
   float viewportSizePx[2];  // float2
   float pointSizePx;
-  uint32_t labelPalette;  // LabelPalette: 0 categorical, 1 ASPRS
+  float pad;
 };
 static_assert(sizeof(FrameUniforms) == 144);
 static_assert(offsetof(FrameUniforms, projection) == 0);
 static_assert(offsetof(FrameUniforms, viewRotation) == 64);
 static_assert(offsetof(FrameUniforms, viewportSizePx) == 128);
 static_assert(offsetof(FrameUniforms, pointSizePx) == 136);
-static_assert(offsetof(FrameUniforms, labelPalette) == 140);
 static_assert(sizeof(FrameUniforms) % 16 == 0);
 
 struct CloudUniforms {
@@ -36,7 +35,7 @@ struct CloudUniforms {
   float brightness;  // 1.0, or 0.35 when dimmed (applied in gamma space, SPEC 7.4)
   uint32_t colorMode;  // ColorMode
   uint32_t pickIdBase;
-  uint32_t pad0;
+  uint32_t labelPalette;  // LabelPalette: 0 categorical, 1 ASPRS (resolved per cloud)
 };
 static_assert(sizeof(CloudUniforms) == 64);
 static_assert(offsetof(CloudUniforms, originRel) == 0);
@@ -48,6 +47,7 @@ static_assert(offsetof(CloudUniforms, intensityInvRange) == 44);
 static_assert(offsetof(CloudUniforms, brightness) == 48);
 static_assert(offsetof(CloudUniforms, colorMode) == 52);
 static_assert(offsetof(CloudUniforms, pickIdBase) == 56);
+static_assert(offsetof(CloudUniforms, labelPalette) == 60);
 static_assert(sizeof(CloudUniforms) % 16 == 0);
 
 /// One overlay line segment (pixels, origin top-left).
@@ -71,6 +71,18 @@ struct BackgroundUniforms {
   float pad;
 };
 static_assert(sizeof(BackgroundUniforms) == 48);
+
+/// Eye-Dome Lighting pass (SPEC 8.6, EdlSettings).
+struct EdlUniforms {
+  float viewMin[2];  // the viewport in drawable pixels, [min, max)
+  float viewMax[2];
+  float radiusPx;
+  float strength;
+  float backgroundStep;
+  float pad;
+};
+static_assert(sizeof(EdlUniforms) == 32);
+static_assert(offsetof(EdlUniforms, radiusPx) == 16);
 
 // The palette buffer: every ramp and palette as uchar4 (r, g, b, 255), in this order.
 inline constexpr uint32_t kPaletteHeightOffset = 0;

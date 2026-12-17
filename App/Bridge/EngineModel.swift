@@ -70,8 +70,9 @@ struct MenuState: Equatable {
     var hasIntensity = false
     var hasColors = false
     var hasLabels = false
-    var labelPalette: UInt8 = 0
+    var labelPalette: UInt8 = pointloom.LabelPalette.Automatic.rawValue
     var switchPolicy: UInt8 = 0
+    var eyeDomeLighting = false
     var hudVisible = true
     var inspectorVisible = false
     var perfVisible = false
@@ -83,6 +84,7 @@ struct ToolbarState: Equatable {
     var colorMode = ColorModeControl.State()
     var pointSize = 2
     var switchPolicy: UInt8 = 0
+    var eyeDomeLighting = false
     var overlay = false
 }
 
@@ -138,7 +140,12 @@ final class EngineModel {
     private(set) var contentState = ContentState()
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
-    var canvasBackground: CanvasBackground = .auto
+    var canvasBackground: CanvasBackground = .auto {
+        didSet { preferences?.set(canvasBackground.rawValue, forKey: PreferenceKey.canvasBackground) }
+    }
+    /// Where the display choices are kept between launches (SPEC 9.4, M7);
+    /// set by `restorePreferences(from:)`. Tests leave it nil.
+    @ObservationIgnored private var preferences: UserDefaults?
 
     /// The engine, as seen from Swift (a reference-counted bridge object that
     /// forwards the Facade; ADR-019).
@@ -246,6 +253,47 @@ final class EngineModel {
     func setSwitchPolicy(_ policy: pointloom.SwitchPolicy) {
         engine?.setSwitchPolicy(policy)
         afterEngineCall()
+    }
+
+    func setEyeDomeLighting(_ enabled: Bool) {
+        engine?.setEyeDomeLighting(enabled)
+        afterEngineCall()
+    }
+
+    // MARK: - Preferences
+
+    enum PreferenceKey {
+        static let canvasBackground = "PointLoomCanvasBackground"
+        static let pointSize = "PointLoomPointSize"
+        static let eyeDomeLighting = "PointLoomEyeDomeLighting"
+    }
+
+    /// Applies the saved display choices and keeps saving them from now on:
+    /// Canvas Background, Point Size (also changed with + / −) and Eye-Dome Lighting.
+    func restorePreferences(from defaults: UserDefaults) {
+        if let raw = defaults.string(forKey: PreferenceKey.canvasBackground),
+           let background = CanvasBackground(rawValue: raw) {
+            canvasBackground = background
+        }
+        if defaults.object(forKey: PreferenceKey.pointSize) != nil {
+            engine?.setPointSize(Float(defaults.integer(forKey: PreferenceKey.pointSize)))
+        }
+        engine?.setEyeDomeLighting(defaults.bool(forKey: PreferenceKey.eyeDomeLighting))
+        preferences = defaults
+        afterEngineCall()
+    }
+
+    private func savePreferences(_ toolbar: ToolbarState) {
+        guard let preferences else { return }
+        // integer / bool also read launch arguments (strings such as "YES"),
+        // so a value given on the command line is not written back.
+        let pointSize = PreferenceKey.pointSize, edl = PreferenceKey.eyeDomeLighting
+        if preferences.object(forKey: pointSize) == nil || preferences.integer(forKey: pointSize) != toolbar.pointSize {
+            preferences.set(toolbar.pointSize, forKey: pointSize)
+        }
+        if preferences.object(forKey: edl) == nil || preferences.bool(forKey: edl) != toolbar.eyeDomeLighting {
+            preferences.set(toolbar.eyeDomeLighting, forKey: edl)
+        }
     }
 
     func setLabelPalette(_ palette: pointloom.LabelPalette) {
@@ -470,14 +518,19 @@ final class EngineModel {
         menu.hasLabels = s.hasLabels
         menu.labelPalette = s.labelPalette.rawValue
         menu.switchPolicy = s.switchPolicy.rawValue
+        menu.eyeDomeLighting = s.eyeDomeLighting
         menu.hudVisible = s.hudVisible
         menu.inspectorVisible = s.inspectorVisible
         menu.perfVisible = s.perfVisible
         menu.overlay = overlay
         if menu != menuState { menuState = menu }
         let toolbar = ToolbarState(colorMode: ColorModeControl.State(s), pointSize: Int(s.pointSizePt.rounded()),
-                                   switchPolicy: s.switchPolicy.rawValue, overlay: overlay)
-        if toolbar != toolbarState { toolbarState = toolbar }
+                                   switchPolicy: s.switchPolicy.rawValue, eyeDomeLighting: s.eyeDomeLighting,
+                                   overlay: overlay)
+        if toolbar != toolbarState {
+            toolbarState = toolbar
+            savePreferences(toolbar)
+        }
         var content = ContentState()
         content.hasWorkspace = s.workspaceKind != .None
         content.hasData = s.hasData

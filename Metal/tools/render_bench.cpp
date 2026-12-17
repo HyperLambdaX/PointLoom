@@ -1,12 +1,15 @@
 // render_bench: offscreen GPU timing for the point pipeline and the pick pass.
 //   render_bench [pointCount=10000000] [width=2880] [height=1800] [frames=120] [pointSizePx=4]
 //                [--mode height|intensity|rgb|label|cloud] [--square | --round] [--pick]
-//                [--load <file.pcd>]
+//                [--load <file.pcd>] [--cloud <file.pcd|las>] [--edl] [--light] [--save <image.bmp>]
 // Prints GPU time per frame (mean, p50 / p95). Points larger than 3 px are
 // round unless --square or --round says otherwise. --pick also times a
 // 15 x 15 and a 61 x 61 pick pass over every point. --load decodes the file
 // over and over on two background threads meanwhile (SPEC 11 M4: picking
-// under load). Used for docs/perf.md.
+// under load). --cloud draws that file instead of the synthetic cloud
+// (pointCount is then ignored), --edl turns on Eye-Dome Lighting, --light
+// uses the light canvas, and --save writes the first frame (the fitted view)
+// as a 24-bit BMP. Used for docs/perf.md.
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -40,13 +44,22 @@ int main(int argc, char** argv) {
   std::string mode = "height";
   int forceRound = -1;  // -1: by size, 0: square, 1: round
   bool pick = false;
-  std::string loadPath;
+  std::string loadPath, cloudPath, savePath;
+  bool edl = false, light = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--mode" && i + 1 < argc) {
       mode = argv[++i];
     } else if (arg == "--load" && i + 1 < argc) {
       loadPath = argv[++i];
+    } else if (arg == "--cloud" && i + 1 < argc) {
+      cloudPath = argv[++i];
+    } else if (arg == "--save" && i + 1 < argc) {
+      savePath = argv[++i];
+    } else if (arg == "--edl") {
+      edl = true;
+    } else if (arg == "--light") {
+      light = true;
     } else if (arg == "--square") {
       forceRound = 0;
     } else if (arg == "--round") {
@@ -58,7 +71,7 @@ int main(int argc, char** argv) {
     }
   }
   auto arg = [&](size_t k, const char* fallback) { return k < positional.size() ? positional[k] : std::string(fallback); };
-  const uint64_t points = std::strtoull(arg(0, "10000000").c_str(), nullptr, 10);
+  uint64_t points = std::strtoull(arg(0, "10000000").c_str(), nullptr, 10);
   const auto width = static_cast<uint32_t>(std::atoi(arg(1, "2880").c_str()));
   const auto height = static_cast<uint32_t>(std::atoi(arg(2, "1800").c_str()));
   const int frames = std::atoi(arg(3, "120").c_str());
@@ -82,24 +95,58 @@ int main(int argc, char** argv) {
   MetalRenderer renderer(context->device());
   test::OffscreenTarget target(*context, width, height);
 
-  SyntheticCloudSpec spec;
-  spec.pointCount = points;
-  const Allocation a = allocator.allocate(points * sizeof(PackedPosition), AllocationKind::Positions);
-  SyntheticTarget out;
-  out.positions = static_cast<PackedPosition*>(a.cpuPtr);
-  Allocation intensity{}, rgba{}, label{};
-  if (colorMode == ColorMode::Intensity) {
-    intensity = allocator.allocate(points * sizeof(IntensityValue), AllocationKind::Intensity);
-    out.intensity = static_cast<IntensityValue*>(intensity.cpuPtr);
-  } else if (colorMode == ColorMode::Rgb) {
-    rgba = allocator.allocate(points * sizeof(Rgba8), AllocationKind::Rgba);
-    out.rgba = static_cast<Rgba8*>(rgba.cpuPtr);
-  } else if (colorMode == ColorMode::Label) {
-    label = allocator.allocate(points * sizeof(LabelValue), AllocationKind::Label);
-    out.label = static_cast<LabelValue*>(label.cpuPtr);
-  }
+  Allocation a{}, intensity{}, rgba{}, label{};
+  std::optional<CloudStats> stats;
   const auto t0 = std::chrono::steady_clock::now();
-  const auto stats = generateSyntheticCloud(spec, out, nullptr);
+  if (cloudPath.empty()) {
+    SyntheticCloudSpec spec;
+    spec.pointCount = points;
+    a = allocator.allocate(points * sizeof(PackedPosition), AllocationKind::Positions);
+    SyntheticTarget out;
+    out.positions = static_cast<PackedPosition*>(a.cpuPtr);
+    if (colorMode == ColorMode::Intensity) {
+      intensity = allocator.allocate(points * sizeof(IntensityValue), AllocationKind::Intensity);
+      out.intensity = static_cast<IntensityValue*>(intensity.cpuPtr);
+    } else if (colorMode == ColorMode::Rgb) {
+      rgba = allocator.allocate(points * sizeof(Rgba8), AllocationKind::Rgba);
+      out.rgba = static_cast<Rgba8*>(rgba.cpuPtr);
+    } else if (colorMode == ColorMode::Label) {
+      label = allocator.allocate(points * sizeof(LabelValue), AllocationKind::Label);
+      out.label = static_cast<LabelValue*>(label.cpuPtr);
+    }
+    stats = generateSyntheticCloud(spec, out, nullptr);
+  } else {
+    // A real file, decoded like the engine does (all points, block shuffle).
+    io::CloudHeader header;
+    if (!io::readCloudHeader(cloudPath, header).ok()) {
+      std::fprintf(stderr, "cannot read %s\n", cloudPath.c_str());
+      return 1;
+    }
+    const io::DecodePlan plan = io::planDecode(header);
+    a = allocator.allocate(plan.capacity * sizeof(PackedPosition), AllocationKind::Positions);
+    io::DecodeTarget into;
+    into.capacity = plan.capacity;
+    into.positions = static_cast<PackedPosition*>(a.cpuPtr);
+    if (plan.intensity) {
+      intensity = allocator.allocate(plan.capacity * sizeof(IntensityValue), AllocationKind::Intensity);
+      into.intensity = static_cast<IntensityValue*>(intensity.cpuPtr);
+    }
+    if (plan.rgba) {
+      rgba = allocator.allocate(plan.capacity * sizeof(Rgba8), AllocationKind::Rgba);
+      into.rgba = static_cast<Rgba8*>(rgba.cpuPtr);
+    }
+    if (plan.label) {
+      label = allocator.allocate(plan.capacity * sizeof(LabelValue), AllocationKind::Label);
+      into.label = static_cast<LabelValue*>(label.cpuPtr);
+    }
+    io::DecodeResult r = io::decodeCloud(cloudPath, header, into, io::DecodeOptions{}, nullptr);
+    if (!r.ok()) {
+      std::fprintf(stderr, "cannot decode %s\n", cloudPath.c_str());
+      return 1;
+    }
+    points = r.stats.loadedPointCount;
+    stats = r.stats;
+  }
   const double genMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   if (!stats) return 1;
 
@@ -113,6 +160,9 @@ int main(int argc, char** argv) {
   auto snapshotFor = [&] {
     RenderSceneSnapshot snap = test::makeSnapshot(cam, vp, pointSize);
     if (forceRound >= 0) snap.roundPoints = forceRound == 1;
+    snap.edl.enabled = edl;
+    snap.edl.radiusPx = kEdlRadiusPt * 2.0f;  // a 2x display
+    snap.theme = light ? CanvasTheme::Light : CanvasTheme::Dark;
     DrawCloud cloud = test::makeCloud(a.id, points, stats->origin, cam,
                                       static_cast<float>(stats->robustBounds.min.z - stats->origin.z),
                                       static_cast<float>(stats->robustBounds.max.z - stats->origin.z));
@@ -166,6 +216,39 @@ int main(int argc, char** argv) {
     loaders.clear();
   };
 
+  if (!savePath.empty()) {
+    // The fitted view, before the benchmark rotates it.
+    test::Image image;
+    target.render(renderer, allocator, snapshotFor(), &image);
+    std::FILE* f = std::fopen(savePath.c_str(), "wb");
+    if (f == nullptr) {
+      std::fprintf(stderr, "cannot write %s\n", savePath.c_str());
+      return 1;
+    }
+    const uint32_t row = (width * 3 + 3) & ~3u, size = 54 + row * height;
+    uint8_t header[54] = {'B', 'M'};
+    auto put32 = [&](size_t at, uint32_t v) { std::memcpy(header + at, &v, 4); };
+    put32(2, size);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, width);
+    put32(22, static_cast<uint32_t>(-static_cast<int32_t>(height)));  // top-down rows
+    header[26] = 1;
+    header[28] = 24;
+    std::fwrite(header, 1, sizeof(header), f);
+    std::vector<uint8_t> line(row, 0);
+    for (uint32_t y = 0; y < height; ++y) {
+      for (uint32_t x = 0; x < width; ++x) {
+        const auto px = image.at(x, y);  // B, G, R, A
+        line[x * 3] = px[0];
+        line[x * 3 + 1] = px[1];
+        line[x * 3 + 2] = px[2];
+      }
+      std::fwrite(line.data(), 1, row, f);
+    }
+    std::fclose(f);
+  }
+
   std::vector<double> gpuMs;
   bool round = false;
   for (int i = 0; i < frames + 5; ++i) {
@@ -177,10 +260,10 @@ int main(int argc, char** argv) {
   }
 
   std::printf("device: %s\n", context->device()->name()->utf8String());
-  std::printf("points: %llu  viewport: %ux%u px  point size: %.1f px (%s)  mode: %s  frames: %d\n",
+  std::printf("points: %llu  viewport: %ux%u px  point size: %.1f px (%s)  mode: %s  frames: %d%s%s\n",
               static_cast<unsigned long long>(points), width, height, static_cast<double>(pointSize),
-              round ? "round" : "square", mode.c_str(), frames);
-  std::printf("synthetic generation + stats: %.1f ms\n", genMs);
+              round ? "round" : "square", mode.c_str(), frames, edl ? "  EDL" : "", light ? "  light" : "");
+  std::printf("%s: %.1f ms\n", cloudPath.empty() ? "synthetic generation + stats" : "decoding", genMs);
   if (!loadPath.empty()) std::printf("background: decoding %s on 2 threads\n", loadPath.c_str());
   // The mean is what sustained interaction feels like: 1000 / mean is the
   // frame rate of a continuous rotation (the angle changes every frame).

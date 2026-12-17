@@ -30,6 +30,7 @@ build/Core/pcdgen /tmp/big.las 8500000 las --pf 3 --crs utm   # 合成 LAS：--p
 build/Metal/render_bench 10000000 2880 1800 120 4   # 离屏 GPU 帧时间（点数 宽 高 帧数 点大小px）：平均值和 p50 / p95，平均值对应连续旋转时的帧率
 build/Metal/render_bench 10000000 2880 1800 120 4 --mode rgb --square --pick   # 着色模式、强制方点 / 圆点（--round）、拾取一遍的耗时（15×15 和 61×61）
 build/Metal/render_bench 10000000 2880 1800 120 4 --pick --load /tmp/big.pcd   # 后台两个线程反复解码这个文件时的帧时间和拾取耗时
+build/Metal/render_bench 0 1600 1000 10 4 --mode rgb --cloud <文件> --edl [--light] --save /tmp/a.bmp   # 画真实的 PCD / LAS（点数参数忽略），EDL、浅色画布，把取景后的第一帧存成 BMP（`sips -s format png` 转成 PNG 查看）
 
 # 只构建核心（不带 Metal）
 cmake -S Core -B build-core-only
@@ -108,4 +109,6 @@ xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'pla
 - 侧边栏多云模式的显示开关是自己绘制的 AppKit 复选框（`VisibilityToggle.CheckboxButton`，`NSViewRepresentable`），颜色取 `FileRow.color`（By Cloud 颜色），这样点击不会选中这一行，`ReselectMonitor` 也会忽略它。测试窗口不是 key window 时，按钮不会响应用 `NSApp.sendEvent` 发送的点击，不托管的测试改用 `performClick`，真实鼠标点击由托管测试 `OverlayFlowTests` 覆盖。
 - 色带和调色板只在核心的 `pointloom/render/ColorTables.hpp` 里定义；Height 用的 Turbo 色表在 `Core/third_party/turbo/`（Apache-2.0）。
 - 读取层（M6，SPEC 8.1 "读取层结构"）：`io::readCloudHeader()` 按扩展名读 PCD 或 LAS 的文件头，得到 `io::CloudHeader`；它的 `layout` 用 `PcdHeader` 的结构描述记录（LAS 的点记录描述成 binary 记录），所以 `RecordReader` 和 `Dataset` 对所有格式通用；`decodeCloud()` 里的 `DisplayBuilder`（原点、块级打乱、压实、统计量）也是共用的。LAS 专用的每点处理（withheld、16 位颜色、类别位掩码）用模板参数从 PCD 的循环里去掉，改这部分后要用 `cloudinfo --repeat 5` 对比 PCD 的解码耗时（`docs/perf.md` M6）。新格式只需要新增文件头解析。
+- EDL（M7，SPEC 8.6）是同一个颜色目标上的第二个渲染 pass，读第一个 pass 保留下来的深度：视口的深度纹理必须能被着色器读取（`PointLoomMetalView` 设了 `depthStencilAttachmentTextureUsage = [.renderTarget, .shaderRead]` 和 `.private`，测试的 `OffscreenTarget` 同样），否则渲染器跳过 EDL。叠加层（转动中心标记、方向轴）在 EDL 之后画，用没有深度附件的管线。
+- 显示偏好（M7）：Canvas Background、点大小、EDL 由 `EngineModel.restorePreferences(from:)` 在启动时读取并在变化时写回 `UserDefaults`；托管 App 测试时（环境变量 `XCTestConfigurationFilePath`）不读不写，不托管的测试用临时 suite。
 - 坐标系和单位只识别、不换算（SPEC 8.1）：`io/CoordinateSystem` 解析 GeoTIFF 键和 WKT 1 / 2；只有 EPSG 代码、没有单位键时不推断单位（laspy 写 LAS 1.2 / 1.3 时就是这样）。

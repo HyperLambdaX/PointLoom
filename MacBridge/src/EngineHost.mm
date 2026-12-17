@@ -114,6 +114,8 @@ void EngineHost::setLabelPalette(LabelPalette palette) noexcept { impl_->engine-
 
 void EngineHost::setCanvasTheme(CanvasTheme theme) noexcept { impl_->engine->setCanvasTheme(theme); }
 
+void EngineHost::setEyeDomeLighting(bool enabled) noexcept { impl_->engine->setEyeDomeLighting(enabled); }
+
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   impl_->engine->debugLoadSyntheticCloud(pointCount);
 }
