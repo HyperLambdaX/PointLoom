@@ -122,6 +122,7 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_picking.cpp
     tests/test_render_snapshot.cpp
     tests/test_runtime.cpp
+    tests/test_settings.cpp
     tests/test_stats.cpp
     tests/test_synthetic.cpp
     tests/test_view.cpp

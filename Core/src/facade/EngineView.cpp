@@ -370,7 +370,7 @@ void Engine::Impl::showPivotMarker() {
 }
 
 float Engine::Impl::pivotMarkerAlpha(double t) const noexcept {
-  if (t <= markerHoldUntil_) return 1.0f;
+  if (pivotMarkerAlways_ || t <= markerHoldUntil_) return 1.0f;
   const double u = (t - markerHoldUntil_) / kPivotMarkerFadeSeconds;
   return u >= 1.0 ? 0.0f : static_cast<float>(1.0 - u);
 }
@@ -384,6 +384,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.workspaceEpoch = workspaceEpoch_;
   s.canNavigate = canPerform(Action::Next);
   s.workspaceKind = workspace_.kind();
+  if (workspace_.kind() != WorkspaceKind::None) s.workspaceFolder = workspace_.root().string();
   if (workspace_.kind() == WorkspaceKind::Folder) {
     s.workspaceName = workspace_.root().filename().string();
     if (s.workspaceName.empty()) s.workspaceName = workspace_.root().string();

@@ -84,6 +84,7 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
 
 void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool keepDisplayed) {
   ++workspaceEpoch_;
+  timers_.cancel(TimerKind::FolderRefresh);  // a change in the old folder
   ++viewRequestId_;
   abandonPick();
   pickingPivot_ = false;

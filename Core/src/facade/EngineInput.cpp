@@ -10,7 +10,6 @@ namespace {
 
 constexpr double kRotateRadiansPerPoint = degToRad(0.3);
 constexpr double kWheelZoomPerLine = 0.12;
-constexpr double kArrowStepRadians = degToRad(5.0);  // SPEC 8.5: a press turns 5 degrees
 constexpr double kArrowHoldSeconds = 0.200;          // then held for 200 ms: continuous
 constexpr double kDragThresholdPx = 3.0;             // SPEC 8.5: a click moves at most 3 px
 constexpr double kNewGestureGapSeconds = 0.150;      // SPEC 8.7: a scroll after 150 ms starts a new gesture
@@ -55,7 +54,7 @@ bool Engine::Impl::handleArrowKey(const KeyEvent& event, Focus focus) {
   hold_ = ArrowHold{event.key, false, 0.0};
   timers_.schedule(TimerKind::RotateHold, now() + kArrowHoldSeconds);
   const double direction = event.key == Key::Right ? -1.0 : 1.0;  // like dragging right / left
-  applyRotation(direction * kArrowStepRadians, 0.0);
+  applyRotation(direction * arrowStepRadians_, 0.0);
   return true;
 }
 
@@ -172,7 +171,7 @@ void Engine::Impl::beginRotateOrZoom() {
   // the frustum or behind the camera), pick the point at the screen centre
   // first and hold the motion back until it answers.
   // A pick the user asked for is not replaced by an automatic one.
-  if (deferred_ || pick_ || !hasDrawnPoints() || !viewport_.valid()) return;
+  if (!autoPickOffscreen_ || deferred_ || pick_ || !hasDrawnPoints() || !viewport_.valid()) return;
   if (camera::isInFrustum(camera_, viewport_, camera_.pivotWorld)) return;
   deferred_ = DeferredMotion{};
   requestPick(PickPurpose::Auto, static_cast<int32_t>(viewport_.widthPx / 2.0),

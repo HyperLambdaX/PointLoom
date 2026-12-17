@@ -53,4 +53,46 @@ final class PreferencesTests: XCTestCase {
         model.canvasBackground = .dark
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.eyeDomeLighting))
     }
+
+    func testSettingsWindowValuesAreSavedRestoredAndReset() throws {
+        let defaults = try makeDefaults()
+        let first = EngineModel(physicalMemory: 16 << 30)
+        first.restorePreferences(from: defaults)
+        XCTAssertEqual(first.settings, first.defaultSettings)
+        XCTAssertTrue(first.folderWatching)
+        first.updateSettings {
+            $0.rotationStepDegrees = 10
+            $0.pointBudget = 5_000_000
+            $0.memoryBudgetBytes = 1 << 30
+            $0.smartThreshold = 4.5
+            $0.pivotMarkerAlways = true
+            $0.autoPickOffscreen = false
+        }
+        first.setSwitchPolicy(.KeepView)
+        first.folderWatching = false
+        first.updateSettings { $0.rotationStepDegrees = 400 }  // the core clamps it
+        XCTAssertEqual(first.settings.rotationStepDegrees, 45)
+        XCTAssertEqual(defaults.double(forKey: EngineModel.PreferenceKey.rotationStep), 45)
+        first.shutdown()
+
+        let second = EngineModel(physicalMemory: 16 << 30)
+        defer { second.shutdown() }
+        second.restorePreferences(from: defaults)
+        XCTAssertEqual(second.settings.rotationStepDegrees, 45)
+        XCTAssertEqual(second.settings.pointBudget, 5_000_000)
+        XCTAssertEqual(second.settings.memoryBudgetBytes, 1 << 30)
+        XCTAssertEqual(second.settings.smartThreshold, 4.5)
+        XCTAssertTrue(second.settings.pivotMarkerAlways)
+        XCTAssertFalse(second.settings.autoPickOffscreen)
+        XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.KeepView.rawValue)
+        XCTAssertFalse(second.folderWatching)
+        XCTAssertEqual(second.snapshot.perf.memoryBudgetBytes, 1 << 30)
+
+        second.restoreDefaultSettings()
+        XCTAssertEqual(second.settings, second.defaultSettings)
+        XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.Smart.rawValue)
+        XCTAssertTrue(second.folderWatching)
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationStep))
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.memoryBudget))
+    }
 }

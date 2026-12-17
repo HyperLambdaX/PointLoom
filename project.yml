@@ -150,11 +150,13 @@ targets:
     sources:
       - path: AppTests
       - path: App/Bridge
+      - path: App/Platform/FolderWatcher.swift
       - path: App/Platform/KeyTranslation.swift
       - path: App/Platform/OpenTargets.swift
       - path: App/Platform/RecentItems.swift
       - path: App/Platform/ReselectMonitor.swift
       - path: App/Views/SearchField.swift
+      - path: App/Views/SettingsView.swift
       - path: App/Views/SidebarView.swift
       - path: App/Views/HudView.swift
       - path: App/Views/InspectorView.swift
