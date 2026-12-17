@@ -88,6 +88,10 @@ void Engine::setLabelPalette(LabelPalette palette) noexcept {
   guardedVoid(*impl_, [&] { impl_->setLabelPalette(palette); });
 }
 
+void Engine::setCanvasTheme(CanvasTheme theme) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setCanvasTheme(theme); });
+}
+
 void Engine::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   guardedVoid(*impl_, [&] { impl_->debugLoadSyntheticCloud(pointCount); });
 }

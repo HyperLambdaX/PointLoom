@@ -1,5 +1,5 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 
 /// Opening folders and files from the menus, the open panels, Open Recent,
 /// drag and drop and the Dock (ADR-022): the App gets a path, asks the core to
@@ -88,7 +88,7 @@ final class WorkspaceOpener {
         case .NotAFile:
             showAlert(message: "“\(name)” isn’t a point cloud file.")
         case .AccessDenied:
-            showAlert(message: "Pointloom doesn’t have permission to open “\(name)”.",
+            showAlert(message: "PointLoom doesn’t have permission to open “\(name)”.",
                       detail: "Check Privacy & Security in System Settings.")
         default:
             showAlert(message: "“\(name)” couldn’t be opened.")

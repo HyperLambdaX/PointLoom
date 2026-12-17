@@ -1,4 +1,4 @@
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 private struct DisplaySettings: View {
@@ -6,26 +6,51 @@ private struct DisplaySettings: View {
 
     var body: some View {
         DisclosureGroup("Display") {
-            LabeledContent("Point Size") {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
+                    Text("Point Size")
+                    Spacer(minLength: 6)
                     Text("\(model.toolbarState.pointSize) pt")
                         .monospacedDigit()
                     Stepper("Point Size", value: pointSize, in: 1...8)
                         .labelsHidden()
                 }
+                HStack(spacing: 6) {
+                    Text("Canvas Background")
+                    Spacer(minLength: 6)
+                    Picker("Canvas Background", selection: canvasBackground) {
+                        ForEach(CanvasBackground.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                HStack(spacing: 6) {
+                    Text("Camera on Switch")
+                    Spacer(minLength: 6)
+                    Picker("Camera on Switch", selection: switchPolicy) {
+                        Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
+                        Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
+                        Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(model.toolbarState.overlay)
+                }
+                if model.toolbarState.overlay {
+                    Text("Overlay keeps the current view when you switch clouds.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Picker("Camera on Switch", selection: switchPolicy) {
-                Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
-                Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
-                Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
-            }
-            .disabled(model.toolbarState.overlay)
-            if model.toolbarState.overlay {
-                Text("Overlay keeps the current view when you switch clouds.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(.top, 4)
         }
+    }
+
+    private var canvasBackground: Binding<CanvasBackground> {
+        Binding(get: { model.canvasBackground },
+                set: { model.canvasBackground = $0 })
     }
 
     private var pointSize: Binding<Int> {
@@ -50,96 +75,110 @@ struct InspectorView: View {
 
     var body: some View {
         let info = Info(model.snapshot)
-        Form {
-            Section { DisplaySettings(model: model) }
-            Section("File") {
-                row("Name", info.name.isEmpty ? "—" : info.name)
-                row("Format", info.format)
-                row("Points", info.sourcePoints)
-                row("Loaded", info.loadedPoints)
-                if !info.grid.isEmpty { row("Width × Height", info.grid) }
-                ForEach(info.headerWarnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            if let failure = info.failure {
-                Section("Load") {
-                    Text(failure).foregroundStyle(.secondary)
-                }
-            }
-            if !info.las.isEmpty {
-                Section("LAS Header") {
-                    ForEach(info.las, id: \.0) { label, value in row(label, value) }
-                }
-            }
-            if info.hasCoordinateSystem {
-                Section("Coordinate System") {
-                    ForEach(info.crs, id: \.0) { label, value in row(label, value) }
-                    if let note = info.unitsNote {
-                        Text(note).font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                DisplaySettings(model: model)
+                    .frame(minHeight: 28)
+                group("File") {
+                    row("Name", info.name.isEmpty ? "—" : info.name)
+                    row("Format", info.format)
+                    row("Points", info.sourcePoints)
+                    row("Loaded", info.loadedPoints)
+                    if !info.grid.isEmpty { row("Width × Height", info.grid) }
+                    ForEach(info.headerWarnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
-                    if !info.wkt.isEmpty {
-                        DisclosureGroup("WKT") {
-                            ScrollView {
-                                Text(info.wkt)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let failure = info.failure {
+                    group("Load") {
+                        Text(failure).foregroundStyle(.secondary)
+                    }
+                }
+                if !info.las.isEmpty {
+                    group("LAS Header") {
+                        ForEach(info.las, id: \.0) { label, value in row(label, value) }
+                    }
+                }
+                if info.hasCoordinateSystem {
+                    group("Coordinate System") {
+                        ForEach(info.crs, id: \.0) { label, value in row(label, value) }
+                        if let note = info.unitsNote {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !info.wkt.isEmpty {
+                            DisclosureGroup("WKT") {
+                                ScrollView {
+                                    Text(info.wkt)
+                                        .font(.caption.monospaced())
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(maxHeight: 160)
                             }
-                            .frame(maxHeight: 160)
                         }
                     }
                 }
-            }
-            if !info.fields.isEmpty {
-                Section("Fields") {
-                    ForEach(info.fields, id: \.self) { field in
-                        LabeledContent(field.name) {
-                            Text(field.detail).monospacedDigit().foregroundStyle(.secondary)
+                if !info.fields.isEmpty {
+                    group("Fields") {
+                        ForEach(info.fields, id: \.self) { field in
+                            row(field.name, field.detail)
                         }
                     }
                 }
-            }
-            Section("Bounds (World)") {
-                row("Source Min", info.sourceMin)
-                row("Source Max", info.sourceMax)
-                row("Robust Min", info.robustMin)
-                row("Robust Max", info.robustMax)
-                row("Origin", info.origin)
-            }
-            Section("Coordinates") {
-                row("Source Spacing", info.sourceSpacing)
-                ForEach(info.localMagnitudes, id: \.0) { label, value in row(label, value) }
-                Text(info.coordinateNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ForEach(info.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle")
+                group("Bounds (World)") {
+                    row("Source Min", info.sourceMin)
+                    row("Source Max", info.sourceMax)
+                    row("Robust Min", info.robustMin)
+                    row("Robust Max", info.robustMax)
+                    row("Origin", info.origin)
+                }
+                group("Coordinates") {
+                    row("Source Spacing", info.sourceSpacing)
+                    ForEach(info.localMagnitudes, id: \.0) { label, value in row(label, value) }
+                    Text(info.coordinateNote)
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
+                    ForEach(info.warnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
-            }
-            Section {
                 DisclosureGroup("Load Times") {
                     ForEach(info.timings, id: \.0) { stage, value in row(stage, value) }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
-        .formStyle(.grouped)
         .controlSize(.small)
-        .environment(\.defaultMinListRowHeight, 24)
-        .frame(minWidth: 260)
+    }
+
+    private func group<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
+            rows()
+        }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        LabeledContent(label) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label)
+            Spacer(minLength: 0)
             Text(value)
-                .monospacedDigit()
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 28)
+        .overlay(alignment: .bottom) { Divider().opacity(0.55) }
     }
 
     /// Swift values taken from the snapshot (views keep no C++ structs).

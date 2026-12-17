@@ -1,9 +1,9 @@
-# XcodeGen project for the Pointloom App. Generate with `xcodegen generate`.
-# The generated Pointloom.xcodeproj is not committed. Info.plist content lives
+# XcodeGen project for the PointLoom App. Generate with `xcodegen generate`.
+# The generated PointLoom.xcodeproj is not committed. Info.plist content lives
 # here (App/Generated/Info.plist is written by XcodeGen and ignored by git).
-# The C++ libraries are built by CMake through the PointloomNative aggregate
+# The C++ libraries are built by CMake through the PointLoomNative aggregate
 # target (see scripts/xcode_build_native.sh and docs/adr/ADR-020).
-name: Pointloom
+name: PointLoom
 
 options:
   bundleIdPrefix: io.github.hyperlambdax
@@ -16,7 +16,7 @@ options:
 settings:
   base:
     MACOSX_DEPLOYMENT_TARGET: "15.0"
-    # Apple Silicon only; matches CMAKE_OSX_ARCHITECTURES (Core/cmake/PointloomSettings.cmake).
+    # Apple Silicon only; matches CMAKE_OSX_ARCHITECTURES (Core/cmake/PointLoomSettings.cmake).
     ARCHS: arm64
     EXCLUDED_ARCHS: x86_64
     SWIFT_VERSION: "5.0"
@@ -29,7 +29,7 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
-    POINTLOOM_NATIVE_DIR: $(OBJROOT)/PointloomNative/$(CONFIGURATION)
+    POINTLOOM_NATIVE_DIR: $(OBJROOT)/PointLoomNative/$(CONFIGURATION)
     HEADER_SEARCH_PATHS:
       - $(PROJECT_DIR)/Core/include
       - $(PROJECT_DIR)/MacBridge/include
@@ -38,9 +38,9 @@ settings:
     LIBRARY_SEARCH_PATHS:
       - $(POINTLOOM_NATIVE_DIR)
     OTHER_LDFLAGS:
-      - -lPointloomMacBridge
-      - -lPointloomMetal
-      - -lPointloomCore
+      - -lPointLoomMacBridge
+      - -lPointLoomMetal
+      - -lPointLoomCore
       - -framework
       - Metal
       - -framework
@@ -52,19 +52,19 @@ settings:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 
 aggregateTargets:
-  PointloomNative:
+  PointLoomNative:
     buildScripts:
       - name: Build Native Libraries (CMake)
         script: '"${PROJECT_DIR}/scripts/xcode_build_native.sh"'
         basedOnDependencyAnalysis: false
         showEnvVars: false
         outputFiles:
-          - $(POINTLOOM_NATIVE_DIR)/libPointloomCore.a
-          - $(POINTLOOM_NATIVE_DIR)/libPointloomMetal.a
-          - $(POINTLOOM_NATIVE_DIR)/libPointloomMacBridge.a
+          - $(POINTLOOM_NATIVE_DIR)/libPointLoomCore.a
+          - $(POINTLOOM_NATIVE_DIR)/libPointLoomMetal.a
+          - $(POINTLOOM_NATIVE_DIR)/libPointLoomMacBridge.a
 
 targets:
-  Pointloom:
+  PointLoom:
     type: application
     platform: macOS
     sources:
@@ -72,13 +72,13 @@ targets:
         excludes:
           - "Generated/**"
     dependencies:
-      - target: PointloomNative
+      - target: PointLoomNative
         link: false
     info:
       path: App/Generated/Info.plist
       properties:
-        CFBundleName: Pointloom
-        CFBundleDisplayName: Pointloom
+        CFBundleName: PointLoom
+        CFBundleDisplayName: PointLoom
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         CFBundleDevelopmentRegion: en
@@ -91,10 +91,10 @@ targets:
         # dynamic identifier the system assigns to .pcd files without any
         # declaration (dyn.ah62d4rv4ge81a25e, seen with `mdls -name
         # kMDItemContentType`), so Finder and the Dock work either way.
-        # Alternate: Pointloom appears in "Open With" but never takes over the
+        # Alternate: PointLoom appears in "Open With" but never takes over the
         # default handler, and never opens folders for Finder.
         # .las the same way (dynamic identifier dyn.ah62d4rv4ge8022px); .laz
-        # is not declared, Pointloom cannot read it (SPEC 9.2).
+        # is not declared, PointLoom cannot read it (SPEC 9.2).
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: org.pointclouds.pcd
             UTTypeDescription: PCD Point Cloud
@@ -130,21 +130,21 @@ targets:
               - public.folder
     settings:
       base:
-        PRODUCT_NAME: Pointloom
+        PRODUCT_NAME: PointLoom
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Generated/Info.plist
     scheme:
       testTargets:
-        - PointloomTests
-        - PointloomAppTests
+        - PointLoomTests
+        - PointLoomAppTests
       gatherCoverageData: false
 
   # Bridge smoke tests. A plain (non-hosted) test bundle that links the native
   # libraries and compiles the App's Bridge layer plus the few App files the
   # tests exercise; the sidebar tests host SwiftUI views in their own window.
-  PointloomTests:
+  PointLoomTests:
     type: bundle.unit-test
     platform: macOS
     sources:
@@ -161,30 +161,30 @@ targets:
       - path: App/Views/LoadProgressView.swift
       - path: App/Views/PerfOverlay.swift
       - path: App/Views/ViewToolbar.swift
-      - path: App/Viewport/PointloomMetalView.swift
+      - path: App/Viewport/PointLoomMetalView.swift
     dependencies:
-      - target: PointloomNative
+      - target: PointLoomNative
         link: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom.tests
         GENERATE_INFOPLIST_FILE: YES
 
-  # Regression tests that need the real App. They run inside Pointloom.app (its
+  # Regression tests that need the real App. They run inside PointLoom.app (its
   # SwiftUI menus, KeyboardRouter, window and engine) and reach its code with
   # @testable import. The native libraries come with the App, so this bundle
   # does not link them a second time.
-  PointloomAppTests:
+  PointLoomAppTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: AppHostedTests
     dependencies:
-      - target: Pointloom
+      - target: PointLoom
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom.apptests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Pointloom.app/Contents/MacOS/Pointloom
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/PointLoom.app/Contents/MacOS/PointLoom
         BUNDLE_LOADER: $(TEST_HOST)
         OTHER_LDFLAGS: ""

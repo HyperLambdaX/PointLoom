@@ -1,5 +1,5 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 /// The file list (SPEC 9.4): a search field, the file count and the
@@ -169,7 +169,7 @@ struct FileRowView: View {
                 ProgressView().controlSize(.small)
             case .Failed:
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(.orange)
                     .help(Formatting.fileError(row.error, detail: row.errorDetail, format: row.format))
             default:
                 EmptyView()

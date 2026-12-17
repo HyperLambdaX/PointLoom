@@ -6,7 +6,7 @@
 #include <deque>
 #include <mutex>
 
-#include "PointloomBridge/EngineHost.hpp"
+#include "PointLoomBridge/EngineHost.hpp"
 
 namespace pointloom::mac {
 

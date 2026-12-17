@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-struct PointloomApp: App {
+struct PointLoomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model: EngineModel
     @State private var memoryMonitor: MemoryPressureMonitor
@@ -33,31 +33,31 @@ struct PointloomApp: App {
         AppDelegate.model = model
         AppDelegate.opener = opener
         #if DEBUG
-        // Developer convenience: `-PointloomSyntheticPoints 100000` loads a
+        // Developer convenience: `-PointLoomSyntheticPoints 100000` loads a
         // synthetic cloud at launch (used for screenshots and manual checks).
-        let points = UserDefaults.standard.integer(forKey: "PointloomSyntheticPoints")
+        let points = UserDefaults.standard.integer(forKey: "PointLoomSyntheticPoints")
         if points > 0 { model.loadSyntheticCloud(points: UInt32(clamping: points)) }
-        // `-PointloomOpen <path>` opens a folder or file at launch, for
+        // `-PointLoomOpen <path>` opens a folder or file at launch, for
         // measurements started without `open` (e.g. `xctrace record --launch`).
-        if let path = UserDefaults.standard.string(forKey: "PointloomOpen") {
+        if let path = UserDefaults.standard.string(forKey: "PointLoomOpen") {
             _ = opener.open(URL(fileURLWithPath: path))
         }
-        // `-PointloomBench stress|switching|overlay|rotation` runs a Debug menu
+        // `-PointLoomBench stress|switching|overlay|rotation` runs a Debug menu
         // measurement once a cloud is on screen and prints the result;
-        // `-PointloomBenchQuit YES` quits afterwards (docs/perf.md).
-        // `cadence` switches at a fixed interval (`-PointloomBenchInterval <ms>`,
-        // `-PointloomBenchSamples <n>`, `-PointloomBenchWindow <w>x<h>` in
+        // `-PointLoomBenchQuit YES` quits afterwards (docs/perf.md).
+        // `cadence` switches at a fixed interval (`-PointLoomBenchInterval <ms>`,
+        // `-PointLoomBenchSamples <n>`, `-PointLoomBenchWindow <w>x<h>` in
         // points); scripts/measure_cadence.sh runs it per format and interval.
-        if let which = UserDefaults.standard.string(forKey: "PointloomBench") {
-            let quit = UserDefaults.standard.bool(forKey: "PointloomBenchQuit")
+        if let which = UserDefaults.standard.string(forKey: "PointLoomBench") {
+            let quit = UserDefaults.standard.bool(forKey: "PointLoomBenchQuit")
             Task { @MainActor in
                 let start = Date()
                 while !(model.snapshot.hasData && !model.snapshot.scanning && model.snapshot.hud.status != .Loading) {
                     if Date().timeIntervalSince(start) > 120 { break }
                     try? await Task.sleep(for: .milliseconds(100))
                 }
-                // `-PointloomBenchDelay <s>` leaves time to attach a profiler first.
-                let delay = max(1, UserDefaults.standard.double(forKey: "PointloomBenchDelay"))
+                // `-PointLoomBenchDelay <s>` leaves time to attach a profiler first.
+                let delay = max(1, UserDefaults.standard.double(forKey: "PointLoomBenchDelay"))
                 try? await Task.sleep(for: .seconds(delay))
                 let result: String
                 switch which {
@@ -65,15 +65,15 @@ struct PointloomApp: App {
                 case "switching": result = await bench.measureSwitching()
                 case "cadence":
                     let defaults = UserDefaults.standard
-                    let interval = defaults.integer(forKey: "PointloomBenchInterval")
-                    let samples = defaults.integer(forKey: "PointloomBenchSamples")
-                    let size = (defaults.string(forKey: "PointloomBenchWindow") ?? "")
+                    let interval = defaults.integer(forKey: "PointLoomBenchInterval")
+                    let samples = defaults.integer(forKey: "PointLoomBenchSamples")
+                    let size = (defaults.string(forKey: "PointLoomBenchWindow") ?? "")
                         .split(separator: "x").compactMap { Double($0) }
                     result = await bench.measureCadence(
                         intervalMs: interval > 0 ? interval : 165, wanted: samples > 0 ? samples : 100,
                         window: size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil)
                 case "overlay":
-                    let clouds = UserDefaults.standard.integer(forKey: "PointloomBenchClouds")
+                    let clouds = UserDefaults.standard.integer(forKey: "PointLoomBenchClouds")
                     result = await bench.measureOverlay(clouds: clouds > 1 ? clouds : 3)
                 default: result = await bench.measureRotation()
                 }
@@ -85,9 +85,10 @@ struct PointloomApp: App {
 
     var body: some Scene {
         // A single main window; multi-window support is not part of v1.
-        Window("Pointloom", id: "main") {
+        Window("PointLoom", id: "main") {
             ContentView(model: model, opener: opener, reselect: reselect, searchFocus: searchFocus)
         }
+        .windowStyle(.hiddenTitleBar)
         .commands {
             AppCommands(model: model, opener: opener, recents: recents, searchFocus: searchFocus, bench: bench)
         }

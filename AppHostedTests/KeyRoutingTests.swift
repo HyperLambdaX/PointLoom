@@ -1,8 +1,8 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
-@testable import Pointloom
+@testable import PointLoom
 
 /// The KeyboardRouter swallows the keys the core handles (ADR-017): they do not
 /// reach the focused view as well, so a list does not also type-select with

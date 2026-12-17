@@ -27,30 +27,53 @@ inline constexpr double kHeightRampEnd = 0.93;
 /// Intensity is grey from this sRGB value up to white; black would vanish on
 /// the background.
 inline constexpr double kIntensityRampFloor = 0.35;
+/// Light canvas intensity ramp is inverted: low intensity is soft grey,
+/// high intensity is dark charcoal so bright returns stay legible on light grey.
+inline constexpr double kLightIntensityLow = 0.72;
+inline constexpr double kLightIntensityHigh = 0.08;
 
 using Ramp = std::array<Color8, kRampSize>;
 using CategoricalPalette = std::array<Color8, kCategoricalSize>;
 using AsprsPalette = std::array<Color8, kAsprsSize>;
 
+struct BackgroundGradient {
+  Color8 top;
+  Color8 bottom;
+};
+
+/// Complete viewport colour set for one canvas appearance (dark or light).
+struct Theme {
+  BackgroundGradient background;
+  Ramp heightRamp;
+  Ramp intensityRamp;
+  CategoricalPalette categorical;
+  AsprsPalette asprs;
+  Color8 markerPrimary;
+  Color8 markerHalo;
+  std::array<Color8, 3> axisColors;
+};
+
+const Theme& theme(CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
+
 /// Height ramp, low to high.
-const Ramp& heightRamp() noexcept;
+const Ramp& heightRamp(CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 /// Intensity ramp, low to high.
-const Ramp& intensityRamp() noexcept;
+const Ramp& intensityRamp(CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 /// Fixed categorical palette: a label value v uses entry v % kCategoricalSize.
 /// Neighbouring values get very different hues.
-const CategoricalPalette& categoricalPalette() noexcept;
+const CategoricalPalette& categoricalPalette(CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 /// ASPRS classes 0-255: 0 and 1 grey, 13-16 (ground wire, conductor, tower,
 /// insulator) prominent, the other standard classes in customary colours.
 /// Reserved and user-definable classes use the categorical palette.
-const AsprsPalette& asprsPalette() noexcept;
+const AsprsPalette& asprsPalette(CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 
 /// Linear interpolation in the ramp; t is clamped to [0, 1], NaN counts as 0.
 Color8 sampleRamp(const Ramp& ramp, double t) noexcept;
 /// `count` evenly spaced samples from the low end to the high end (count >= 2).
 std::vector<Color8> rampSamples(const Ramp& ramp, size_t count);
 /// Colour of a label value; ASPRS values above 255 use the categorical palette.
-Color8 labelColor(LabelPalette palette, uint32_t value) noexcept;
+Color8 labelColor(LabelPalette palette, uint32_t value, CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 /// By Cloud: a stable colour per file.
-Color8 cloudColor(FileId file) noexcept;
+Color8 cloudColor(FileId file, CanvasTheme canvasTheme = CanvasTheme::Dark) noexcept;
 
 }  // namespace pointloom::color

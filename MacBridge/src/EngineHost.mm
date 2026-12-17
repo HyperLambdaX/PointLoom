@@ -1,4 +1,4 @@
-#include "PointloomBridge/EngineHost.hpp"
+#include "PointLoomBridge/EngineHost.hpp"
 
 #include <dispatch/dispatch.h>
 #include <os/log.h>
@@ -111,6 +111,8 @@ void EngineHost::setPointSize(float pointSizePt) noexcept { impl_->engine->setPo
 void EngineHost::setSwitchPolicy(SwitchPolicy policy) noexcept { impl_->engine->setSwitchPolicy(policy); }
 
 void EngineHost::setLabelPalette(LabelPalette palette) noexcept { impl_->engine->setLabelPalette(palette); }
+
+void EngineHost::setCanvasTheme(CanvasTheme theme) noexcept { impl_->engine->setCanvasTheme(theme); }
 
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   impl_->engine->debugLoadSyntheticCloud(pointCount);

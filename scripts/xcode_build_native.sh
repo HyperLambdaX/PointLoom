@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the C++ libraries (PointloomCore, PointloomMetal, PointloomMacBridge)
-# with CMake for the Xcode build. Invoked by the "PointloomNative" aggregate
+# Builds the C++ libraries (PointLoomCore, PointLoomMetal, PointLoomMacBridge)
+# with CMake for the Xcode build. Invoked by the "PointLoomNative" aggregate
 # target in project.yml; CMake stays the single source of truth for which
 # files make up each library (docs/adr/ADR-020).
 set -euo pipefail
@@ -11,7 +11,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 root="${PROJECT_DIR:?run from Xcode or set PROJECT_DIR}"
 config="${CONFIGURATION:-Debug}"
 out="${POINTLOOM_NATIVE_DIR:?POINTLOOM_NATIVE_DIR is not set}"
-build_dir="${OBJROOT:?OBJROOT is not set}/PointloomNative/cmake-${config}"
+build_dir="${OBJROOT:?OBJROOT is not set}/PointLoomNative/cmake-${config}"
 
 case "${config}" in
   Debug) build_type=Debug ;;
@@ -31,4 +31,4 @@ cmake -S "${root}" -B "${build_dir}" \
   -DPOINTLOOM_BUILD_TESTS=OFF \
   -DPOINTLOOM_BUILD_TOOLS=OFF \
   -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY="${out}" > /dev/null
-cmake --build "${build_dir}" --target PointloomMacBridge -j "$(sysctl -n hw.ncpu)"
+cmake --build "${build_dir}" --target PointLoomMacBridge -j "$(sysctl -n hw.ncpu)"

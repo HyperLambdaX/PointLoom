@@ -3,7 +3,7 @@ import Dispatch
 import Foundation
 import Metal
 import Observation
-import PointloomBridge
+import PointLoomBridge
 import QuartzCore
 
 /// Implemented by the viewport so the model can ask for redraws.
@@ -108,6 +108,13 @@ final class EngineEventRelay: @unchecked Sendable {
     weak var model: EngineModel?
 }
 
+/// User choice for the viewport background; Auto follows the interface appearance.
+enum CanvasBackground: String, CaseIterable {
+    case auto = "Auto"
+    case dark = "Dark"
+    case light = "Light"
+}
+
 /// Owns the C++ engine for the App: forwards calls, publishes UI snapshots
 /// (only when their revision changes) and schedules the engine's deadlines
 /// with a one-shot timer (ADR-018). Holds no business logic.
@@ -131,6 +138,7 @@ final class EngineModel {
     private(set) var contentState = ContentState()
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
+    var canvasBackground: CanvasBackground = .auto
 
     /// The engine, as seen from Swift (a reference-counted bridge object that
     /// forwards the Facade; ADR-019).
@@ -283,6 +291,20 @@ final class EngineModel {
 
     // MARK: - Viewport and input
 
+    func resolvedCanvasTheme(systemIsDark: Bool) -> pointloom.CanvasTheme {
+        switch canvasBackground {
+        case .auto: systemIsDark ? .Dark : .Light
+        case .dark: .Dark
+        case .light: .Light
+        }
+    }
+
+    func syncCanvasTheme(systemIsDark: Bool, drawNow: Bool = false) {
+        engine?.setCanvasTheme(resolvedCanvasTheme(systemIsDark: systemIsDark))
+        afterEngineCall()
+        if drawNow { viewport?.drawPendingFrameNow() }
+    }
+
     func setViewport(widthPx: UInt32, heightPx: UInt32, backingScale: Float) {
         engine?.setViewport(widthPx, heightPx, backingScale)
         afterEngineCall()
@@ -319,9 +341,9 @@ final class EngineModel {
     }
 
     @discardableResult
-    func draw(drawable: CAMetalDrawable?, pass: MTLRenderPassDescriptor?) -> Bool {
+    func draw(drawable: CAMetalDrawable?, pass: MTLRenderPassDescriptor?, originPx: CGPoint) -> Bool {
         guard let engine else { return false }
-        let drawn = pointloom.mac.MetalViewRenderer.draw(engine, drawable, pass)
+        let drawn = pointloom.mac.MetalViewRenderer.draw(engine, drawable, pass, UInt32(originPx.x), UInt32(originPx.y))
         // Building the snapshot advances clock-driven animations, which may
         // have just finished (centring) or need the next deadline.
         scheduleDeadline()
@@ -466,7 +488,7 @@ final class EngineModel {
         content.inspectorVisible = s.inspectorVisible
         content.pickingPivot = s.pickingPivot
         let name = String(s.workspaceName)
-        content.title = name.isEmpty ? "Pointloom" : name
+        content.title = name.isEmpty ? "PointLoom" : name
         if content != contentState { contentState = content }
     }
 

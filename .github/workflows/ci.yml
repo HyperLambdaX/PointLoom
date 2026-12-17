@@ -47,7 +47,7 @@ jobs:
           cmake --build build -j "$(sysctl -n hw.ncpu)"
           ctest --test-dir build --output-on-failure
           # Show whether the GPU tests ran or were skipped (no Metal device on the runner).
-          build/Metal/PointloomMetalTests --reporter compact --verbosity high | tail -n 20
+          build/Metal/PointLoomMetalTests --reporter compact --verbosity high | tail -n 20
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -55,5 +55,5 @@ jobs:
       - name: App - build and test
         run: |
           xcodegen generate
-          xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Debug build
-          xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'platform=macOS'
+          xcodebuild -project PointLoom.xcodeproj -scheme PointLoom -configuration Debug build
+          xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'platform=macOS'

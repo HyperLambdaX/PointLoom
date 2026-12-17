@@ -20,7 +20,7 @@ final class RecentItems {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key: String
 
-    init(defaults: UserDefaults = .standard, key: String = "PointloomRecentItems") {
+    init(defaults: UserDefaults = .standard, key: String = "PointLoomRecentItems") {
         self.defaults = defaults
         self.key = key
         load()

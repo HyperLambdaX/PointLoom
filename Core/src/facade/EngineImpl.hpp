@@ -218,6 +218,7 @@ struct Engine::Impl final : BackendEventSink {
   void setPointSize(float pointSizePt);
   void setSwitchPolicy(SwitchPolicy policy);
   void setLabelPalette(LabelPalette palette);
+  void setCanvasTheme(CanvasTheme theme);
   void debugLoadSyntheticCloud(uint32_t pointCount);
   void debugSetCacheEnabled(bool enabled);
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale);
@@ -639,6 +640,7 @@ struct Engine::Impl final : BackendEventSink {
   /// attribute (SPEC 8.6). RGB first, so a file with colours shows them.
   ColorMode preferredColorMode_ = ColorMode::Rgb;
   LabelPalette labelPalette_ = LabelPalette::Categorical;
+  CanvasTheme canvasTheme_ = CanvasTheme::Dark;
   float pointSizePt_ = 2.0f;
   bool hudVisible_ = true;
   bool inspectorVisible_ = false;

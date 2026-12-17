@@ -149,6 +149,13 @@ void Engine::Impl::setLabelPalette(LabelPalette palette) {
   requestRedraw();
 }
 
+void Engine::Impl::setCanvasTheme(CanvasTheme theme) {
+  if (theme == canvasTheme_) return;
+  canvasTheme_ = theme;
+  markUiChanged();
+  requestRedraw();
+}
+
 std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
   std::vector<const DisplayCloud*> clouds;
   if (displayed_ && displayed_->pointCount > 0) {
@@ -158,9 +165,13 @@ std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
   for (const auto& [file, cloud] : overlayClouds_) {
     if (cloud.pointCount > 0) clouds.push_back(&cloud);
   }
+  // Draw denser clouds first so sparser extracted overlays (e.g. wires) win
+  // depth ties on coincident coordinates while keeping real 3D occlusion.
   if (clouds.size() > 1) {
-    std::sort(clouds.begin(), clouds.end(),
-              [&](const DisplayCloud* a, const DisplayCloud* b) { return rowRank(a->file) < rowRank(b->file); });
+    std::sort(clouds.begin(), clouds.end(), [&](const DisplayCloud* a, const DisplayCloud* b) {
+      if (a->pointCount != b->pointCount) return a->pointCount > b->pointCount;
+      return rowRank(a->file) < rowRank(b->file);
+    });
   }
   return clouds;
 }
@@ -458,16 +469,16 @@ UiSnapshot Engine::Impl::snapshot() const {
       legend.available = true;
       legend.low = ranges.heights.min.z / cloud.verticalUnit.metresPerUnit;
       legend.high = ranges.heights.max.z / cloud.verticalUnit.metresPerUnit;
-      legend.ramp = color::rampSamples(color::heightRamp(), kLegendRampSamples);
+      legend.ramp = color::rampSamples(color::heightRamp(canvasTheme_), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Intensity && ranges.intensityKnown) {
       legend.available = true;
       legend.low = ranges.intensityLo;
       legend.high = ranges.intensityHi;
-      legend.ramp = color::rampSamples(color::intensityRamp(), kLegendRampSamples);
+      legend.ramp = color::rampSamples(color::intensityRamp(canvasTheme_), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Label) {
       legend.classes.reserve(st.labelCounts.size());
       for (const LabelCount& c : st.labelCounts) {
-        legend.classes.push_back(LegendClass{c.value, c.points, color::labelColor(labelPalette_, c.value)});
+        legend.classes.push_back(LegendClass{c.value, c.points, color::labelColor(labelPalette_, c.value, canvasTheme_)});
       }
       legend.untrackedLabelPoints = st.untrackedLabelPoints;
     }
@@ -588,6 +599,7 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
   snap.pointSizePx = static_cast<float>(pointSizePt_ * viewport_.backingScale);
   snap.roundPoints = snap.pointSizePx > kRoundPointMinPx;
   snap.labelPalette = labelPalette_;
+  snap.theme = canvasTheme_;
   snap.interacting = interacting_;
   snap.viewRotation = toColumnMajor(camera::viewRotation(camera_));
   snap.projection = toColumnMajor(camera::projection(camera_, viewport_));
@@ -635,7 +647,7 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
       cloud.intensityHigh = static_cast<float>(ranges.intensityHi);
     }
     if (!(cloud.intensityHigh > cloud.intensityLow)) cloud.intensityHigh = cloud.intensityLow + 1.0f;
-    cloud.solidColor = color::cloudColor(c->file);
+    cloud.solidColor = color::cloudColor(c->file, canvasTheme_);
     cloud.dimmed = dimmed;
     // Global pick ids: one contiguous range per cloud, 0 means "no hit" (SPEC 7.3).
     if (nextPickId + cloud.pickPointCount > uint64_t{0xFFFFFFFFu}) {
@@ -652,9 +664,9 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     const float alpha = pivotMarkerAlpha(t);
     if (alpha > 0.0f && camera::isInFrustum(camera_, viewport_, camera_.pivotWorld)) {
       const ScreenPoint p = camera::project(camera_, viewport_, camera_.pivotWorld);
-      render::appendPivotMarker(snap.overlay, p.x, p.y, viewport_.backingScale, alpha);
+      render::appendPivotMarker(snap.overlay, p.x, p.y, viewport_.backingScale, alpha, canvasTheme_);
     }
-    render::appendAxisGizmo(snap.overlay, camera_, viewport_);
+    render::appendAxisGizmo(snap.overlay, camera_, viewport_, canvasTheme_);
   }
   submitPick(snap);
   if (lastFramePoints_ != previousFramePoints) markUiChanged();  // the performance panel shows it

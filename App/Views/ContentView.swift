@@ -1,5 +1,5 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 struct ContentView: View {
@@ -7,147 +7,273 @@ struct ContentView: View {
     let opener: WorkspaceOpener
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var dropTargeted = false
-    @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var viewport = CGRect.zero
-    @State private var inspectorUpdate: Task<Void, Never>?
-    private static let inspectorMinimum: CGFloat = 260
+    @State private var sidebarWidth: CGFloat = 260
+    @State private var sidebar = PanelMotion(open: true)
+    @State private var inspector = PanelMotion(open: false)
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
-                .navigationSplitViewColumnWidth(min: 240, ideal: 260, max: 320)
-        } detail: {
-            ZStack {
-                // The viewport stays below the toolbar: extending its dark
-                // background under the toolbar made the title unreadable in the
-                // light appearance and let the toolbar cover the HUD.
-                // The layout reads ContentState only; the overlays that show
-                // snapshot values (HUD, progress, failure, performance) read
-                // the snapshot themselves, so a file switch does not rebuild
-                // the window around them.
-                let state = model.contentState
-                if model.hasMetal {
-                    ViewportView(model: model, pickingPivot: state.pickingPivot)
-                } else {
-                    Color(red: 0.086, green: 0.094, blue: 0.114)
-                    Text(model.engineAvailable ? "Metal is not available on this Mac" : "The engine could not be started")
-                        .foregroundStyle(.secondary)
-                }
-                if !state.hasWorkspace && !state.hasData {
-                    EmptyStateView()
-                } else if !state.hasData && state.scanning {
-                    CenteredHint(text: "Scanning…")
-                } else if state.failedWithNothingShown {
-                    // Nothing on screen to dim: the viewport says why (SPEC 8.4).
-                    FailureHint(model: model)
-                }
-                if state.showProgress {
-                    LoadProgressOverlay(model: model)
-                }
-                HudView(model: model, sidebarVisible: columns != .detailOnly)
-                    .environment(\.colorScheme, .dark)
-                if dropTargeted {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .padding(6)
-                        .allowsHitTesting(false)
-                }
-            }
-            // Let the canvas shrink independently of the legend and key hints.
-            .frame(minWidth: 0, maxWidth: .infinity)
-            // An overlay, so the panels' text never sizes the window.
-            .overlay(alignment: .topLeading) {
-                HudTopRow {
-                    HudInfoPanel(model: model, sidebarVisible: columns != .detailOnly)
-                    HudToast(model: model).hudTopRowSlot(.toast)
-                    if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
-                }
-                .padding(12)
-                .environment(\.colorScheme, .dark)
-                .allowsHitTesting(false)
-            }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                viewport = frame
-            }
-            .toolbar { ViewToolbar(model: model, layout: .init(viewportWidth: viewport.width)) }
-        }
-        // Constrain the sidebar and canvas together. On macOS 26 a minimum
-        // on the detail column counts the inspector width twice.
-        .frame(minWidth: max(0, viewport.minX) + 400)
-        .inspector(isPresented: inspectorShown) {
-            InspectorColumn(model: model)
-                .background(InspectorSizing())
-                .inspectorColumnWidth(min: Self.inspectorMinimum, ideal: 300, max: 420)
-                .toolbar {
-                    if #available(macOS 26, *) {
-                        ToolbarSpacer(.flexible, placement: .primaryAction)
-                    }
-                    // SwiftUI moves this item to the window toolbar when the column closes.
-                    ToolbarItem(placement: .primaryAction) {
+        let shown = model.contentState.inspectorVisible
+        let leading = sidebar.reserved ? sidebarWidth + Panel.margin : 0
+        let trailing = inspector.reserved || shown ? Panel.inspectorWidth + Panel.margin : 0
+        let canvasScheme: ColorScheme = model.resolvedCanvasTheme(systemIsDark: colorScheme == .dark) == .Dark ? .dark : .light
+        GeometryReader { geometry in
+            let titleHeight: CGFloat = 52
+            let width = geometry.size.width - max(leading, 140) - trailing
+            Canvas(model: model, reselect: reselect, searchFocus: searchFocus,
+                   dropTargeted: dropTargeted, sidebarWidth: $sidebarWidth, titleHeight: titleHeight,
+                   interfaceScheme: colorScheme, canvasScheme: canvasScheme,
+                   sidebarProgress: sidebar.progress, inspectorProgress: inspector.progress)
+                .overlay(alignment: .top) {
+                    HStack(spacing: 12) {
                         Button {
-                            model.perform(.ToggleInspector)
+                            slide($sidebar, open: !sidebar.open)
                         } label: {
-                            Label("Inspector", systemImage: "sidebar.right")
+                            Label("Sidebar", systemImage: "sidebar.left")
+                                .font(.system(size: 16))
+                                .foregroundStyle(.primary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
                         }
-                        .help(model.contentState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
+                        .environment(\.colorScheme, sidebar.open ? colorScheme : canvasScheme)
+                        .help(sidebar.open ? "Hide Sidebar" : "Show Sidebar")
+                        .padding(.leading, 98)
+                        .padding(.trailing, max(0, leading - 130))
+                        Text(model.contentState.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(model.contentState.title)
+                            .environment(\.colorScheme, canvasScheme)
+                        Spacer(minLength: 0)
+                        ViewToolbar(model: model, layout: .init(viewportWidth: width))
+                            .fixedSize()
+                            .layoutPriority(1)
+                            .environment(\.colorScheme, canvasScheme)
+                            .padding(.trailing, max(0, trailing - 46))
+                        Button { model.perform(.ToggleInspector) } label: {
+                            Label("Inspector", systemImage: "sidebar.right")
+                                .font(.system(size: 16))
+                                .foregroundStyle(.primary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .environment(\.colorScheme, shown ? colorScheme : canvasScheme)
+                        .help(shown ? "Hide Inspector" : "Show Inspector")
+                        .padding(.trailing, 14)
                     }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(height: titleHeight)
+                    .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+                    .transaction { $0.animation = nil }
                 }
+                .ignoresSafeArea()
         }
-        // Keep the toggle at the trailing edge while the canvas toolbar changes layout.
-        .transaction(value: model.contentState.inspectorVisible) { transaction in
-            transaction.disablesAnimations = true
-            transaction.animation = nil
+        .frame(minWidth: max(800, leading + 400 + trailing), minHeight: 500)
+        .background(WindowChrome())
+        .navigationTitle(model.contentState.title)
+        .onAppear {
+            inspector = PanelMotion(open: shown)
+            model.syncCanvasTheme(systemIsDark: colorScheme == .dark)
         }
-        .navigationTitle(windowTitle)
-        // Let the split view enforce the combined minimum while the inspector is open.
-        .frame(minWidth: model.contentState.inspectorVisible ? nil : 800, minHeight: 500)
-        // A folder opens as a folder, a .pcd file (any letter case) as a single file.
+        .onChange(of: colorScheme) { _, scheme in model.syncCanvasTheme(systemIsDark: scheme == .dark, drawNow: true) }
+        .onChange(of: model.canvasBackground) { _, _ in model.syncCanvasTheme(systemIsDark: colorScheme == .dark, drawNow: true) }
+        .onChange(of: shown) { _, open in slide($inspector, open: open) }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, opener.canOpen(url) else { return false }
             return opener.open(url)
         } isTargeted: { dropTargeted = $0 }
     }
 
-    /// The core keeps whether the Inspector is shown (⌥⌘I, the toolbar button).
-    private var inspectorShown: Binding<Bool> {
-        Binding(get: { model.contentState.inspectorVisible }) { shown in
-            // AppKit can report both collapse and expansion during one layout.
-            // Toggling synchronously from didChangeCollapsed can start another
-            // layout before the first one finishes. Only forward the last change.
-            inspectorUpdate?.cancel()
-            guard shown != model.contentState.inspectorVisible else { return }
-            inspectorUpdate = Task { @MainActor in
-                guard !Task.isCancelled, shown != model.contentState.inspectorVisible else { return }
-                model.perform(.ToggleInspector)
-            }
+    // Compact before sliding in. Release the space only after sliding out.
+    private func slide(_ panel: Binding<PanelMotion>, open: Bool) {
+        panel.wrappedValue.reserved = true
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25), completionCriteria: .removed) {
+            panel.wrappedValue.progress = open ? 1 : 0
+        } completion: {
+            if !panel.wrappedValue.open { panel.wrappedValue.reserved = false }
         }
     }
-
-    private var windowTitle: String { model.contentState.title }
 }
 
-/// The default inspector behavior can grow the window by an entire column
-/// on quick reopen. Let the existing panel and canvas minima decide instead.
-private struct InspectorSizing: NSViewRepresentable {
+/// Use AppKit's unified margins for the standard window buttons. An empty,
+/// transparent toolbar lets the canvas header receive clicks and lay out its
+/// controls in the same pass as the panels, including during live resize.
+private struct WindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
     func updateNSView(_ view: Anchor, context: Context) {}
 
     final class Anchor: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let split = view as? NSSplitView,
-                   let controller = split.delegate as? NSSplitViewController,
-                   let inspector = controller.splitViewItems.first(where: { $0.behavior == .inspector }) {
-                    inspector.collapseBehavior = .useConstraints
-                    return
+            guard let window, window.toolbar == nil else { return }
+            let toolbar = NSToolbar(identifier: "PointLoomHeader")
+            toolbar.displayMode = .iconOnly
+            window.toolbarStyle = .unified
+            window.toolbar = toolbar
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+        }
+    }
+}
+
+private struct PanelMotion {
+    var progress: CGFloat
+    var reserved: Bool
+    var open: Bool { progress > 0 }
+
+    init(open: Bool) {
+        progress = open ? 1 : 0
+        reserved = open
+    }
+}
+
+private enum Panel {
+    static let margin: CGFloat = 8
+    static let inspectorWidth: CGFloat = 280
+}
+
+private extension View {
+    func floatingPanel(width: CGFloat, top: CGFloat, scheme: ColorScheme) -> some View {
+        let backing = scheme == .dark
+            ? Color(red: 0.114, green: 0.125, blue: 0.15).opacity(0.87)
+            : Color(red: 0.96, green: 0.965, blue: 0.975).opacity(0.86)
+        return padding(.top, top)
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            // Limit the desktop tint that Liquid Glass samples near window edges.
+            .background(backing)
+            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .floatingGlass(radius: 19)
+    }
+}
+
+/// Interpolate panel positions, HUD insets and Metal scissor together.
+private struct Canvas: View, Animatable {
+    let model: EngineModel
+    let reselect: ReselectMonitor
+    let searchFocus: SearchFocus
+    let dropTargeted: Bool
+    @Binding var sidebarWidth: CGFloat
+    let titleHeight: CGFloat
+    let interfaceScheme: ColorScheme
+    let canvasScheme: ColorScheme
+    @State private var dragStart: CGFloat?
+    var sidebarProgress: CGFloat
+    var inspectorProgress: CGFloat
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(sidebarProgress, inspectorProgress) }
+        set {
+            sidebarProgress = newValue.first
+            inspectorProgress = newValue.second
+        }
+    }
+
+    private var sidebarVisible: Bool { sidebarProgress > 0 }
+
+    private var resizeHandle: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = dragStart ?? sidebarWidth
+                    dragStart = start
+                    sidebarWidth = min(320, max(240, start + drag.translation.width))
                 }
-                ancestor = view.superview
+                .onEnded { _ in dragStart = nil })
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let state = model.contentState
+            let left = (sidebarWidth + Panel.margin) * sidebarProgress
+            let right = (Panel.inspectorWidth + Panel.margin) * inspectorProgress
+            ZStack {
+                if model.hasMetal {
+                    ViewportView(model: model, pickingPivot: state.pickingPivot,
+                                 canvasInsets: EdgeInsets(top: titleHeight, leading: left,
+                                                          bottom: 0, trailing: right))
+                        .ignoresSafeArea()
+                } else {
+                    (canvasScheme == .dark
+                        ? Color(red: 0.086, green: 0.094, blue: 0.114)
+                        : Color(red: 0.92, green: 0.93, blue: 0.94))
+                        .ignoresSafeArea()
+                }
+                hud.padding(.top, titleHeight).padding(.leading, left).padding(.trailing, right)
+            }
+            .overlay(alignment: .leading) {
+                if sidebarVisible {
+                    SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
+                        .listStyle(.sidebar)
+                        .scrollContentBackground(.hidden)
+                        .floatingPanel(width: sidebarWidth, top: titleHeight - Panel.margin, scheme: interfaceScheme)
+                        .overlay(alignment: .trailing) { resizeHandle }
+                        .padding([.vertical, .leading], Panel.margin)
+                        .offset(x: left - sidebarWidth - Panel.margin)
+                        .ignoresSafeArea()
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if inspectorProgress > 0 {
+                    InspectorView(model: model)
+                        .floatingPanel(width: Panel.inspectorWidth, top: titleHeight, scheme: interfaceScheme)
+                        .padding([.vertical, .trailing], Panel.margin)
+                        .offset(x: Panel.inspectorWidth + Panel.margin - right)
+                        .ignoresSafeArea()
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .transaction { $0.animation = nil }
+        }
+    }
+
+    private var hud: some View {
+        let state = model.contentState
+        return ZStack {
+            if !model.hasMetal {
+                Text(model.engineAvailable ? "Metal is not available on this Mac" : "The engine could not be started")
+                    .foregroundStyle(.secondary)
+            } else if !state.hasWorkspace && !state.hasData {
+                EmptyStateView()
+            } else if !state.hasData && state.scanning {
+                CenteredHint(text: "Scanning…")
+            } else if state.failedWithNothingShown {
+                // Nothing on screen to dim: the viewport says why (SPEC 8.4).
+                FailureHint(model: model)
+            }
+            if state.showProgress {
+                LoadProgressOverlay(model: model)
+            }
+            HudView(model: model, sidebarVisible: sidebarVisible)
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.accentColor, lineWidth: 3)
+                    .padding(6)
+                    .allowsHitTesting(false)
             }
         }
+        // Let the canvas shrink independently of the legend and key hints.
+        .frame(minWidth: 0, maxWidth: .infinity)
+        // An overlay, so the panels' text never sizes the window.
+        .overlay(alignment: .topLeading) {
+            HudTopRow {
+                HudInfoPanel(model: model, sidebarVisible: sidebarVisible)
+                HudToast(model: model).hudTopRowSlot(.toast)
+                if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
+            }
+            .padding(12)
+            .allowsHitTesting(false)
+        }
+        .environment(\.colorScheme, canvasScheme)
     }
 }
 
@@ -157,21 +283,6 @@ struct EmptyStateView: View {
     }
 }
 
-/// The Inspector's column. SwiftUI keeps an inspector's content alive while
-/// it is hidden, so the Inspector (which reads the whole snapshot) is built
-/// only while it is shown: hidden, it must not be updated on every switch.
-struct InspectorColumn: View {
-    let model: EngineModel
-
-    var body: some View {
-        if model.contentState.inspectorVisible {
-            InspectorView(model: model)
-                .contentMargins(.top, 8, for: .scrollContent)
-        } else {
-            Color.clear
-        }
-    }
-}
 
 /// Why the selected file could not be read, when no cloud is on screen.
 struct FailureHint: View {
@@ -188,7 +299,7 @@ struct CenteredHint: View {
     var body: some View {
         Text(text)
             .font(.callout)
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(.secondary)
             .allowsHitTesting(false)
     }
 }
@@ -196,7 +307,7 @@ struct CenteredHint: View {
 #if DEBUG
 @MainActor
 private func previewOpener(_ model: EngineModel) -> WorkspaceOpener {
-    WorkspaceOpener(model: model, recents: RecentItems(defaults: UserDefaults(suiteName: "PointloomPreview") ?? .standard))
+    WorkspaceOpener(model: model, recents: RecentItems(defaults: UserDefaults(suiteName: "PointLoomPreview") ?? .standard))
 }
 
 #Preview("Synthetic Cloud") {

@@ -50,7 +50,7 @@ def write(out_dir: pathlib.Path, name, version, point_format, epsg, rgb8, extra)
     header = laspy.LasHeader(point_format=point_format, version=version)
     header.scales = np.array([1e-7, 1e-7, 0.01] if geographic else [0.01, 0.01, 0.01])
     header.offsets = np.array([117.0, 31.0, 0.0] if geographic else [500000.0, 3500000.0, 50.0])
-    header.system_identifier = "Pointloom fixtures"
+    header.system_identifier = "PointLoom fixtures"
     header.generating_software = f"laspy {laspy.__version__}"
     if extra:
         header.add_extra_dims([

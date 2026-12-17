@@ -34,7 +34,7 @@ class OffscreenTarget {
   /// Renders the snapshot (and its pick passes, when `picks` is given) and
   /// waits for the GPU. Returns the GPU time in ms.
   double render(MetalRenderer& renderer, MetalAllocator& allocator, const RenderSceneSnapshot& snapshot, Image* out,
-                std::vector<PickReadback>* picks = nullptr);
+                std::vector<PickReadback>* picks = nullptr, uint32_t leftPx = 0, uint32_t topPx = 0);
 
   uint32_t width() const noexcept { return width_; }
   uint32_t height() const noexcept { return height_; }

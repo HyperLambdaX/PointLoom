@@ -533,7 +533,7 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
       row.versionMinor = e->header->las->versionMinor;
     }
     row.visible = isVisible(id);  // single mode has no display toggles
-    row.color = color::cloudColor(id);
+    row.color = color::cloudColor(id, canvasTheme_);
     row.pinned = pinned(id);
     row.precisionWarning = e->precisionWarning;
     rows.push_back(std::move(row));
@@ -568,6 +568,7 @@ uint64_t Engine::Impl::rowsRevision() const noexcept {
   // The entries' content has its own revision; the states are folded into a
   // digest, so whatever changes a row (and only that) moves the revision.
   uint64_t key = 0xcbf29ce484222325ull ^ workspace_.revision();
+  key ^= static_cast<uint64_t>(canvasTheme_) * 0x517cc1b727220a95ull;
   auto mix = [&key](uint64_t v) {
     key ^= v + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
   };

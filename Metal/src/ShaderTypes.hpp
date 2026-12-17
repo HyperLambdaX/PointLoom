@@ -66,7 +66,9 @@ struct BackgroundUniforms {
   float top[4];     // sRGB values
   float bottom[4];
   float heightPx;
-  float pad[3];
+  float widthPx;
+  float radialStrength;
+  float pad;
 };
 static_assert(sizeof(BackgroundUniforms) == 48);
 
