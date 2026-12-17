@@ -47,6 +47,20 @@ inline Mat4f toColumnMajor(const Mat3d& m) noexcept {
 /// removal on Apple GPUs, so small points avoid it).
 inline constexpr float kRoundPointMinPx = 3.0f;
 
+/// Eye-Dome Lighting (SPEC 8.6): a post pass over the frame's depth that
+/// darkens each point pixel by how much nearer its neighbours are (in log2 of
+/// the distance), so shapes read without colour cues. The background is left
+/// alone; a neighbour on the background counts as `backgroundStep`, which
+/// outlines the silhouettes.
+struct EdlSettings {
+  bool enabled = false;
+  float radiusPx = 2.0f;         // distance of the 8 neighbours
+  float strength = 300.0f;       // shade = exp(-strength * mean step)
+  float backgroundStep = 0.004f;  // log2 step counted for a background neighbour
+};
+/// Neighbour distance in points; the core scales it by the backing scale.
+inline constexpr float kEdlRadiusPt = 1.0f;
+
 struct DrawCloud {
   AllocationId positions = 0;
   AllocationId intensity = 0;  // 0 when absent
@@ -69,6 +83,7 @@ struct DrawCloud {
   float intensityLow = 0.0f;
   float intensityHigh = 1.0f;
   Color8 solidColor;  // By Cloud
+  LabelPalette labelPalette = LabelPalette::Categorical;  // Label: Categorical or Asprs, per cloud
   bool dimmed = false;
   uint32_t pickIdBase = 1;  // first global pick id; 0 means "no hit"
 };
@@ -104,8 +119,8 @@ struct RenderSceneSnapshot {
   Mat4f projection{};
   float pointSizePx = 2.0f;
   bool roundPoints = false;  // pointSizePx > kRoundPointMinPx
-  LabelPalette labelPalette = LabelPalette::Categorical;
   CanvasTheme theme = CanvasTheme::Dark;
+  EdlSettings edl;
   std::vector<DrawCloud> clouds;
   bool interacting = false;
   /// Drawn last, in order, without depth testing.

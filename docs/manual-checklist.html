@@ -16,6 +16,7 @@
   main { max-width: 980px; margin: 0 auto; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   h2 { font-size: 17px; margin: 28px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
   p.note { color: var(--muted); margin: 4px 0 12px; }
   .item { display: grid; grid-template-columns: 22px 1fr auto; gap: 4px 10px; align-items: start;
           background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
@@ -44,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（审阅 PR #4 / #5 后的修正分支 <code>review-followups</code>）</p>
+<p class="meta">最后更新：2026-12-17（M7 第 1 阶段，分支 <code>m7-1-rendering</code>）</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -144,6 +145,49 @@
 
 <h2>四、M7 各阶段的手动检查</h2>
 <p class="note">每个阶段完成后在这里补充。</p>
+
+<h3>第 1 阶段：EDL + Label 调色板</h3>
+
+<div class="item" data-id="m7-1-edl-white">
+  <input type="checkbox"><span class="title">EDL 让全白点云有立体感</span><span class="tag todo">待测</span>
+  <div class="body">
+    打开 RGB 全白的那个 DJI Terra LAS，用 View ▸ Eye-Dome Lighting 或 Inspector ▸ Display 的开关打开 EDL：
+    <ol>
+      <li>杆塔、导线、树和地面起伏都看得出来；关掉 EDL 又是一整片白色。两个开关状态同步。</li>
+      <li>Inspector ▸ Display ▸ Canvas Background 切到 Light 和 Dark，都清楚。</li>
+      <li>转动中心标记和右下角方向轴没有被压暗。</li>
+      <li>打开、收起侧边栏和 Inspector，视口边缘没有一圈深色。</li>
+      <li>按住 ← 连续旋转（交互帧只画点预算内的点），明暗没有明显闪烁；停手后恢复完整绘制。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-1-edl-color">
+  <input type="checkbox"><span class="title">EDL 在彩色点云上的效果</span><span class="tag todo">待测</span>
+  <div class="body">打开另外两个彩色 DJI 文件，开 EDL：导线和树冠多一圈深色轮廓，颜色本身不变暗。如果觉得轮廓太重或太轻，告诉我（参数是核心里的常量：半径 1 pt、强度 300、背景邻居 0.004）。</div>
+</div>
+
+<div class="item" data-id="m7-1-edl-perf">
+  <input type="checkbox"><span class="title">EDL 打开后的交互帧率</span><span class="tag todo">待测</span>
+  <div class="body">Debug ▸ 加载 1000 万点合成点云（或 <code>-PointLoomSyntheticPoints 10000000</code>），开 EDL 按住 → 连续旋转，打开性能面板看帧率和 GPU 时间，和关掉 EDL 时一样。我测的是开、关都约 58 fps（当时系统负载较高，1000 点时也是 58.6 fps），GPU 每帧 9.4–9.7 ms。</div>
+</div>
+
+<div class="item" data-id="m7-1-persist">
+  <input type="checkbox"><span class="title">显示偏好保存到下次启动</span><span class="tag todo">待测</span>
+  <div class="body">改点大小（+ / − 或 Inspector 步进器）、打开 EDL、把 Canvas Background 设成 Light，退出再打开：三项都保留。Camera on Switch 这一阶段还不保存（第 2 阶段的设置窗口负责）。</div>
+</div>
+
+<div class="item" data-id="m7-1-label-palette">
+  <input type="checkbox"><span class="title">Label 调色板：LAS 默认 ASPRS，PCD 默认分类调色板</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>打开带分类的 LAS（比如 M6 验证数据包里点格式 3 / 6 的样本），按 4：色标写 ASPRS 英文类别名（Ground 等）。DJI Terra 的文件全是 0 类，显示灰色的 "Created, Never Classified"。</li>
+      <li>打开带 label 字段的 PCD，按 4：分类调色板，色标只写数字。</li>
+      <li>多云模式下同时显示 LAS 和 PCD：各用各的调色板；切换活动点云时色标跟着变。</li>
+      <li>View ▸ Color ▸ Label Colors 改成 Categorical 或 ASPRS Classes：所有点云都用选定的；改回 Automatic 恢复按格式。</li>
+    </ol>
+  </div>
+</div>
 
 </main>
 <script>

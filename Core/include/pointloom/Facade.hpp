@@ -129,8 +129,10 @@ struct PointerEvent {
 enum class DisplayMode : uint8_t { Single, Overlay };
 enum class ColorMode : uint8_t { Height, Intensity, Rgb, Label, ByCloud };
 enum class CanvasTheme : uint8_t { Dark, Light };
-/// Colours for ColorMode::Label: a fixed categorical palette, or the ASPRS classes.
-enum class LabelPalette : uint8_t { Categorical, Asprs };
+/// Colours for ColorMode::Label: a fixed categorical palette, or the ASPRS
+/// classes. Automatic (the default) picks per cloud: ASPRS for LAS, whose
+/// classification is defined as ASPRS classes, categorical for PCD (SPEC 8.6).
+enum class LabelPalette : uint8_t { Categorical, Asprs, Automatic };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
 enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
 enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
@@ -301,6 +303,8 @@ struct LegendInfo {
   /// Label: every label value of the active cloud with its point count,
   /// ascending (counted over all points while decoding).
   std::vector<LegendClass> classes;
+  /// The palette of `classes`: the active cloud's (Categorical or Asprs, never Automatic).
+  LabelPalette labelPalette = LabelPalette::Categorical;
   /// Points whose label value was not counted individually (too many
   /// distinct values); they are not part of `classes`.
   uint64_t untrackedLabelPoints = 0;
@@ -475,7 +479,8 @@ struct UiSnapshot {
   bool hasIntensity = false;
   bool hasColors = false;
   bool hasLabels = false;
-  LabelPalette labelPalette = LabelPalette::Categorical;
+  LabelPalette labelPalette = LabelPalette::Automatic;  // the choice in View ▸ Color ▸ Label Colors
+  bool eyeDomeLighting = false;
   SwitchPolicy switchPolicy = SwitchPolicy::Smart;
   HudInfo hud;
   LegendInfo legend;
@@ -531,6 +536,8 @@ class Engine {
   void setLabelPalette(LabelPalette palette) noexcept;
   /// Resolved viewport theme (dark or light canvas); updates ramps, palettes and overlays.
   void setCanvasTheme(CanvasTheme theme) noexcept;
+  /// Eye-Dome Lighting post pass on or off (SPEC 8.6, M7). Off by default.
+  void setEyeDomeLighting(bool enabled) noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;

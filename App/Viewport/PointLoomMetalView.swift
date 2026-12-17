@@ -251,6 +251,9 @@ struct ViewportView: NSViewRepresentable {
         view.colorPixelFormat = pointloom.mac.MetalViewRenderer.colorPixelFormat()
         view.depthStencilPixelFormat = pointloom.mac.MetalViewRenderer.depthPixelFormat()
         view.clearDepth = 0.0  // reverse-Z
+        // Eye-Dome Lighting reads the depth after the points (SPEC 8.6).
+        view.depthStencilStorageMode = .private
+        view.depthStencilAttachmentTextureUsage = [.renderTarget, .shaderRead]
         view.framebufferOnly = true
         // Explicit drawing: MTKView never draws on its own; the view's display link calls draw().
         view.isPaused = true

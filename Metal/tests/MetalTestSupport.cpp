@@ -17,7 +17,7 @@ OffscreenTarget::OffscreenTarget(MetalContext& context, uint32_t width, uint32_t
 
   NS::SharedPtr<MTL::TextureDescriptor> depthDesc = NS::RetainPtr(
       MTL::TextureDescriptor::texture2DDescriptor(MTL::PixelFormatDepth32Float, width, height, false));
-  depthDesc->setUsage(MTL::TextureUsageRenderTarget);
+  depthDesc->setUsage(MTL::TextureUsageRenderTarget | MTL::TextureUsageShaderRead);  // Eye-Dome Lighting reads it
   depthDesc->setStorageMode(MTL::StorageModePrivate);
   depth_ = NS::TransferPtr(device->newTexture(depthDesc.get()));
 

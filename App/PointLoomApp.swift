@@ -16,6 +16,11 @@ struct PointLoomApp: App {
     init() {
         let model = EngineModel()
         model.observeFocusLoss()
+        // Display choices from the last launch, except while hosting the
+        // App tests (they must not change the user's settings).
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            model.restorePreferences(from: .standard)
+        }
         let recents = RecentItems()
         let opener = WorkspaceOpener(model: model, recents: recents)
         let keyboard = KeyboardRouter(model: model)

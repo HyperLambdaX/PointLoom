@@ -15,6 +15,10 @@ private struct DisplaySettings: View {
                     Stepper("Point Size", value: pointSize, in: 1...8)
                         .labelsHidden()
                 }
+                Toggle("Eye-Dome Lighting", isOn: eyeDomeLighting)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Shade points by depth so shapes read without color")
                 HStack(spacing: 6) {
                     Text("Canvas Background")
                     Spacer(minLength: 6)
@@ -46,6 +50,10 @@ private struct DisplaySettings: View {
             }
             .padding(.top, 4)
         }
+    }
+
+    private var eyeDomeLighting: Binding<Bool> {
+        Binding(get: { model.toolbarState.eyeDomeLighting }, set: { model.setEyeDomeLighting($0) })
     }
 
     private var canvasBackground: Binding<CanvasBackground> {
