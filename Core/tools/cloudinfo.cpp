@@ -231,10 +231,12 @@ FileReport inspectFile(const fs::path& path, const Options& opt, Buffers& buffer
   }
   if (header.crs.source != io::CrsSource::None) {
     const io::CoordinateSystem& crs = header.crs;
-    std::printf("  %-20s %s \"%s\" EPSG:%u%s, vertical \"%s\" EPSG:%u, units %s / %s\n", "coordinate system",
-                crs.source == io::CrsSource::Wkt ? "WKT" : "GeoTIFF", crs.name.c_str(), crs.epsg,
-                crs.geographic ? " (geographic)" : "", crs.verticalName.c_str(), crs.verticalEpsg,
-                unitLabel(crs.horizontal).c_str(), unitLabel(crs.vertical).c_str());
+    std::printf("  %-20s %s \"%s\" EPSG:%u%s", "coordinate system", crs.source == io::CrsSource::Wkt ? "WKT" : "GeoTIFF",
+                crs.name.c_str(), crs.epsg, crs.geographic ? " (geographic)" : "");
+    if (crs.verticalEpsg != 0 || !crs.verticalName.empty()) {  // no vertical system given: nothing to show
+      std::printf(", vertical \"%s\" EPSG:%u", crs.verticalName.c_str(), crs.verticalEpsg);
+    }
+    std::printf(", units %s / %s\n", unitLabel(crs.horizontal).c_str(), unitLabel(crs.vertical).c_str());
   }
   std::printf("  %-20s %s source, %s valid, %s loaded", "points", groupDigits(s.sourcePointCount).c_str(),
               groupDigits(s.validPointCount).c_str(), groupDigits(s.loadedPointCount).c_str());

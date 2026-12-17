@@ -45,6 +45,9 @@ struct PointloomApp: App {
         // `-PointloomBench stress|switching|overlay|rotation` runs a Debug menu
         // measurement once a cloud is on screen and prints the result;
         // `-PointloomBenchQuit YES` quits afterwards (docs/perf.md).
+        // `cadence` switches at a fixed interval (`-PointloomBenchInterval <ms>`,
+        // `-PointloomBenchSamples <n>`, `-PointloomBenchWindow <w>x<h>` in
+        // points); scripts/measure_cadence.sh runs it per format and interval.
         if let which = UserDefaults.standard.string(forKey: "PointloomBench") {
             let quit = UserDefaults.standard.bool(forKey: "PointloomBenchQuit")
             Task { @MainActor in
@@ -60,6 +63,15 @@ struct PointloomApp: App {
                 switch which {
                 case "stress": result = await bench.runStressTest().text
                 case "switching": result = await bench.measureSwitching()
+                case "cadence":
+                    let defaults = UserDefaults.standard
+                    let interval = defaults.integer(forKey: "PointloomBenchInterval")
+                    let samples = defaults.integer(forKey: "PointloomBenchSamples")
+                    let size = (defaults.string(forKey: "PointloomBenchWindow") ?? "")
+                        .split(separator: "x").compactMap { Double($0) }
+                    result = await bench.measureCadence(
+                        intervalMs: interval > 0 ? interval : 165, wanted: samples > 0 ? samples : 100,
+                        window: size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil)
                 case "overlay":
                     let clouds = UserDefaults.standard.integer(forKey: "PointloomBenchClouds")
                     result = await bench.measureOverlay(clouds: clouds > 1 ? clouds : 3)
