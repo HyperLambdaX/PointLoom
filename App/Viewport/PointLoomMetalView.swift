@@ -85,6 +85,18 @@ final class PointLoomMetalView: MTKView {
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // VoiceOver: one element for the 3D view, named after what it shows.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityRoleDescription() -> String? { "3D view" }
+    override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated { model.map { Formatting.viewportAccessibilityLabel($0.snapshot) } ?? "Point cloud view" }
+    }
+    override func accessibilityHelp() -> String? {
+        "Drag to rotate, right-drag to pan, scroll to zoom. Up and down arrows switch files, "
+            + "left and right arrows rotate, F fits the view, P picks a pivot."
+    }
+
     private var scale: CGFloat { window?.backingScaleFactor ?? 2.0 }
 
     // Pixel alignment is shared by the scissor, pointer conversion and cursor rect.

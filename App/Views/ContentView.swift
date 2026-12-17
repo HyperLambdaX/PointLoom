@@ -40,6 +40,7 @@ struct ContentView: View {
                         }
                         .environment(\.colorScheme, sidebar.open ? colorScheme : canvasScheme)
                         .help(sidebar.open ? "Hide Sidebar" : "Show Sidebar")
+                        .accessibilityLabel(sidebar.open ? "Hide Sidebar" : "Show Sidebar")
                         .padding(.leading, 98)
                         .padding(.trailing, max(0, leading - 130))
                         Text(model.contentState.title)
@@ -63,6 +64,7 @@ struct ContentView: View {
                         }
                         .environment(\.colorScheme, shown ? colorScheme : canvasScheme)
                         .help(shown ? "Hide Inspector" : "Show Inspector")
+                        .accessibilityLabel(shown ? "Hide Inspector" : "Show Inspector")
                         .padding(.trailing, 14)
                     }
                     .labelStyle(.iconOnly)
