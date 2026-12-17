@@ -146,9 +146,10 @@ MetalRenderer::MetalRenderer(MTL::Device* device, MTL::PixelFormat colorFormat, 
       makePipeline(device, lib, {"Background", "backgroundVertex", "backgroundFragment", colorFormat_, depthFormat_});
   overlayPipeline_ =
       makePipeline(device, lib, {"Overlay", "overlayVertex", "overlayFragment", colorFormat_, depthFormat_, true});
-  // Reverse-Z with >= so coincident points in later (sparser) overlay clouds win ties
-  // while still respecting real 3D occlusion.
-  depthTest_ = makeDepthState(device, MTL::CompareFunctionGreaterEqual, true);
+  // Reverse-Z: strict > for single/first cloud; >= only for later overlay clouds
+  // so coincident points in sparser overlays win ties without changing single-cloud order.
+  depthTest_ = makeDepthState(device, MTL::CompareFunctionGreater, true);
+  depthTestOverlay_ = makeDepthState(device, MTL::CompareFunctionGreaterEqual, true);
   depthIgnore_ = makeDepthState(device, MTL::CompareFunctionAlways, false);
 
   // Every ramp and palette, defined once in the core (ColorTables).
@@ -231,12 +232,13 @@ void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAlloc
   const FrameUniforms frame = frameUniforms(snapshot);
   if (!snapshot.clouds.empty()) {
     encoder->setRenderPipelineState(snapshot.roundPoints ? pointRound_.get() : pointSquare_.get());
-    encoder->setDepthStencilState(depthTest_.get());
     encoder->setVertexBytes(&frame, sizeof(frame), kBufferFrame);
     MTL::Buffer* activePalette = snapshot.theme == CanvasTheme::Light ? paletteLight_.get() : palette_.get();
     encoder->setVertexBuffer(activePalette, 0, kBufferPalette);
 
-    for (const DrawCloud& cloud : snapshot.clouds) {
+    for (size_t ci = 0; ci < snapshot.clouds.size(); ++ci) {
+      const DrawCloud& cloud = snapshot.clouds[ci];
+      encoder->setDepthStencilState(ci == 0 ? depthTest_.get() : depthTestOverlay_.get());
       MTL::Buffer* positions = allocator.buffer(cloud.positions);
       if (positions == nullptr || cloud.pointCount == 0) continue;
       uint64_t count = std::min(cloud.pointCount, capacityOf(positions, sizeof(PackedPosition)));
@@ -359,12 +361,13 @@ std::vector<PickTicket> MetalRenderer::encodePicks(const RenderSceneSnapshot& sn
     }
     encoder->setLabel(str("PointLoom pick"));
     encoder->setRenderPipelineState(snapshot.roundPoints ? pickRound_.get() : pickSquare_.get());
-    encoder->setDepthStencilState(depthTest_.get());
     MTL::ScissorRect scissor{NS::UInteger(x0), NS::UInteger(y0), NS::UInteger(x1 - x0), NS::UInteger(y1 - y0)};
     encoder->setScissorRect(scissor);
     const FrameUniforms frame = frameUniforms(snapshot);
     encoder->setVertexBytes(&frame, sizeof(frame), kBufferFrame);
-    for (const DrawCloud& cloud : snapshot.clouds) {
+    for (size_t ci = 0; ci < snapshot.clouds.size(); ++ci) {
+      const DrawCloud& cloud = snapshot.clouds[ci];
+      encoder->setDepthStencilState(ci == 0 ? depthTest_.get() : depthTestOverlay_.get());
       MTL::Buffer* positions = allocator.buffer(cloud.positions);
       if (positions == nullptr || cloud.pickPointCount == 0) continue;
       const uint64_t count = std::min(cloud.pickPointCount, capacityOf(positions, sizeof(PackedPosition)));
