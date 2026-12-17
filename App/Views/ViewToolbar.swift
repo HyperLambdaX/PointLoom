@@ -2,76 +2,80 @@ import AppKit
 import PointloomBridge
 import SwiftUI
 
-/// The window toolbar (SPEC 9.4): Single / Overlay, colour mode, point size,
-/// the camera policy for file switches (single mode only) and the Inspector
-/// toggle. Choices last for the session; Settings (M7) will keep them across
-/// launches.
+/// Choose a representation using the actual space between the two side panels.
+/// Reserve room for the window title and the inspector toggle when collapsed.
 struct ViewToolbar: ToolbarContent {
     let model: EngineModel
+    let layout: Layout
 
-    /// SPEC 8.6: 1-8 pt.
-    private static let pointSizes = [1, 2, 3, 4, 5, 6, 7, 8]
+    enum Layout {
+        case regular, compact, overflow
+
+        init(viewportWidth: CGFloat) {
+            if viewportWidth >= 660 {
+                self = .regular
+            } else if viewportWidth >= 390 {
+                self = .compact
+            } else {
+                self = .overflow
+            }
+        }
+    }
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Display Mode", selection: overlayMode) {
-                Text("Single").tag(false)
-                Text("Overlay").tag(true)
+        if layout == .overflow {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    modePicker
+                    Divider()
+                    colorChoices
+                } label: {
+                    Label("View Options", systemImage: "ellipsis")
+                }
+                .help("View Options")
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            .help("Single or Overlay (O)")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            ColorModeControl(state: model.toolbarState.colorMode) { action in model.perform(action) }
-                .help("Color Mode")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Point Size", selection: pointSize) {
-                ForEach(Self.pointSizes, id: \.self) { size in
-                    Text("\(size) pt").tag(size)
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                modePicker
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .help("Single or Overlay (O)")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if layout == .regular {
+                    ColorModeControl(state: model.toolbarState.colorMode) { action in model.perform(action) }
+                        .help("Color Mode")
+                } else {
+                    Menu(currentColorTitle) { colorChoices }
+                        .help("Color Mode")
                 }
             }
-            .pickerStyle(.menu)
-            .fixedSize()
-            .help("Point Size")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Camera on Switch", selection: switchPolicy) {
-                Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
-                Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
-                Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
-            }
-            .pickerStyle(.menu)
-            .fixedSize()
-            // Overlay mode keeps the view when the active cloud changes (SPEC 8.8).
-            .disabled(model.toolbarState.overlay)
-            .help("Camera on Switch")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                model.perform(.ToggleInspector)
-            } label: {
-                Label("Inspector", systemImage: "sidebar.right")
-            }
-            .help(model.toolbarState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
         }
     }
 
-    private var overlayMode: Binding<Bool> {
-        Binding(get: { model.toolbarState.overlay }, set: { model.setOverlayMode($0) })
+    private var modePicker: some View {
+        Picker("Display Mode", selection: Binding(get: { model.toolbarState.overlay },
+                                                 set: { model.setOverlayMode($0) })) {
+            Text("Single").tag(false)
+            Text("Overlay").tag(true)
+        }
     }
 
-    private var pointSize: Binding<Int> {
-        Binding(get: { model.toolbarState.pointSize },
-                set: { model.setPointSize(Float($0)) })
+    private var currentColorTitle: String {
+        let state = model.toolbarState.colorMode
+        guard state.hasData else { return "Color" }
+        return ColorModeControl.segments.first { $0.mode == state.mode }?.title ?? "Color"
     }
 
-    private var switchPolicy: Binding<UInt8> {
-        Binding(get: { model.toolbarState.switchPolicy },
-                set: { raw in
-                    if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
-                })
+    private var colorChoices: some View {
+        let state = model.toolbarState.colorMode
+        return ForEach(ColorModeControl.segments, id: \.title) { segment in
+            Toggle(segment.title, isOn: Binding(
+                get: { state.hasData && state.mode == segment.mode },
+                set: { _ in model.perform(segment.action) }
+            ))
+            .disabled(!state.isEnabled(segment.mode))
+        }
     }
 }
 
@@ -89,6 +93,15 @@ struct ColorModeControl: NSViewRepresentable {
         var hasLabels = false
 
         init() {}
+
+        func isEnabled(_ mode: pointloom.ColorMode) -> Bool {
+            switch mode {
+            case .Intensity: return hasIntensity
+            case .Rgb: return hasColors
+            case .Label: return hasLabels
+            default: return hasData
+            }
+        }
 
         init(_ s: pointloom.UiSnapshot) {
             mode = s.colorMode
@@ -133,9 +146,8 @@ struct ColorModeControl: NSViewRepresentable {
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.perform = perform
         let s = state
-        let available: [Bool] = [s.hasData, s.hasIntensity, s.hasColors, s.hasLabels, s.hasData]
-        for (index, enabled) in available.enumerated() {
-            control.setEnabled(enabled, forSegment: index)
+        for (index, segment) in Self.segments.enumerated() {
+            control.setEnabled(s.isEnabled(segment.mode), forSegment: index)
         }
         if s.hasData, let index = Self.segments.firstIndex(where: { $0.mode == s.mode }) {
             control.selectedSegment = index

@@ -59,19 +59,21 @@ struct HudView: View {
     }
 }
 
-/// The HUD's top-left panel: the file name, then counts and size, then the
-/// status (loading, failure, subset, ...). Hidden with the HUD (H).
+/// Keep the file identity visible when Info describes a different selection.
 struct HudInfoPanel: View {
     let model: EngineModel
+    var showingInfo = false
 
     var body: some View {
         let snapshot = model.snapshot
         let hud = snapshot.hud
         let name = hud.displayed != 0 ? String(hud.displayedName) : String(hud.selectedName)
-        let lines = Formatting.hudLines(snapshot)
+        let compact = showingInfo && hud.status == .Idle && hud.displayed != 0
+            && hud.displayed == hud.selected && !hud.displayedRemoved
+        let lines = Formatting.hudLines(snapshot, compact: compact)
         if snapshot.hudVisible && (!name.isEmpty || !lines.isEmpty) {
             VStack(alignment: .leading, spacing: 2) {
-                if !name.isEmpty {
+                if !compact && !name.isEmpty {
                     Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
@@ -212,7 +214,7 @@ struct HudTopRow: Layout {
 
 enum Formatting {
     /// Lines under the file name: counts and size, then the status.
-    static func hudLines(_ s: pointloom.UiSnapshot) -> [String] {
+    static func hudLines(_ s: pointloom.UiSnapshot, compact: Bool = false) -> [String] {
         let hud = s.hud
         var lines: [String] = []
         // Overlay mode: the counts describe the active cloud, once it is on screen.
@@ -221,7 +223,9 @@ enum Formatting {
             if hud.total > 0 && hud.displayed == hud.selected && hud.index > 0 {
                 parts.append("\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())")
             }
-            parts.append("\(hud.loadedPointCount.formatted(.number)) pts")
+            if !compact {
+                parts.append("\(hud.loadedPointCount.formatted(.number)) pts")
+            }
             parts.append(extent(hud.extent, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit,
                                 geographic: hud.geographic))
             lines.append(parts.joined(separator: " · "))
