@@ -64,10 +64,7 @@ class MetalRenderer {
   MTL::PixelFormat colorFormat() const noexcept { return colorFormat_; }
   MTL::PixelFormat depthFormat() const noexcept { return depthFormat_; }
   Background background;
-  Background lightBackground{
-      {0xD9 / 255.0, 0xDC / 255.0, 0xE1 / 255.0},
-      {0xCC / 255.0, 0xD0 / 255.0, 0xD7 / 255.0},
-  };
+  Background lightBackground;  // both set from the core's themes (ColorTables)
   const Background& backgroundFor(CanvasTheme theme) const noexcept {
     return theme == CanvasTheme::Light ? lightBackground : background;
   }

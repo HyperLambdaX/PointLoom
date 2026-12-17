@@ -142,6 +142,9 @@ final class ViewportTests: XCTestCase {
         XCTAssertFalse(control.isEnabled(forSegment: 3))
         XCTAssertTrue(control.isEnabled(forSegment: 4))
         XCTAssertEqual(control.selectedSegment, 0, "no colours: Height (SPEC 8.6)")
+        // A click must not keep the focus: ← / → rotate the view (SPEC 8.5).
+        XCTAssertEqual(control.acceptsFirstResponder, NSApp.isFullKeyboardAccessEnabled)
+        XCTAssertEqual(control.canBecomeKeyView, NSApp.isFullKeyboardAccessEnabled)
 
         control.triggerSegment(1)
         XCTAssertEqual(model.snapshot.colorMode, .Intensity)
