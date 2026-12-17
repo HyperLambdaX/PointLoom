@@ -86,9 +86,15 @@ for fmt in ${formats}; do
   esac
   dir="${data}/${fmt}"
   mkdir -p "${dir}"
-  # Output folders and logs can share the data directory.
-  existing="$(find "${dir}" -mindepth 1 -maxdepth 1 \( -iname '*.las' -o -iname '*.laz' -o -iname '*.pcd' \) -print -quit)"
-  if [[ -n "${existing}" ]]; then
+  # The App scans recursively. Only the seven expected paths may contribute
+  # clouds, even when logs or results are stored below the input folder.
+  cloud_count="$(find -H "${dir}" -mindepth 1 -name '.*' -prune -o \
+    \( -iname '*.las' -o -iname '*.laz' -o -iname '*.pcd' \) -print0 | LC_ALL=C tr -cd '\000' | wc -c)"
+  if (( cloud_count > 7 )); then
+    echo "measure_cadence: extra clouds in ${dir}; use a dedicated data folder" >&2
+    exit 2
+  fi
+  if (( cloud_count > 0 )); then
     for i in 1 2 3 4 5 6 7; do
       if [[ ! -f "${dir}/${i}.${fmt}" ]]; then
         echo "measure_cadence: incomplete set in ${dir}; use an empty data folder or supply 1–7.${fmt}" >&2
