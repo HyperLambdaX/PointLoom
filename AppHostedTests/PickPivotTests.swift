@@ -1,8 +1,8 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
-@testable import Pointloom
+@testable import PointLoom
 
 /// P, then a click on a point, through the real App (SPEC 8.7, SPEC 11 M3):
 /// the KeyboardRouter, the Metal view's mouse handling, the pick pass rendered
@@ -51,7 +51,7 @@ final class PickPivotTests: XCTestCase {
         }
         XCTAssertTrue(model.snapshot.pickingPivot)
         XCTAssertTrue(spin { view.pickingPivot }, "the crosshair cursor")
-        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let point = view.convert(NSPoint(x: view.canvasBounds.midX, y: view.canvasBounds.midY), to: nil)
         NSApp.sendEvent(mouse(.leftMouseDown, at: point, window))
         NSApp.sendEvent(mouse(.leftMouseUp, at: point, window))
 
@@ -91,8 +91,8 @@ final class PickPivotTests: XCTestCase {
         return [view] + view.subviews.flatMap { descendants(of: $0) }
     }
 
-    private static func metalView(in window: NSWindow) -> PointloomMetalView? {
-        descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first
+    private static func metalView(in window: NSWindow) -> PointLoomMetalView? {
+        descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first
     }
 
     private func key(_ character: String, _ window: NSWindow, up: Bool = false) -> NSEvent {

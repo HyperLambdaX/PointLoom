@@ -242,6 +242,14 @@ TEST_CASE("the background is a vertical gradient and overlay lines are drawn on 
   // The line covers its centre row fully, in its colour.
   for (uint32_t x = 10; x < 54; x += 7) requireColor(image, x, 40, {255, 0, 0}, 1);
   CHECK_FALSE(isForeground(image, 30, 30, renderer.background));  // away from the line
+  // A panel can move the same local geometry without moving the gradient.
+  OffscreenTarget window(*context, 128, 96);
+  window.render(renderer, allocator, snap, &image, nullptr, 42, 20);
+  requireColor(image, 72, 60, {255, 0, 0}, 1);
+  CHECK_FALSE(isForeground(image, 30, 40, renderer.background));
+  CHECK_FALSE(isForeground(image, 110, 60, renderer.background));
+  CHECK_FALSE(isForeground(image, 72, 82, renderer.background));
+  CHECK(image.at(2, 60) == image.at(110, 60));
   // Half transparent: blended with the background.
   snap.overlay[0].alpha = 0.5f;
   target.render(renderer, allocator, snap, &image);
@@ -250,4 +258,39 @@ TEST_CASE("the background is a vertical gradient and overlay lines are drawn on 
                {static_cast<uint8_t>(std::lround((1.0 + bg.r) * 0.5 * 255.0)),
                 static_cast<uint8_t>(std::lround(bg.g * 0.5 * 255.0)), static_cast<uint8_t>(std::lround(bg.b * 0.5 * 255.0))},
                2);
+}
+
+TEST_CASE("light canvas theme draws light gradient and light palette", "[metal][color]") {
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene(64, 32);
+  const Vec3d origin = scene.ahead(0.0, 0.0);
+  const Vec3d a = scene.ahead(-1.5, 0.0), b = scene.ahead(1.5, 0.0);
+  const std::vector<PackedPosition> local = {
+      {static_cast<float>((a - origin).x), static_cast<float>((a - origin).y), static_cast<float>((a - origin).z)},
+      {static_cast<float>((b - origin).x), static_cast<float>((b - origin).y), static_cast<float>((b - origin).z)}};
+  Attributes attributes;
+  attributes.intensity = {10.0f, 110.0f};
+  DrawCloud cloud = uploadCloud(allocator, scene, origin, local, attributes);
+  cloud.colorMode = ColorMode::Intensity;
+  cloud.intensityLow = 10.0f;
+  cloud.intensityHigh = 110.0f;
+  const auto [ax, ay] = pixelOf(scene, a);
+  const auto [bx, by] = pixelOf(scene, b);
+  OffscreenTarget target(*context, 64, 32);
+
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  snap.theme = CanvasTheme::Light;
+  snap.clouds = {cloud};
+  Image image;
+  target.render(renderer, allocator, snap, &image);
+
+  // Studio-grey light background: visibly brighter at top-centre than bottom-corner.
+  CHECK(image.at(32, 0)[0] > 205);
+  CHECK(image.at(32, 0)[0] > image.at(0, 0)[0]);
+  CHECK(image.at(32, 0)[0] > image.at(32, 31)[0]);
+  requireColor(image, ax, ay, color::intensityRamp(CanvasTheme::Light).front());
+  requireColor(image, bx, by, color::intensityRamp(CanvasTheme::Light).back());
+  CHECK(image.at(ax, ay)[0] > image.at(bx, by)[0]);
 }

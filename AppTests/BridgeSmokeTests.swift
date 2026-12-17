@@ -1,5 +1,5 @@
 import Foundation
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
 /// Bridge smoke tests (SPEC 10 "App"): Swift <-> C++ import, engine lifetime and
@@ -109,7 +109,7 @@ final class BridgeSmokeTests: XCTestCase {
         XCTAssertFalse(device.name.isEmpty)
         XCTAssertEqual(pointloom.mac.MetalViewRenderer.colorPixelFormat(), .bgra8Unorm)
         XCTAssertEqual(pointloom.mac.MetalViewRenderer.depthPixelFormat(), .depth32Float)
-        XCTAssertFalse(pointloom.mac.MetalViewRenderer.draw(host, nil, nil))  // nothing to draw into
+        XCTAssertFalse(pointloom.mac.MetalViewRenderer.draw(host, nil, nil, 0, 0))  // nothing to draw into
     }
 }
 

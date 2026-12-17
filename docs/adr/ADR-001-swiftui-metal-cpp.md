@@ -1,4 +1,4 @@
-# ADR-001 App 用 SwiftUI，渲染用 Metal（metal-cpp，独立的 PointloomMetal）
+# ADR-001 App 用 SwiftUI，渲染用 Metal（metal-cpp，独立的 PointLoomMetal）
 
 - 状态：已接受
 - 日期：2026-11-22
@@ -11,14 +11,14 @@ v1 只做 macOS，Mac 上的性能和原生体验是第一位的；同时架构�
 ## 决策
 
 - App 用 SwiftUI + 少量 AppKit，最低支持 macOS 15；视口是 `MTKView` 子类，通过 `NSViewRepresentable` 嵌入。
-- 渲染用 Metal。Metal 代码用 Apple 官方的 metal-cpp（C++17 以上，仅头文件，Apache 2.0）写在独立的构建目标 `PointloomMetal` 里。
+- 渲染用 Metal。Metal 代码用 Apple 官方的 metal-cpp（C++17 以上，仅头文件，Apache 2.0）写在独立的构建目标 `PointLoomMetal` 里。
 - 着色器用 MSL，保持简单，不用 argument buffer、mesh shader 等 Metal 独有的高级特性。
 - 不用 SceneKit。
 
 ## 理由
 
 - 其他方案都不选（第 4 节）：SceneKit 已被 Apple 标为弃用；RealityKit、SwiftUI `Canvas` 不选；OpenGL 在 macOS 上已弃用；WebGPU 的 point-list 只能画 1 像素的点，画大点要另做四边形或计算着色器光栅化，v1 先在 macOS 上只保留一条经过验证的路径。
-- 渲染用 C++ 写在独立目标里，核心可以保持纯 C++、不含任何 GPU API（ADR-011、ADR-012）；以后迁移时新增 `PointloomVulkan` 即可，核心不动（第 3.1 节）。
+- 渲染用 C++ 写在独立目标里，核心可以保持纯 C++、不含任何 GPU API（ADR-011、ADR-012）；以后迁移时新增 `PointLoomVulkan` 即可，核心不动（第 3.1 节）。
 
 ## 影响
 

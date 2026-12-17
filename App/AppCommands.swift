@@ -1,4 +1,4 @@
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 /// Menu bar. Per ADR-017 only Command-letter shortcuts are registered here;

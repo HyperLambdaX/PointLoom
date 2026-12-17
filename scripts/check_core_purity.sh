@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Core purity check (SPEC 10): PointloomCore must not depend on Apple-only
+# Core purity check (SPEC 10): PointLoomCore must not depend on Apple-only
 # headers, macros or frameworks. Compiling on a Mac proves nothing, because the
 # compiler finds the Apple SDK anyway, so this script greps for them instead.
 #

@@ -1,6 +1,6 @@
-# Pointloom — v1 规格说明
+# PointLoom — v1 规格说明
 
-> 文档版本 v0.5（2026-11-27）。项目名 Pointloom（中文名"织点"）。
+> 文档版本 v0.5（2026-11-27）。项目名 PointLoom（中文名"织点"）。
 >
 > v0.4 合并了外部审查报告中我们认可的修改（拆分构建目标、数据源与显示缓存分离、峰值内存预算、三种版本号、分块读取、GPU 布局约定、拾取协议等）、相机位姿与转动中心分开存储，以及多点云的单云 / 多云两种模式。v0.5 修正了复审发现的问题：平移语义、按键派发、Facade 的时间 / 视口 / 失焦接口、多云模式与搜索的配合、文件夹刷新与改写检测等，详见第 14 节。首个完整版本（MVP）= M0–M5。v1 只做 macOS，但架构上保留以后迁移到其他平台的可能。
 >
@@ -15,7 +15,7 @@ CloudCompare 功能很强，但对于"查看—对比—调试"这种日常流�
 1. **转动中心不对**：同时显示多个坐标相差很大的点云时，默认的转动中心是所有点云包围盒的并集中心，往往落在两个点云之间的空地上。
 2. **逐个查看很麻烦**：要在 DB Tree 里手动隐藏上一个、显示下一个，不能像 Finder 那样用 ↑/↓ 直接翻。
 
-Pointloom 是一款轻量、高性能的点云查看器：打开文件夹，用 ↑/↓ 逐个浏览；需要时把原始点云和算法结果叠在一起对比；转动中心始终在你正在看的点云上。以后再加入基础处理算法和节点式工作流（见第 12 节）。它不追求复制 CloudCompare 的算法工具。
+PointLoom 是一款轻量、高性能的点云查看器：打开文件夹，用 ↑/↓ 逐个浏览；需要时把原始点云和算法结果叠在一起对比；转动中心始终在你正在看的点云上。以后再加入基础处理算法和节点式工作流（见第 12 节）。它不追求复制 CloudCompare 的算法工具。
 
 **MVP（M0–M5）必须同时解决上面两个问题。**
 
@@ -63,19 +63,19 @@ Pointloom 是一款轻量、高性能的点云查看器：打开文件夹，用 
 └──────┬─────────────────────────────────┬──────────────────────┘
        │ 通过 Facade 调用                 │ 每帧调用
 ┌──────▼──────────────────────┐  ┌───────▼──────────────────────────────┐
-│ PointloomCore（纯 C++20）    │  │ PointloomMacBridge（Objective-C++/C++）│
+│ PointLoomCore（纯 C++20）    │  │ PointLoomMacBridge（Objective-C++/C++）│
 │ 不依赖 Swift、Apple SDK、    │  │ Swift 互操作标注、MetalViewRenderer    │
 │ 任何 GPU API                 │◄─┤ （拿到 Engine 的渲染快照，交给 Metal  │
 │                              │  │  后端绘制）、拾取结果回传              │
 │ io / data / workspace /      │  └───────┬──────────────────────────────┘
 │ loading / camera / input /   │          │
 │ render（平台无关部分）/      │  ┌───────▼──────────────────────────────┐
-│ facade                       │◄─┤ PointloomMetal（C++ + metal-cpp）     │
+│ facade                       │◄─┤ PointLoomMetal（C++ + metal-cpp）     │
 └──────────────────────────────┘  │ GPU 内存分配、管线、绘制、拾取读回     │
                                   └──────────────────────────────────────┘
 ```
 
-依赖方向是单向的：`PointloomMetal` 和 `PointloomMacBridge` 依赖 `PointloomCore`，反过来绝不允许。以后如果要做其他平台，就是新增 `PointloomVulkan` 和对应的外壳，核心不动。
+依赖方向是单向的：`PointLoomMetal` 和 `PointLoomMacBridge` 依赖 `PointLoomCore`，反过来绝不允许。以后如果要做其他平台，就是新增 `PointLoomVulkan` 和对应的外壳，核心不动。
 
 ### 3.2 什么放核心、什么放适配层（必须）
 
@@ -88,8 +88,8 @@ Pointloom 是一款轻量、高性能的点云查看器：打开文件夹，用 
 | 项 | 选择 |
 |---|---|
 | App | SwiftUI + 少量 AppKit，最低支持 macOS 15；视口是 `MTKView` 子类，通过 `NSViewRepresentable` 嵌入 |
-| 核心 | C++20，CMake 构建。`PointloomCore` 不能包含任何 Apple 头文件、Swift 头文件或 GPU API，由 CI 中的纯度检查保证（见第 10 节） |
-| 渲染 | `PointloomMetal` 用 Apple 官方的 metal-cpp（C++17 以上，仅头文件，Apache 2.0）。着色器用 MSL，保持简单，不用 Metal 独有的高级特性（argument buffer、mesh shader 等） |
+| 核心 | C++20，CMake 构建。`PointLoomCore` 不能包含任何 Apple 头文件、Swift 头文件或 GPU API，由 CI 中的纯度检查保证（见第 10 节） |
+| 渲染 | `PointLoomMetal` 用 Apple 官方的 metal-cpp（C++17 以上，仅头文件，Apache 2.0）。着色器用 MSL，保持简单，不用 Metal 独有的高级特性（argument buffer、mesh shader 等） |
 | 不选的渲染方案 | SceneKit（已被 Apple 标为弃用）、RealityKit、SwiftUI `Canvas`、OpenGL（macOS 上已弃用）。WebGPU 的 point-list 只能画 1 像素的点，要画大点就得另做四边形或计算着色器光栅化；v1 不选它，是为了先在 macOS 上只保留一条经过验证的路径 |
 | 线程 | 用 `std::thread` 加原子取消标志，不用 `std::jthread` / `std::stop_token`（不同标准库的支持程度不一致）。核心里不能用 GCD |
 | 浮点解析 | 用 fast_float（仅头文件），不用浮点版 `std::from_chars`（同样存在标准库支持差异） |
@@ -108,7 +108,7 @@ Pointloom 是一款轻量、高性能的点云查看器：打开文件夹，用 
 ## 5. 目录结构（建议）
 
 ```
-Pointloom/
+PointLoom/
 ├─ CLAUDE.md
 ├─ SPEC.md
 ├─ project.yml                  # XcodeGen：App（含 Info.plist 的内容）
@@ -118,7 +118,7 @@ Pointloom/
 ├─ docs/
 │  ├─ adr/                      # 架构决策记录，M0 时按第 6 节建好初始文件
 │  └─ perf.md                   # 实测性能记录
-├─ Core/                        # PointloomCore（纯 C++20）
+├─ Core/                        # PointLoomCore（纯 C++20）
 │  ├─ CMakeLists.txt            # 可以单独作为 CMake 项目构建
 │  ├─ include/pointloom/        # 对外头文件；Facade.hpp 是给外壳用的入口
 │  ├─ src/  io/ data/ workspace/ loading/ camera/ input/ render/ facade/
@@ -126,13 +126,13 @@ Pointloom/
 │  ├─ tests/                    # Catch2
 │  ├─ tests/fixtures/           # 用 PCL / Open3D 生成的小样本文件 + 生成脚本
 │  └─ tools/cloudinfo.cpp       # 命令行：打印文件头信息和各阶段耗时（使用普通内存）
-├─ Metal/                       # PointloomMetal（C++ + metal-cpp）
+├─ Metal/                       # PointLoomMetal（C++ + metal-cpp）
 │  ├─ CMakeLists.txt
 │  ├─ src/                      # MetalAllocator、MetalRenderer、Shaders.metal
 │  └─ third_party/metal-cpp/
-├─ MacBridge/                   # PointloomMacBridge：Swift 互操作标注、MetalViewRenderer
+├─ MacBridge/                   # PointLoomMacBridge：Swift 互操作标注、MetalViewRenderer
 ├─ App/                         # SwiftUI
-│  ├─ PointloomApp.swift
+│  ├─ PointLoomApp.swift
 │  ├─ AppCommands.swift         # 菜单
 │  ├─ Bridge/                   # EngineModel：把核心事件转到 @MainActor，调度 nextDeadline 定时器
 │  ├─ Platform/                 # 文件对话框、bookmark、内存压力、KeyboardRouter
@@ -145,7 +145,7 @@ Pointloom/
 
 M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决策，同样补一条。
 
-- **ADR-001 App 用 SwiftUI，渲染用 Metal；Metal 代码通过 metal-cpp 写在独立的 `PointloomMetal` 里。** 不用 SceneKit。代价是相机、渲染器、拾取都要自己写。
+- **ADR-001 App 用 SwiftUI，渲染用 Metal；Metal 代码通过 metal-cpp 写在独立的 `PointLoomMetal` 里。** 不用 SceneKit。代价是相机、渲染器、拾取都要自己写。
 - **ADR-002 坐标链：世界坐标用 double + 每个点云一个原点 + 局部坐标用 float + 渲染时相对相机计算（camera-relative）。** 原点取文件开头前 65536 个有效点的各轴中位数（有效点不足 65536 个时用全部有效点，一个都没有时按空点云处理）：它只需要落在数据范围内，不追求全局中心，也不需要额外的随机读取，并且不受零星飞点影响。每个点云就是一个"tile"，v1 不再细分；解码后检查局部坐标的实际幅度，超出量化预算时给出提示（见 8.1）。
 - **ADR-003 活动点云和可见点云分开。** 默认以活动点云的稳健中心作为转动中心；不可见的点云（即使已缓存）不影响相机；Fit Visible 只能由用户明确触发。
 - **ADR-004 选中立即响应，加载异步完成。** 每次显示请求都带一个 `viewRequestId`，过时的结果绝不覆盖当前显示；预读可以取消。
@@ -156,7 +156,7 @@ M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决�
 - **ADR-009 相机朝向用 Z-up 的转台模型（yaw / pitch，不允许 roll）；相机位姿（位置 + 朝向）和转动中心分开存储；平移只移动相机，转动中心的世界坐标保持不变。** 理由：转台模型不会累积滚转；位姿和转动中心分开后，更换转动中心时画面可以保持不动，旋转和缩放时转动中心在屏幕上的位置也保持不变；平移不带动转动中心，用户用 P 选中的点在平移后仍然是原来那个点，不会变成悬在空中的点。
 - **ADR-010 切到还没加载好的文件时，旧点云变暗，HUD 写明"正在加载 A，当前显示 B"，而不是清空视口。** 只用于单云模式；多云模式下可见点云都是用户要看的，不变暗（8.8，M5 确定）。
 - **ADR-011 业务逻辑完整的核心 + 独立的平台适配层。** 划分规则见 3.2。
-- **ADR-012 核心通过分配器接口和渲染快照与 GPU 后端交互**，不包含任何 GPU 类型（见 7.3）。v1 只有 `PointloomMetal`。
+- **ADR-012 核心通过分配器接口和渲染快照与 GPU 后端交互**，不包含任何 GPU 类型（见 7.3）。v1 只有 `PointLoomMetal`。
 - **ADR-013 核心的状态只在主线程上修改，v1 的渲染也在主线程。** 后台线程只负责读文件和解码；GPU 的完成回调（命令缓冲区完成、拾取读回、延迟释放的确认）运行在 Metal 的内部线程上。它们都只把结果放进事件队列，由主线程处理并校验版本号。渲染快照是不可变的，以后需要时可以把渲染挪到单独的线程。
 - **ADR-014 数据分三层：数据源（Dataset）、显示用点云（RenderCloud）、GPU 资源。** 显示点云到源数据的索引映射必须可以重建，但不逐点存储（见 8.2）。
 - **ADR-015 文件用分块读取，不用 mmap。** 理由：文件可能在读取过程中被算法改写，mmap 遇到文件被截断会触发 SIGBUS；分块读取只会表现为"读到的字节不够"，可以正常报错。顺序解码时两者吞吐相近。
@@ -164,7 +164,7 @@ M0 时在 `docs/adr/` 下为每条建一个文件。以后出现新的架构决�
 - **ADR-017 按键只有一条派发路径。** 带 ⌘ 的字母快捷键只注册为菜单快捷键，由菜单调用 `Engine::perform`；其余按键（方向键及其组合、单字母、数字、+/−、Esc）只经过 App 的 KeyboardRouter 交给 `Engine::handleKey`，菜单里对应的命令不注册快捷键。焦点移动（聚焦搜索框、在搜索框和列表之间切换）全部由 App 处理，核心不涉及焦点。理由：避免同一个键被处理两次，也避免不带修饰键的菜单快捷键在搜索框打字时被截获；焦点是 SwiftUI 的状态，核心改不了。
 - **ADR-018 核心通过注入的时钟读取时间，自己不创建平台定时器。** 去抖、长按、停止交互后恢复完整绘制、动画等定时行为，由核心通过 `nextDeadline()` 告诉 App 下一次需要唤醒的时间，由 App 用平台定时器调度。理由：核心保持平台无关；测试用可手动推进的假时钟，结果确定，不需要 sleep。
 - **ADR-019 Swift 通过桥接层的 `EngineHost` 使用 Engine：`EngineHost` 用 `SWIFT_SHARED_REFERENCE` 导入 Swift，把 Facade 的方法逐个转发给核心的 `Engine`，并持有 Metal 资源、按 7.1 的顺序销毁，析构总在主线程执行；核心的 `Engine` 和头文件不带任何 Swift 标注。**（M0 确定）
-- **ADR-020 App 通过 Xcode 聚合目标调用 CMake，把三个库编成静态库后链接；着色器在构建时编译并嵌进 `PointloomMetal`；只支持 Apple Silicon（arm64）。**（M0 确定）
+- **ADR-020 App 通过 Xcode 聚合目标调用 CMake，把三个库编成静态库后链接；着色器在构建时编译并嵌进 `PointLoomMetal`；只支持 Apple Silicon（arm64）。**（M0 确定）
 - **ADR-021 块级打乱在解码时完成：解码器把每块直接写到打乱后的位置，最后按显示顺序稳定压实无效点，不用打乱临时区；统计量直接用显示顺序的前缀（它本身就是按块随机抽取的样本）；共享缓冲区保持默认的 CPU 缓存模式，不能用 write-combined。**（M1 确定）
 - **ADR-022 打开对话框由 App 直接弹出：App 拿到路径（菜单、Open Recent、拖放、Dock）后调用 `openFolder` / `openFile`，核心返回 `OpenResult`，确认打开成功后 App 才加入 Open Recent；Browse Enclosing Folder 和 Reload Folder 仍是核心的 Action；打开对话框的过滤和拖放的判断按扩展名。**（M2 确定）
 - **ADR-023 切换文件后的第一帧在调用返回前立即绘制：每次调用 Engine 之后，`HudInfo::displayed` 变了就在 SwiftUI 刷新之前画出新点云的第一帧（GPU 上最多一帧未完成时），其他重绘仍由 display link 绘制；主线程上发出的 `NeedsRedraw` 同步标记。**（M4 补充修正确定）
@@ -180,7 +180,7 @@ App 只能通过 `Core/include/pointloom/Facade.hpp`（以及桥接层里的 `Me
 - **类型简单**：只用基本类型、简单结构体、`std::string`、`std::vector`。不用模板（包括 `std::optional`、`std::array`、`std::pair`）、`std::function`、裸指针所有权转移，也不用 C 数组（导入 Swift 后会变成元组）。需要表达"可能没有"时用 0 或标志位；三维量用 `Vec3d` 结构体。
 - **点数据绝不跨越这个边界**；App 拿到的只有状态快照。
 - **文件用稳定的 `FileId` 标识**，不用行号（扫描、搜索、排序都会改变行号）。`FileId` 从 1 开始，0 表示"无"；刷新文件夹后，同一相对路径的文件保持同一个 `FileId`。
-- **Swift 导入方式**：`Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARED_REFERENCE` 标注）。这些 Swift 专用的标注只放在 `PointloomMacBridge` 里，`PointloomCore` 的头文件不依赖它们。如果遇到障碍，可以退回到"不透明句柄 + C 函数"的方式。选哪种记进 ADR。
+- **Swift 导入方式**：`Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARED_REFERENCE` 标注）。这些 Swift 专用的标注只放在 `PointLoomMacBridge` 里，`PointLoomCore` 的头文件不依赖它们。如果遇到障碍，可以退回到"不透明句柄 + C 函数"的方式。选哪种记进 ADR。
 - **生命周期**：销毁 `Engine` 的顺序必须是：停止事件回调 → 取消所有后台任务 → 等待任务收尾和 GPU 资源释放 → 释放桥接对象。App 传给事件回调的上下文指针，在回调停止之前必须一直有效。
 
 ### 7.2 Facade 草案（建议，可调整，但必须遵守 7.1）
@@ -304,7 +304,7 @@ public:
 };
 ```
 
-- Apple Silicon 上，`PointloomMetal` 分配 `storageModeShared` 的 `MTLBuffer`（CPU 缓存模式保持默认，不能用 write-combined：解码器压实和计算统计量时要读回缓冲区，见 ADR-021），解码器直接写进去，`publish` 几乎可以立即完成（仍然要保证 CPU 写入完成之后才开始 GPU 读取）。以后如果有独立显卡的后端，`publish` 就是"从暂存区上传到显存"。所以加载状态机里始终保留"上传中"这一步（见 8.4）。
+- Apple Silicon 上，`PointLoomMetal` 分配 `storageModeShared` 的 `MTLBuffer`（CPU 缓存模式保持默认，不能用 write-combined：解码器压实和计算统计量时要读回缓冲区，见 ADR-021），解码器直接写进去，`publish` 几乎可以立即完成（仍然要保证 CPU 写入完成之后才开始 GPU 读取）。以后如果有独立显卡的后端，`publish` 就是"从暂存区上传到显存"。所以加载状态机里始终保留"上传中"这一步（见 8.4）。
 - `release` 必须延迟：一个点云被缓存淘汰时，GPU 可能还在用它画正在进行中的帧。后端要跟踪进行中的帧，等 GPU 用完再释放。
 - **线程**：Metal 的完成回调（命令缓冲区完成、拾取读回、延迟释放的确认）运行在 Metal 的内部线程上，只能把结果放进核心的事件队列，由主线程在 `processPendingEvents()` 里处理（ADR-013），不能直接调用 `Engine`。
 
@@ -889,7 +889,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - `Platform/` 里的 `KeyboardRouter` 用 `NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp])` 在窗口级采集按键。按 ADR-017 和 8.5，它只转发表中不带 ⌘ 字母的按键（方向键及其组合、单字母、数字、+/−、Esc），翻译成 `KeyEvent`，连同当前焦点交给 `Engine::handleKey`；核心返回已处理时吞掉事件，否则放行。焦点在搜索框时，⌘F、↓、Return、Esc 由 App 自己处理。有模态窗口或文件对话框打开时，焦点报为 `Modal`。
 - 窗口失去焦点（`NSWindow.didResignKeyNotification`）、App 进入后台、弹出模态窗口或文件对话框时，调用 `Engine::releaseAllInputs()`。
 - `Viewport/` 里的 `MTKView` 子类直接处理鼠标和触控板事件（`mouseDragged`、`scrollWheel`、`magnify(with:)` 等，用 `hasPreciseScrollingDeltas` 区分触控板），把坐标换算成像素后交给核心。不要用 SwiftUI 手势。视口尺寸或 `backingScaleFactor` 变化时（`drawableSizeWillChange` 等）调用 `Engine::setViewport`。
-- 视口按需重绘，并且显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，自己从不绘制；视口用 `NSView.displayLink(target:selector:)` 得到自己的 display link，有重绘请求或 `wantsContinuousRedraw()` 为 true 时运行，在下一次屏幕刷新时调用 `draw()`（同一次刷新内的多次请求合并成一帧），否则暂停；帧率上限与 `MTKView` 默认值一致（60 fps）。**例外是文件切换的第一帧（ADR-023）**：每次调用 Engine 之后，快照里的 `HudInfo::displayed` 变了（不为 0），App 就在这次调用返回前、SwiftUI 刷新之前直接调用 `draw()` 画出这一帧，不等 display link；GPU 上还有两帧或更多没完成时（取 drawable 可能阻塞）仍交给 display link。核心在主线程上的 Facade 调用里发出的 `NeedsRedraw`，回调里直接标记视口需要重绘（不调用 Engine），不再转到主队列。视口可能比 HUD 和侧边栏早约一帧显示新文件。不依赖 `MTKView` 内部的绘制调度：M3 验收时发现，从 Finder 或 `open` 带着文件夹冷启动 App 时，它的调度不再触发（按需和连续两种模式都是），视口一直空白。`draw(in:)` 里调用桥接层的 `MetalViewRenderer::draw(engine, drawable, renderPassDescriptor)`：它向 Engine 要渲染快照，交给 `PointloomMetal` 绘制，并在拾取读回完成后把结果放进核心的事件队列。Metal 对象只在桥接层和 Metal 后端之间传递，不进入核心。
+- 视口按需重绘，并且显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，自己从不绘制；视口用 `NSView.displayLink(target:selector:)` 得到自己的 display link，有重绘请求或 `wantsContinuousRedraw()` 为 true 时运行，在下一次屏幕刷新时调用 `draw()`（同一次刷新内的多次请求合并成一帧），否则暂停；帧率上限与 `MTKView` 默认值一致（60 fps）。**例外是文件切换的第一帧（ADR-023）**：每次调用 Engine 之后，快照里的 `HudInfo::displayed` 变了（不为 0），App 就在这次调用返回前、SwiftUI 刷新之前直接调用 `draw()` 画出这一帧，不等 display link；GPU 上还有两帧或更多没完成时（取 drawable 可能阻塞）仍交给 display link。核心在主线程上的 Facade 调用里发出的 `NeedsRedraw`，回调里直接标记视口需要重绘（不调用 Engine），不再转到主队列。视口可能比 HUD 和侧边栏早约一帧显示新文件。不依赖 `MTKView` 内部的绘制调度：M3 验收时发现，从 Finder 或 `open` 带着文件夹冷启动 App 时，它的调度不再触发（按需和连续两种模式都是），视口一直空白。`draw(in:)` 里调用桥接层的 `MetalViewRenderer::draw(engine, drawable, renderPassDescriptor)`：它向 Engine 要渲染快照，交给 `PointLoomMetal` 绘制，并在拾取读回完成后把结果放进核心的事件队列。Metal 对象只在桥接层和 Metal 后端之间传递，不进入核心。
 - 快照里 `pickingPivot` 为 true 时，视口的光标换成十字。
 - 正确处理 Retina、窗口缩放、最小化，以及在不同显示器之间移动（`backingScaleFactor` 变化）。
 
@@ -911,14 +911,15 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 └────────────────────┴─────────────────────────────────────────────────┘
 ```
 
-- **窗口**：`NavigationSplitView`，左侧是侧边栏（宽 240–320 pt，可以收起），右侧是视口（最小宽度 400 pt），最右侧是可收起的 Inspector。打开 Inspector 时按各栏所需宽度确定窗口下限。
+- **窗口**：界面外观跟随系统（深色 / 浅色）。侧边栏（默认 260 pt，可拖动至 240–320 pt）和 Inspector（280 pt）是可收起的通顶悬浮面板，外边距 8 pt、圆角 19 pt。macOS 26 使用玻璃效果，macOS 15 使用系统材质。按两栏占用的宽度确定窗口下限，给视口至少留出 400 pt。
+- **画布**：`MTKView` 铺满窗口，先画整窗渐变（深色 / 浅色各一套，由 Inspector 顶部的 Canvas Background `Auto / Dark / Light` 控制，默认 `Auto` 跟随界面外观），再将 Metal 视口和裁剪矩形设为两栏之间、工具栏下方的可见区域。点云、方向轴、HUD、自动取景和拾取都使用该区域的局部坐标。鼠标位置转为左上角原点的像素后减去视口偏移。面板开合时用约 0.25 秒同步更新可见区域，启用“减少动态效果”时直接切换。
 - **工具栏**：画布上方放 Single / Overlay 和着色模式（当前文件没有的属性置灰）。按视口可用宽度，先将着色模式改为下拉菜单，再将两组放入更多菜单（Display Mode 和 Color By 两个内联分组）。Inspector 通顶，右栏上方只放最右边的开关。
 - **侧边栏**：
   - 顶部是搜索框（自定义的 `NSSearchField`，用 `NSViewRepresentable` 包装，不用 `.searchable`），占位文字为 "Search files"；下方一行小字显示文件计数。⌘F 的菜单动作在返回之前就把搜索框设为第一响应者，所以紧跟在 ⌘F 后面、已经排进事件队列的按键也会进入搜索框，不会被 KeyboardRouter 当成快捷键（`@FocusState` 要到 SwiftUI 下一次更新界面时才生效，赶不上这些按键）。列表的焦点仍用 `@FocusState`。
   - 每个条目两行：第一行是文件名（按匹配位置高亮），第二行是灰色小字 "subfolder · 2.1M pts · 50 MB"；LAS 和 LAZ 行在点数前加上格式和版本，比如 "subfolder · LAS 1.4 · 2.1M pts · 50 MB"、"LAZ 1.4 · …"（按文件内容判断，见 8.1），PCD 行保持现状（M6 确定）。正在加载时显示小转圈，读取失败时（包括 LAZ）显示警告图标，源坐标量化间距过大时显示一个小提示标记（悬停提示 "The source coordinates are coarse (spacing greater than 1 cm)."，和 8.1 第 7 点的阈值一致）。
   - **多云模式下**，每行左侧有显示开关：一个复选框，颜色就是这个点云的 By Cloud 颜色（和视口、色标里的一致，参考"日历"App 的日历列表），勾上表示显示。点击它只切换显示、不选中这一行；没有可见点云时打开的那一个同时成为活动点云，见 8.8。活动点云的那一行就是选中高亮的行；可见与否只由复选框表示，可见的行不另加底色（M5 验证前维护者确定）；不匹配搜索条件的可见点云（`pinned`）显示在列表顶部的 "Visible" 分组里。用户打开了显示开关、正在加载的行也显示转圈。打开显示开关或单击一行被拒绝时（放不下，见 8.8），复选框保持关闭，选中高亮留在活动点云那一行，和核心的状态一致（M5 手动验证后补充）。
   - 列表的选中项始终和活动点云同步，并自动滚动保持可见（`ScrollViewReader`）。没有匹配结果时显示 `No files match "xxx"`。列表不做按字母选行（`NSTableView.allowsTypeSelect = false`）：列表有焦点时字母键是 8.5 的快捷键，按字母选行会同时把 F 当成选中第一个以 f 开头的文件（M5 手动验证时发现）。
-- **视口 HUD**（叠在视口上方，浅色文字、半透明黑色圆角背景）：左上角显示文件名和 "3 of 12 · 2,104,377 pts · 412 × 86 × 52 m"；侧边栏展开、当前文件在搜索结果中且加载正常时，省略文件名和点数，保留序号、尺寸和状态；多云模式下序号写作 "Active file 3 of 12"，表示活动文件在当前筛选结果中的位置；尺寸按活动点云的单位标注（8.1 "坐标参考系"）：水平和垂直单位相同时写 "412 × 86 × 52 ft"，不同时按轴写 "412 ft × 86 ft × 52 m"，度写 "°"，单位未知时按米；需要时再加一行状态（"Loading A · showing B"、多云模式下的 "Loading A"、源坐标量化间距、子集比例、"Alignment not verified"、"No visible clouds"、"No points"、"Geographic coordinates (degrees) · not reprojected"等）；toast 在视口顶部居中，短暂显示后淡出，会挡住左上角 HUD 或右上角性能面板时移到它们下方（仍居中）；左下角色标使用半透明材质和细边框，给右下角方向轴留出空间（Height / Intensity 是两端标出真实数值的色条，Height 的数值按活动点云的垂直单位标注，按显示精度舍入为零时显示为 0、不带负号（"0.0 m"，不是 "-0.0 m"；坐标同样处理），看得出的负值保留负号（M6 实机复测后确定），Label 列出类别、颜色和点数，最多 12 行；By Cloud 只在多云模式且侧边栏收起时显示，列出可见点云的文件名和颜色，活动点云加粗，最多 12 行，超出时写 "+ N more"）；拾取模式下状态行提示 "Click a point to set the pivot · Esc to cancel"；右下角是按键提示（给 GPU 画的方向轴留出位置），3 秒无操作后淡出。
+- **视口 HUD**（叠在视口上方，浅色文字、半透明深色圆角材质）：左上角显示文件名和 "3 of 12 · 2,104,377 pts · 412 × 86 × 52 m"；侧边栏展开、当前文件在搜索结果中且加载正常时，省略文件名和点数，保留序号、尺寸和状态；多云模式下序号写作 "Active file 3 of 12"，表示活动文件在当前筛选结果中的位置；尺寸按活动点云的单位标注（8.1 "坐标参考系"）：水平和垂直单位相同时写 "412 × 86 × 52 ft"，不同时按轴写 "412 ft × 86 ft × 52 m"，度写 "°"，单位未知时按米；需要时再加一行状态（"Loading A · showing B"、多云模式下的 "Loading A"、源坐标量化间距、子集比例、"Alignment not verified"、"No visible clouds"、"No points"、"Geographic coordinates (degrees) · not reprojected"等）；toast 在视口顶部居中，短暂显示后淡出，会挡住左上角 HUD 或右上角性能面板时移到它们下方（仍居中）；左下角色标使用半透明材质和细边框，给右下角方向轴留出空间（Height / Intensity 是两端标出真实数值的色条，Height 的数值按活动点云的垂直单位标注，按显示精度舍入为零时显示为 0、不带负号（"0.0 m"，不是 "-0.0 m"；坐标同样处理），看得出的负值保留负号（M6 实机复测后确定），Label 列出类别、颜色和点数，最多 12 行；By Cloud 只在多云模式且侧边栏收起时显示，列出可见点云的文件名和颜色，活动点云加粗，最多 12 行，超出时写 "+ N more"）；拾取模式下状态行提示 "Click a point to set the pivot · Esc to cancel"；右下角是按键提示（给 GPU 画的方向轴留出位置），3 秒无操作后淡出。
 - **Inspector**（⌥⌘I）：顶部是默认折叠的 Display 分组，提供点大小步进器（1–8 pt）和 Camera on Switch（Smart / Always Frame / Keep View，只在单云模式下可用，多云模式下置灰并说明切换点云时保持当前视角）。设置仅在本次会话内有效。下方显示文件信息：完整的字段列表（名称、类型、字节数、COUNT；LAS 的位字段写位数）、DATA 格式（LAS 写版本和点格式）、文件头警告（M6 起显示，由核心给出警告代码）、源点数和已加载点数、源包围盒和稳健包围盒（世界坐标）、点云原点、源坐标量化间距、局部坐标最大幅度、坐标显示说明（"显示重建坐标，量化间距约 x mm"）、加载各阶段耗时（默认收起）。Inspector 显示选中的文件（M4 确定）：字段表、DATA 格式、源点数来自文件头，随时可看；需要加载后才有的数据，在这个文件显示之前一律显示 "—"，不能显示视口里还留着的旧文件的数据（重新加载同一个文件时也一样）；读取失败时显示失败原因。 LAS 另有（M6）：版本、点格式、记录长度和 extra bytes 字节数、system identifier、生成软件、创建日期、scale / offset、文件头里的包围盒、withheld 点数（加载后）；"Coordinate System" 一节显示坐标系名称、EPSG 代码（有垂直坐标系时一并显示）、来源（WKT / GeoTIFF）、水平和垂直单位，完整 WKT 放在默认收起的可选中文本框里，没有坐标系时显示 "None"，单位未知时注明 "Units not specified · assumed metres"。坐标、包围盒和原点按点云的单位标注（同 HUD）；源坐标量化间距按米显示（8.1 第 7 点）。局部坐标最大幅度和坐标显示说明里的量化间距也按点云的单位标注：水平和垂直单位相同时各显示一个值（一行 "Max Local Magnitude"）；不同时（比如地理坐标系的度和米）分成 XY 和 Z 两个值（"Max Local Magnitude XY" / "Max Local Magnitude Z"，说明写 "spacing ≈ … in XY, … in Z"），不能把 z 的数值标成水平单位（M6 手动验证后确定）。地理坐标系（角度单位：度、grad 等）的 XY 量化间距很小、难以阅读，后面附上核心换算成米的近似值，比如 "spacing ≈ 0.000000000233° (≈ 25.9 µm) in XY, 1.91 µm in Z"（按 8.1 的赤道弧长换算，1° ≈ 111.32 km，所以标 ≈）；线性单位（英尺等）保持原单位，不附米（M6 验收后的可选优化）。
 - **性能面板**（⌥⌘P，叠在视口右上角；视口宽度放不下左上角的 HUD 和性能面板时，比如窗口较窄又打开了 Inspector，性能面板移到 HUD 下方，仍靠右，两者互不遮挡；隐藏 HUD 时性能面板留在右上角）：帧率和每帧 GPU 时间（桥接层统计，空闲时显示 Idle；连续绘制不到 0.25 s 的零星几帧，比如窗口尺寸变化、切换后的完整补绘，不算帧率，同样显示 Idle）、本帧绘制点数、内存预算的使用情况（已用 / 预留 / 总额）、缓存中的点云数、最近一次加载各阶段耗时、从切换到新点云第一帧呈现的耗时、最近一次拾取的耗时。
 - **空状态（启动后的首页）**：侧边栏和视口都是空的，只在视口中央用一行浅色小字提示 "Open a folder (⌘O) or a point cloud file (⇧⌘O)"。界面文字不写死 PCD（M6）："No point cloud files"、"isn't a folder or a point cloud file"、"isn't a point cloud file"；只针对某种格式的失败原因写出格式（"the PCD header isn't valid"、"the LAS header isn't valid"、"LAZ isn't supported yet"、"LAS 1.1 isn't supported"、"LAS point format 11 isn't supported"）。
@@ -963,7 +964,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - **布局与颜色**：用已知的点数据渲染，验证位置、颜色、类别的读取都正确；已知的 sRGB 颜色渲染后读回的值不变（防止 sRGB 被处理两次）。
 - **拾取**：已知点的拾取结果正确；没命中时返回 0；ID 区间映射正确；窗口内有多个点时选离目标最近的；同一像素上选最前面的点。
 
-**App（少量）**：桥接冒烟测试（创建 Engine、打开合成文件夹、快照内容正确、销毁顺序正确）；Debug 菜单里的 "Run Navigation Stress Test"，在真实界面下复现上面的压力测试；Debug 测量入口（文件切换、固定间隔切换、多云、旋转，菜单或启动参数 `-PointloomBench`），固定间隔切换由 `scripts/measure_cadence.sh` 对 LAS 和 PCD 各跑 110 / 165 / 320 ms 三组，记录每次切换前 GPU 上的情况（`docs/perf.md`）。
+**App（少量）**：桥接冒烟测试（创建 Engine、打开合成文件夹、快照内容正确、销毁顺序正确）；Debug 菜单里的 "Run Navigation Stress Test"，在真实界面下复现上面的压力测试；Debug 测量入口（文件切换、固定间隔切换、多云、旋转，菜单或启动参数 `-PointLoomBench`），固定间隔切换由 `scripts/measure_cadence.sh` 对 LAS 和 PCD 各跑 110 / 165 / 320 ms 三组，记录每次切换前 GPU 上的情况（`docs/perf.md`）。
 
 **手动检查清单**：窗口缩放、最小化、在内置屏幕和外接屏幕之间拖动、Retina 和非 Retina 屏幕、搜索框打字时不误触快捷键（包括 F、P、数字）、按住 → 时切到别的 App 再切回、拖一个 .pcd 到 Dock 图标、8.8 的典型流程；M6 起加上 .las（拖到 Dock 图标和窗口、打开对话框）和 .laz（拖到窗口）。
 
@@ -976,10 +977,10 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 每个里程碑结束时：构建、全部测试和 CI 通过；汇报实测数据和需要我手动验证的清单；把下面对应的复选框改成 `[x]`，并写上完成日期和 commit；提交一次 commit；然后停下来等我确认。
 
 - [x] **M0 架构验证 + 纵向打通**（2026-11-27 完成；commit 1dac9be、3b08b7b，分支 `m0`）：
-  - 目录结构；`PointloomCore`、`PointloomMetal`、`PointloomMacBridge` 三个独立的 CMake 目标；第三方库按固定版本放进 `third_party/`；`project.yml`；CI；核心纯度检查脚本；按第 6 节建好 `docs/adr/`。
+  - 目录结构；`PointLoomCore`、`PointLoomMetal`、`PointLoomMacBridge` 三个独立的 CMake 目标；第三方库按固定版本放进 `third_party/`；`project.yml`；CI；核心纯度检查脚本；按第 6 节建好 `docs/adr/`。
   - 验证工具链：CMake 和 Xcode 的 C++ 标准、标准库、架构配置一致；module map 的导入方式；`Engine` 的引用计数和销毁线程；异步回调不会使用已经释放的 Swift 上下文；不带 Metal 的核心能单独编译和测试。
   - Facade 骨架包含时钟注入、`nextDeadline()`、`setViewport()`、`releaseAllInputs()`，App 侧的定时器调度跑通。
-  - App 能启动，有菜单栏和空状态首页。`PointloomMetal` 能画出程序生成的 10 万个点，**这些点放在 UTM 量级的坐标上（比如 (500000, 3500000, 50) 附近），从第一天起就走 8.1 / 8.6 的坐标链**。
+  - App 能启动，有菜单栏和空状态首页。`PointLoomMetal` 能画出程序生成的 10 万个点，**这些点放在 UTM 量级的坐标上（比如 (500000, 3500000, 50) 附近），从第一天起就走 8.1 / 8.6 的坐标链**。
   - 实现 double 的 `CameraState` 和轨道控制（位姿和转动中心分开；旋转、平移（不移动转动中心）、缩放、Fit Active、R、"更换转动中心，保持画面"），配上单元测试。
   - `CLAUDE.md` 里的命令全部实际跑通。
 - [x] **M1 读取与精度**（2026-11-28 完成；commit 8bbb22c、6908899，分支 `m1`）：完成 8.1 和 8.2；单元测试全部通过（包括 ASan 版本和 PCL / Open3D 样本）；用我的样例数据跑 `cloudinfo` 并汇报耗时、源坐标量化间距和局部坐标最大幅度。
@@ -990,7 +991,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
   - App：空状态首页、打开文件夹和单个文件（菜单、拖放、Browse Enclosing Folder、Open Recent、.pcd 类型声明）、侧边栏、搜索框、KeyboardRouter（按 ADR-017 派发）、HUD。
   - 验收：快速连续切换后，最终显示的内容和选中的文件一致；往文件夹里新写一个文件后按 ⌘R 能看到它；文件被改写后再次选中，显示的是新内容；在搜索框里打字不会触发任何快捷键。
   - [x] 手动验证清单全部通过（2026-11-28，07:21 构建，维护者确认）。
-  - [x] 第 9 项「拖放和打开方式」通过（2026-11-28，07:21 构建）。维护者用鼠标从访达把 `big` 文件夹和 `UPPER_CASE.PCD` 分别拖进 Pointloom 窗口，二者均成功打开。把 `m2-check` 拖到 Dock 中的 Pointloom 图标也成功打开。此前复测已确认，访达的「打开方式 ▸ Pointloom」能打开 `UPPER_CASE.PCD`。
+  - [x] 第 9 项「拖放和打开方式」通过（2026-11-28，07:21 构建）。维护者用鼠标从访达把 `big` 文件夹和 `UPPER_CASE.PCD` 分别拖进 PointLoom 窗口，二者均成功打开。把 `m2-check` 拖到 Dock 中的 PointLoom 图标也成功打开。此前复测已确认，访达的「打开方式 ▸ PointLoom」能打开 `UPPER_CASE.PCD`。
 - [x] **M3 相机与渲染**（2026-11-28 完成；commit 731da0c，手动验证后的修正 d4753c0、617731f，分支 `m3`）：7.4 的 GPU 布局和颜色空间；五种着色模式、点大小（方点 / 圆点按尺寸切换）、色标、方向轴；←→ 旋转；F / ⌥F / R（R 用 XY 主方向）；P / ⇧P / 双击设置转动中心（先实现基础版，异步协议在 M4 完善：M3 已按 7.3 做异步拾取的主干，即快照里的请求、15×15 窗口的 ID 渲染、读回进事件队列、版本校验；自动拾取没命中时直接用第 3、4 级的距离兜底）；鼠标和触控板操作（转动中心不在屏幕上时，旋转和缩放前自动拾取）；单云模式的切换策略和提示；精度渲染测试。验收：把任意可见点设为转动中心时画面不跳；平移后用 P 选的点仍然是转动中心；大坐标渲染通过验证。
   - [x] 手动验证清单全部通过（2026-11-29，398bf61 构建，维护者确认）。第一次验证发现的冷启动白屏和双击列表行不提示 Framed 已在 d4753c0 修正；第 8 项按 8.7 的规则保留"持续放大最终会穿过原来的点"，在 617731f 写明并加了测试。复测时维护者逐格验证，从下限距离起第 9 格才越过原来的点，与测试一致。
   - 1000 万点合成点云交互时的帧率（维护者实测，MacBook Pro M2 Max，Debug 构建，视口 1774 × 1762 像素，Height，2 pt，按住方向键各约 18 秒，按 Metal 帧计数计算）：右转 23.3 fps，左转 23.8 fps，与 `docs/perf.md` 的 App 实测一致。M3 交互时仍然画全部点；第 11 节性能目标里的 ≥ 60 fps 依赖 M4 的点预算。
@@ -1001,7 +1002,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
   - 维护者决定（2026-12-06）：保留 8.6"停止 150 ms 后画全部点"的规则，850 万点缓存命中切换 p95 < 50 ms 记为**已知性能偏差**。维护者在隔离的 Release 测试窗口里按固定间隔各做 100 次缓存切换：间隔 110 ms 时 p95 31.0 ms，165 ms 时 50.1 ms（83 次切换前刚开始完整补绘），320 ms 时 31.7 ms，300 次全部立即绘制。这说明 p95 超标来自完整补绘和下一次切换争用 GPU。同一构建的常规测量：样例数据 p95 30.6 ms，850 万点 p95 57.6 ms。
   - 手动验证（2026-12-06，维护者，13520ef 构建）：ADR-023 的首帧立即绘制、冷启动、快速连翻、取消和重试、损坏文件、ASCII、压缩、缓存、预读、改写检测、Inspector、点预算、自动拾取、窗口缩放和最小化、搜索均通过。压力测试两组都没有超出预算：850 万点开始和结束都是 132.7 MB，峰值 975.8 MB；样例数据开始和结束都是 599 KB，峰值 35.6 MB。发现两个界面问题：窗口较窄又打开 Inspector 时性能面板遮挡 HUD；进度环没有数字百分比。两者已修正（9.4、8.4），commit c78a4a7。真实 Dock 拖放、sudo 内存压力、跨屏拖动、真实 ⌘Tab 这几项待维护者补测。
   - 复测（2026-12-06，维护者，c78a4a7 构建）：进度百分比通过（加载 9,600 万点时显示 48%），面板排布通过，sudo 内存压力通过：正常时缓存 4 个、663.7 MB；warning 降到 2 个、398.2 MB；critical 降到 0 个、132.7 MB；两次恢复后都回到 4 个、663.7 MB，当前点云始终可见。新发现：窗口较窄时 HUD 挡住 toast（如 "Kept view"）。已修正，toast 也由顶部布局摆放，会挡住 HUD 或性能面板时移到下方（9.4），commit 9d94369。真实 Dock 拖放、跨屏拖动、真实 ⌘Tab 待维护者补测。
-  - 补测（2026-12-06，维护者，9d94369 构建）：窗口较窄、同时打开 Inspector 和性能面板时，toast 完整显示在 HUD 下方，加宽后回到顶部居中；从访达把文件夹和 .pcd 文件分别拖到 Dock 中的 Pointloom 图标，都能打开；按住 → 旋转时用真实的 ⌘Tab 切走再切回，旋转已经停止。
+  - 补测（2026-12-06，维护者，9d94369 构建）：窗口较窄、同时打开 Inspector 和性能面板时，toast 完整显示在 HUD 下方，加宽后回到顶部居中；从访达把文件夹和 .pcd 文件分别拖到 Dock 中的 PointLoom 图标，都能打开；按住 → 旋转时用真实的 ⌘Tab 切走再切回，旋转已经停止。
   - [x] 手动验证清单全部通过（2026-12-06，9d94369 构建，维护者确认）。例外：第 21 项"把窗口拖到外接屏再拖回内置屏"因为验证时只有一块屏幕，尚未实测，等接上第二块屏后补测并记录在这里；同一项里的窗口缩放、最小化后恢复已通过。
 - [x] **M5 多点云**（2026-12-06 完成；commit 74908a0，分支 `m5`）：按 8.8 实现单云 / 多云模式、显示开关、活动点云、⇧F、By Cloud 着色、"Alignment not verified" 提示、多云模式与搜索的配合（Visible 分组），以及第 10 节的多云测试。验收：走一遍 8.8 的典型流程；A 在 (1e6, 1e6, 0)、B 在 (1e7, 1e7, 0) 同时可见时，绕 A 旋转正常，切换活动点云到 B 时画面不跳、转动中心移到 B，按 F 后相机对准 B，不会被 A 拉走。**M5 完成即为 MVP。**
   - 实现：活动点云是 `displayed_`，其余已就绪的可见点云单独存放，可见点云不进缓存、不被淘汰；非活动可见点云在预读的解码位置上逐个加载；8.8 的细则（M5 计划评审时确定）全部实现。自动测试：核心新增 18 个多云测试（含上面的 1e6 / 1e7 验收用例和第 10 节"多云"的全部条目），App 新增 4 个不托管测试和 1 个托管在 App 里走 8.8 典型流程的测试。
@@ -1021,7 +1022,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
   - 实机复测（2026-12-13，维护者，3d80569 的 Release 测量构建，M2 Max，外接 5K 屏）：D1 原路径重载和手动转动中心（单云和多云）、D2 同一物理高度的颜色（米和英尺逐级同色，上限 18.3 m / 60.0 ft）、D3 坐标系、单位和量化提示的数据，以及 A 组回归（缓存失效、分段写入、旧画面来源、全部隐藏、零匹配、模式与搜索、连续刷新、恢复与改名、558 个真实 PCD 输入、远距离点云）均通过。发现 Height 色标下限显示 `-0.0 m` / `-0.0 ft`：稳健范围的下限是比 0 小一点的浮点舍入（原点 + Float(−原点)）。已修正，按显示精度舍入为零的数值显示为 0（9.4），commit 5529b8e。未覆盖：侧边栏粗间距标记的悬停弹窗（Release 可执行文件和源码里的文字已核对，弹窗没有截到）、真实配套算法输出、外接盘 / NAS / 冷盘、跨屏、系统内存压力（没有管理员权限；M4 时维护者已用 sudo 测过）、macOS 15。性能数据见 `docs/perf.md`"M6 收尾"：850 万点缓存未命中最慢 291.2 ms；缓存命中 p95 仍有超标（已知偏差）；1000 万点旋转 59.9–63.1 fps；压力测试不超预算、不增长；扫描 2000 个文件头都在 100 ms 以内。
   - 收尾（2026-12-16，commit 5529b8e、5ceacec、ce79183，实现方完成）：
     - 真实 LAS：3 个 DJI Terra 4.2.25 直接导出的文件（LAS 1.2，点格式 3，scale 0.0001，830 万–2,392 万点，GeoTIFF EPSG:32650，另带 liblas 写的 WKT VLR）。用 laspy 2.7.0 独立读取对照：点数、scale / offset、包围盒（与文件头相差不到半个 scale）和坐标系一致。GeoTIFF 带 ProjLinearUnits（米），单位识别为 m / m，不属于"只有 EPSG 代码"的情况。RGB 是 16 位（通道最大 65280，即 8 位值 × 256），按 16 位读取正确。所有点都是 classification 0、单次回波，没有 withheld 和 extra bytes。其中一个文件每个点的 RGB 都是 65280，RGB 模式下整片白色（见待办）。App 里缓存未命中切换到 2,392 万点的文件 435 ms，命中 23 ms；1,903 万点按住 → 63.8 fps。没有在源软件里核对同一位置的坐标（待维护者）。
-    - 固定间隔切换的测量工具（`-PointloomBench cadence` 和 `scripts/measure_cadence.sh`，见第 10 节和 `docs/perf.md`），取代维护者测量时用的临时补丁。本机跑了两轮（格式顺序相反），另用补绘延迟 300 ms 的临时构建对照：165 ms 间隔时两种格式都变慢，所有 ≥ 50 ms 的切换都落在完整补绘还在 GPU 上的时候；GPU 空闲时 LAS 和 PCD 的 p50 相差不到 2 ms，没有只属于 LAS 的慢帧；延迟改成 300 ms 只是把受影响的间隔挪到约 320 ms。是否调整补绘策略待维护者决定（见下面"已知性能偏差"）。
+    - 固定间隔切换的测量工具（`-PointLoomBench cadence` 和 `scripts/measure_cadence.sh`，见第 10 节和 `docs/perf.md`），取代维护者测量时用的临时补丁。本机跑了两轮（格式顺序相反），另用补绘延迟 300 ms 的临时构建对照：165 ms 间隔时两种格式都变慢，所有 ≥ 50 ms 的切换都落在完整补绘还在 GPU 上的时候；GPU 空闲时 LAS 和 PCD 的 p50 相差不到 2 ms，没有只属于 LAS 的慢帧；延迟改成 300 ms 只是把受影响的间隔挪到约 320 ms。是否调整补绘策略待维护者决定（见下面"已知性能偏差"）。
     - E2 追加：VLR、EVLR 各用 2,000 个硬链接和 2,000 个独立文件，读完全部文件头 53–99 ms（< 2 s）。硬链接组的时间主要花在列目录上，不能代表真实文件夹。
     - CI 的 `actions/checkout` 升到 v6（Node.js 24，v4 用的 Node.js 20 已弃用）。
 - [ ] **M7 打磨与发布**：EDL、监听文件夹变化并自动刷新（在 ⌘R 的基础上）、设置窗口（内存预算、点预算、旋转步长、Smart 阈值、相机策略、转动中心标记、屏幕外自动拾取开关）、App 图标、辅助功能标签；按第 13 节准备开源（README、LICENSE、Release 打包）；打包时在 .app 里附上第三方许可证清单（Turbo、metal-cpp、fast_float 等）；LAS 点云的 Label 默认用 ASPRS 调色板（LAS 规范把 classification 定义为 ASPRS 类别；多云模式下 PCD 和 LAS 混合时按点云分别选择调色板，要改渲染快照和着色器参数。M6 计划评审时决定放到 M7）。
@@ -1070,9 +1071,9 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 6. LAZ（到时再评估 PDAL 或 LASzip）、PLY。
 7. LOD / 八叉树、磁盘缓存（只有数据规模明显变大时才需要）。
 8. 按文件头内容过滤（比如 `points>1M`）、自定义 label 映射文件。
-9. 其他平台：新增 `PointloomVulkan` 和对应的外壳，核心不动。到时再定目标系统版本、窗口系统、打包方式。
+9. 其他平台：新增 `PointLoomVulkan` 和对应的外壳，核心不动。到时再定目标系统版本、窗口系统、打包方式。
 
-**长期设想**（这也是取名 Pointloom 的原因：把点"织"成结果）：加入一些基础的点云处理算法，以及类似 Coze 的节点式工作流模块——用户自己搭建处理流程，App 显示经过这个流程处理后的结果。处理算法和工作流的执行引擎放在核心里，从 Dataset 取数据；节点编辑器的界面比较复杂，如果到时候也要做其他平台，届时再评估外壳是否统一用 Qt。
+**长期设想**（这也是取名 PointLoom 的原因：把点"织"成结果）：加入一些基础的点云处理算法，以及类似 Coze 的节点式工作流模块——用户自己搭建处理流程，App 显示经过这个流程处理后的结果。处理算法和工作流的执行引擎放在核心里，从 Dataset 取数据；节点编辑器的界面比较复杂，如果到时候也要做其他平台，届时再评估外壳是否统一用 Qt。
 
 架构上要给这些功能留余地，但不要提前实现。
 
@@ -1094,7 +1095,7 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 日期 | 变更内容 | 原因 | 影响的 ADR / 里程碑 | 测试结果 | 是否改变 v1 范围 |
 |---|---|---|---|---|---|
 | 2026-11-22 | 合并 PRD v0.1 与之前的 SwiftUI 版 SPEC | 统一成一份文档 | ADR-001 至 ADR-010 | — | 是：叠加模式改为 M5，LAS 改为 M6 |
-| 2026-11-22 | 项目改名为 Pointloom（织点），补充长期设想 | 为以后加入处理算法和工作流留出空间 | 第 12 节 | — | 否 |
+| 2026-11-22 | 项目改名为 PointLoom（织点），补充长期设想 | 为以后加入处理算法和工作流留出空间 | 第 12 节 | — | 否 |
 | 2026-11-26 | 架构改为厚 C++ 核心 + 薄 SwiftUI 外壳；渲染器用 metal-cpp 实现 | Mac 性能优先，同时保留迁移的可能 | ADR-001、ADR-011 至 ADR-013 | — | 否 |
 | 2026-11-27 | 相机位姿和转动中心分开存储；新增 P / ⇧P、⌥ 居中、屏幕外自动拾取 | 旧模型无法做到"更换转动中心时画面不动" | ADR-009 | — | 否 |
 | 2026-11-27 | v0.4：拆分 Core / Metal / Bridge 构建目标；Facade 去掉 Metal 指针，改为渲染快照 + 分配器 + 拾取协议；数据源与显示缓存分离、可重建的索引映射；峰值内存预算与延迟释放；三种版本号，选中 / 请求 / 显示分开记录；分块读取替代 mmap；用 std::thread + fast_float 绕开标准库差异；原点取抽样中位数；double 包围盒、完整范围取景、固定近平面；GPU 布局约定；PCD 兼容性补充与 PCL / Open3D 样本；多云采用单云 / 多云两种模式；M5 纳入 MVP；去掉 Ubuntu 相关要求 | 外部审查报告 + 多云方案讨论 | ADR-002 至 ADR-016；全部里程碑 | — | 是：MVP = M0–M5 |
@@ -1120,4 +1121,4 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-12-13 | M6 计划：8.1 新增"读取层结构"（`CloudHeader` + 共用 `RecordReader` 和 `DisplayBuilder`）和"LAS 格式要点"：只支持 1.2–1.4，版本和点格式不匹配只警告（影响读取正确性的才报错）；RGB 按全部有效点的最大通道值判断 8 / 16 位，复用颜色缓冲区，首次遇到大于 255 时清零已写入的 RGB 再统一取高 8 位；withheld 照常显示、Inspector 计数；LAZ 按内容判断，读文件头和坐标系、不解码；GeoTIFF / WKT 坐标系和 EVLR，不引入 EPSG 数据库、不重投影；水平 / 垂直单位分开，已知非米单位按原单位标注，未知按米并注明，地理坐标系在 HUD 提示；源坐标量化间距一律换算成米，提示阈值由"大于等于 1 cm"改为"大于 1 cm"（留 1e-6 相对容差）；9.2 声明 .las、不声明 .laz；9.4 只有 LAS / LAZ 行显示格式和版本，Inspector 显示文件头警告和 LAS 信息，界面文字不写死 PCD；第 10 节加入 LAS 测试和 laspy 样本；LAS 默认 ASPRS 调色板放到 M7 | M6 计划评审时维护者确认 | 8.1、8.3、8.5、9.2、9.4、第 10、11 节，ADR-002、ADR-005、ADR-007；M6、M7 | — | 否 |
 | 2026-12-13 | M6 手动验证后的修正：8.1 第 4 点的局部坐标最大幅度按水平（x / y）和垂直（z）分开记录，都按文件的单位保存，50 km 的判断先换算成米；9.4 Inspector 的局部坐标最大幅度和显示重建坐标的量化间距按点云的单位标注，水平和垂直单位不同时分成 XY 和 Z 两个值；侧边栏量化提示的悬停文字改为 "spacing greater than 1 cm" | 维护者手动验证 M6：地理坐标系的文件（x / y 是度、z 是米）在 Inspector 里把来自 z 的 31.8 m 标成 31.8°，显示重建坐标的量化间距也标成度；检查后确认 50 km 的判断同样没有换算单位（英尺文件在 15 km 处就提示，以度为单位的文件永远不提示）；侧边栏的悬停文字还是旧阈值 "1 cm or more" | 8.1、9.4、第 10、11 节，ADR-002；M6 | 核心（含 ASan、WERROR、只构建核心）和 App 测试全部通过；新增的核心和 App 测试在恢复旧行为时失败 | 否 |
 | 2026-12-15 | 9.4 Inspector：地理坐标系的 XY 显示重建量化间距后面附上换算成米的近似值（"(≈ 25.9 µm)"），由核心按坐标系单位换算后交给界面（`InspectorInfo::displayQuantizationHorizontalMetres`）；线性单位不附 | M6 验收汇报里提出的可选优化，维护者要求实现：以度为单位的间距（约 2.3e-10°）无法直接读懂 | 9.4；M6 | 核心（含 ASan、只构建核心、纯度检查）和 App 测试全部通过；新增断言在去掉或反转地理坐标系条件时失败 | 否 |
-| 2026-12-16 | 9.4：色标数值和坐标按显示精度舍入为零时显示为 0，不带负号，看得出的负值保留负号；第 10 节：App 的 Debug 测量入口写进测试章节，新增固定间隔切换的测量（`-PointloomBench cadence`、`scripts/measure_cadence.sh`） | 维护者实机复测 D2 时 Height 色标下限显示 "-0.0 m" / "-0.0 ft"（稳健范围下限是比 0 小一点的浮点舍入）；M6 收尾清单要求把测量用的临时补丁整理成能一次跑完六组的正式工具 | 9.4、第 10、11 节；M6 | App 测试全部通过，新增测试在去掉修正时失败；核心（WERROR、只构建核心、纯度检查）通过；测量工具在本机跑完六组 | 否 |
+| 2026-12-16 | 9.4：色标数值和坐标按显示精度舍入为零时显示为 0，不带负号，看得出的负值保留负号；第 10 节：App 的 Debug 测量入口写进测试章节，新增固定间隔切换的测量（`-PointLoomBench cadence`、`scripts/measure_cadence.sh`） | 维护者实机复测 D2 时 Height 色标下限显示 "-0.0 m" / "-0.0 ft"（稳健范围下限是比 0 小一点的浮点舍入）；M6 收尾清单要求把测量用的临时补丁整理成能一次跑完六组的正式工具 | 9.4、第 10、11 节；M6 | App 测试全部通过，新增测试在去掉修正时失败；核心（WERROR、只构建核心、纯度检查）通过；测量工具在本机跑完六组 | 否 |

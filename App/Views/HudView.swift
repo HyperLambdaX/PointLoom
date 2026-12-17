@@ -1,12 +1,22 @@
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
-// The Metal viewport stays dark even when the surrounding window is light.
+extension View {
+    @ViewBuilder
+    func floatingGlass(radius: CGFloat = 11) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
+        }
+    }
+}
+
 enum HudStyle {
-    static let background = Color.black.opacity(0.8)
-    static let secondary = Color.white.opacity(0.84)
-    // The axis occupies the bottom-right 96 pt including the HUD's 12 pt inset.
-    static let axisInset: CGFloat = 84
+    // The axis occupies the bottom-right 100 pt including the HUD's 12 pt inset.
+    static let axisInset: CGFloat = 88
 }
 
 /// Viewport HUD (SPEC 9.4). Formats the core's structured HudInfo into text
@@ -39,10 +49,10 @@ struct HudView: View {
                             ViewThatFits(in: .horizontal) {
                                 Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · O Overlay · H Hide HUD")
                                     .font(.caption)
-                                    .foregroundStyle(HudStyle.secondary)
+                                    .foregroundStyle(.secondary)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 6))
+                                    .floatingGlass()
                                     .padding(.leading, 8)
                                 Color.clear.frame(width: 0, height: 0)
                             }
@@ -75,6 +85,7 @@ struct HudView: View {
 struct HudInfoPanel: View {
     let model: EngineModel
     var sidebarVisible = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let snapshot = model.snapshot
@@ -92,17 +103,17 @@ struct HudInfoPanel: View {
                     Text(line)
                         .font(.callout)
                         .monospacedDigit()
-                        .foregroundStyle(index == 0 && snapshot.hasData ? Color.white : HudStyle.secondary)
+                        .foregroundStyle(index == 0 && snapshot.hasData ? .primary : .secondary)
                 }
                 if hud.alignmentNotVerified {
                     Label("Alignment not verified", systemImage: "exclamationmark.triangle")
                         .font(.callout)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(colorScheme == .dark ? Color.yellow : Color(.sRGB, red: 0.68, green: 0.31, blue: 0.0, opacity: 1.0))
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
+            .floatingGlass()
             .frame(maxWidth: 520, alignment: .leading)
         }
     }
@@ -124,7 +135,7 @@ struct HudToast: View {
                     .font(.callout)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(HudStyle.background, in: Capsule())
+                    .floatingGlass()
                     .transition(.opacity)
             }
         }
@@ -592,12 +603,10 @@ struct LegendView: View {
     private static let maxClassRows = 12
 
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
         return content()
             .font(.caption)
             .padding(8)
-            .background(.regularMaterial, in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+            .floatingGlass()
             .accessibilityElement(children: .combine)
     }
 
@@ -619,7 +628,7 @@ struct LegendView: View {
     private var cloudList: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Cloud")
-                .foregroundStyle(HudStyle.secondary)
+                .foregroundStyle(.secondary)
             ForEach(legend.clouds, id: \.file) { cloud in
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2)
@@ -633,7 +642,7 @@ struct LegendView: View {
             }
             if legend.moreClouds > 0 {
                 Text("+ \(legend.moreClouds.formatted()) more")
-                    .foregroundStyle(HudStyle.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .font(.callout)
@@ -644,7 +653,7 @@ struct LegendView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(legend.mode == .Height ? "Height" : "Intensity")
                 .font(.caption)
-                .foregroundStyle(HudStyle.secondary)
+                .foregroundStyle(.secondary)
             LinearGradient(colors: legend.ramp, startPoint: .leading, endPoint: .trailing)
                 .frame(width: 168, height: 8)
                 .clipShape(RoundedRectangle(cornerRadius: 2))
@@ -664,7 +673,7 @@ struct LegendView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(legend.asprs ? "Label · ASPRS" : "Label")
                 .font(.caption)
-                .foregroundStyle(HudStyle.secondary)
+                .foregroundStyle(.secondary)
             ForEach(shown, id: \.value) { entry in
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2)
@@ -675,16 +684,16 @@ struct LegendView: View {
                     Spacer(minLength: 10)
                     Text(entry.points.formatted(.number))
                         .fixedSize()
-                        .foregroundStyle(HudStyle.secondary)
+                        .foregroundStyle(.secondary)
                 }
             }
             if hidden > 0 {
                 Text("\(hidden.formatted()) more labels")
-                    .foregroundStyle(HudStyle.secondary)
+                    .foregroundStyle(.secondary)
             }
             if legend.untrackedLabelPoints > 0 {
                 Text("Other labels · \(legend.untrackedLabelPoints.formatted(.number)) pts")
-                    .foregroundStyle(HudStyle.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .monospacedDigit()

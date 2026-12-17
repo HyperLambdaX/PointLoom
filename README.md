@@ -1,4 +1,4 @@
-# Pointloom
+# PointLoom
 
 A lightweight, high-performance point cloud viewer for macOS.
 
@@ -22,9 +22,9 @@ clouds sit kilometres apart at UTM-scale coordinates.
 
 | Target | Language | Role |
 |---|---|---|
-| `PointloomCore` (`Core/`) | C++20 | All domain logic: workspace, camera math, loading, input semantics, render scene description. No Apple SDK, no GPU API. |
-| `PointloomMetal` (`Metal/`) | C++ + [metal-cpp](https://github.com/apple/metal-cpp) | GPU memory, pipelines and drawing. |
-| `PointloomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
+| `PointLoomCore` (`Core/`) | C++20 | All domain logic: workspace, camera math, loading, input semantics, render scene description. No Apple SDK, no GPU API. |
+| `PointLoomMetal` (`Metal/`) | C++ + [metal-cpp](https://github.com/apple/metal-cpp) | GPU memory, pipelines and drawing. |
+| `PointLoomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
 | App (`App/`) | SwiftUI + a little AppKit | Windows, menus, input capture, text formatting. |
 
 World coordinates are kept in double precision; each cloud has its own origin
@@ -59,8 +59,8 @@ ctest --test-dir build --output-on-failure
 
 # The app (regenerate the Xcode project after changing project.yml or adding files)
 xcodegen generate
-xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Debug build
-xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'platform=macOS'
+xcodebuild -project PointLoom.xcodeproj -scheme PointLoom -configuration Debug build
+xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'platform=macOS'
 ```
 
 The core can also be built on its own, without Metal:

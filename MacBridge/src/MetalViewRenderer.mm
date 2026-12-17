@@ -1,4 +1,4 @@
-#include "PointloomBridge/MetalViewRenderer.h"
+#include "PointLoomBridge/MetalViewRenderer.h"
 
 #include <exception>
 #include <utility>
@@ -20,7 +20,8 @@ MTLPixelFormat MetalViewRenderer::colorPixelFormat() noexcept { return MTLPixelF
 
 MTLPixelFormat MetalViewRenderer::depthPixelFormat() noexcept { return MTLPixelFormatDepth32Float; }
 
-bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTLRenderPassDescriptor* pass) noexcept {
+bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTLRenderPassDescriptor* pass,
+                             uint32_t leftPx, uint32_t topPx) noexcept {
   if (!host.hasMetal() || drawable == nil || pass == nil) return false;
   EngineHost::Impl& impl = *host.impl_;
   uint64_t serial = 0;
@@ -33,7 +34,7 @@ bool MetalViewRenderer::draw(EngineHost& host, id<CAMetalDrawable> drawable, MTL
       serial = impl.allocator->beginFrame();
       auto* metalPass = static_cast<MTL::RenderPassDescriptor*>((__bridge void*)pass);
       auto* metalDrawable = static_cast<MTL::Drawable*>((__bridge void*)drawable);
-      impl.renderer->encode(snapshot, *impl.allocator, commandBuffer, metalPass);
+      impl.renderer->encode(snapshot, *impl.allocator, commandBuffer, metalPass, leftPx, topPx);
       // Pick passes ride along with the frame (SPEC 7.3).
       std::vector<metal::PickTicket> picks = impl.renderer->encodePicks(snapshot, *impl.allocator, commandBuffer);
       // When the frame is on screen the core learns it (switch-to-frame time).

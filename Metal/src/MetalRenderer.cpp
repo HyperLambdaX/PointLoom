@@ -12,7 +12,7 @@
 
 namespace pointloom::metal {
 
-// Defined in the generated PointloomShaderLibrary.cpp (embedded .metallib).
+// Defined in the generated PointLoomShaderLibrary.cpp (embedded .metallib).
 extern const uint8_t kShaderLibrary[];
 extern const size_t kShaderLibrarySize;
 
@@ -146,34 +146,51 @@ MetalRenderer::MetalRenderer(MTL::Device* device, MTL::PixelFormat colorFormat, 
       makePipeline(device, lib, {"Background", "backgroundVertex", "backgroundFragment", colorFormat_, depthFormat_});
   overlayPipeline_ =
       makePipeline(device, lib, {"Overlay", "overlayVertex", "overlayFragment", colorFormat_, depthFormat_, true});
-  depthTest_ = makeDepthState(device, MTL::CompareFunctionGreater, true);  // reverse-Z
+  // Reverse-Z with >= so coincident points in later (sparser) overlay clouds win ties
+  // while still respecting real 3D occlusion.
+  depthTest_ = makeDepthState(device, MTL::CompareFunctionGreaterEqual, true);
   depthIgnore_ = makeDepthState(device, MTL::CompareFunctionAlways, false);
 
   // Every ramp and palette, defined once in the core (ColorTables).
-  std::vector<uint8_t> table(static_cast<size_t>(kPaletteEntries) * 4, 255);
-  auto put = [&](uint32_t index, Color8 c) {
-    table[index * 4 + 0] = c.r;
-    table[index * 4 + 1] = c.g;
-    table[index * 4 + 2] = c.b;
+  auto buildPalette = [&](CanvasTheme canvasTheme) {
+    const color::Theme& theme = color::theme(canvasTheme);
+    std::vector<uint8_t> table(static_cast<size_t>(kPaletteEntries) * 4, 255);
+    auto put = [&](uint32_t index, Color8 c) {
+      table[index * 4 + 0] = c.r;
+      table[index * 4 + 1] = c.g;
+      table[index * 4 + 2] = c.b;
+    };
+    for (uint32_t i = 0; i < color::kRampSize; ++i) {
+      put(kPaletteHeightOffset + i, theme.heightRamp[i]);
+      put(kPaletteIntensityOffset + i, theme.intensityRamp[i]);
+    }
+    for (uint32_t i = 0; i < color::kCategoricalSize; ++i) put(kPaletteCategoricalOffset + i, theme.categorical[i]);
+    for (uint32_t i = 0; i < color::kAsprsSize; ++i) put(kPaletteAsprsOffset + i, theme.asprs[i]);
+    return NS::TransferPtr(device->newBuffer(table.data(), table.size(), MTL::ResourceStorageModeShared));
   };
-  for (uint32_t i = 0; i < color::kRampSize; ++i) {
-    put(kPaletteHeightOffset + i, color::heightRamp()[i]);
-    put(kPaletteIntensityOffset + i, color::intensityRamp()[i]);
-  }
-  for (uint32_t i = 0; i < color::kCategoricalSize; ++i) put(kPaletteCategoricalOffset + i, color::categoricalPalette()[i]);
-  for (uint32_t i = 0; i < color::kAsprsSize; ++i) put(kPaletteAsprsOffset + i, color::asprsPalette()[i]);
-  palette_ = NS::TransferPtr(device->newBuffer(table.data(), table.size(), MTL::ResourceStorageModeShared));
+  auto toBackground = [](const color::BackgroundGradient& g) {
+    return Background{
+        {g.top.r / 255.0, g.top.g / 255.0, g.top.b / 255.0},
+        {g.bottom.r / 255.0, g.bottom.g / 255.0, g.bottom.b / 255.0},
+    };
+  };
+  background = toBackground(color::theme(CanvasTheme::Dark).background);
+  lightBackground = toBackground(color::theme(CanvasTheme::Light).background);
+  palette_ = buildPalette(CanvasTheme::Dark);
+  paletteLight_ = buildPalette(CanvasTheme::Light);
   const uint8_t zeros[16] = {};
   empty_ = NS::TransferPtr(device->newBuffer(zeros, sizeof(zeros), MTL::ResourceStorageModeShared));
-  if (!palette_ || !empty_) throw std::runtime_error("cannot create the palette buffers");
+  if (!palette_ || !paletteLight_ || !empty_) throw std::runtime_error("cannot create the palette buffers");
 }
 
 void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAllocator& allocator,
-                           MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass) const {
+                           MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass,
+                           uint32_t leftPx, uint32_t topPx) const {
   MTL::RenderPassColorAttachmentDescriptor* color = pass->colorAttachments()->object(0);
   color->setLoadAction(MTL::LoadActionClear);
   color->setStoreAction(MTL::StoreActionStore);
-  color->setClearColor(MTL::ClearColor::Make(background.top.r, background.top.g, background.top.b, 1.0));
+  const Background& activeBg = backgroundFor(snapshot.theme);
+  color->setClearColor(MTL::ClearColor::Make(activeBg.top.r, activeBg.top.g, activeBg.top.b, 1.0));
   MTL::RenderPassDepthAttachmentDescriptor* depth = pass->depthAttachment();
   depth->setLoadAction(MTL::LoadActionClear);
   depth->setStoreAction(MTL::StoreActionDontCare);
@@ -181,30 +198,43 @@ void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAlloc
 
   MTL::RenderCommandEncoder* encoder = commandBuffer->renderCommandEncoder(pass);
   if (encoder == nullptr) return;
-  encoder->setLabel(str("Pointloom frame"));
+  encoder->setLabel(str("PointLoom frame"));
 
   // Background gradient.
   BackgroundUniforms bg{};
-  bg.top[0] = static_cast<float>(background.top.r);
-  bg.top[1] = static_cast<float>(background.top.g);
-  bg.top[2] = static_cast<float>(background.top.b);
+  bg.top[0] = static_cast<float>(activeBg.top.r);
+  bg.top[1] = static_cast<float>(activeBg.top.g);
+  bg.top[2] = static_cast<float>(activeBg.top.b);
   bg.top[3] = 1.0f;
-  bg.bottom[0] = static_cast<float>(background.bottom.r);
-  bg.bottom[1] = static_cast<float>(background.bottom.g);
-  bg.bottom[2] = static_cast<float>(background.bottom.b);
+  bg.bottom[0] = static_cast<float>(activeBg.bottom.r);
+  bg.bottom[1] = static_cast<float>(activeBg.bottom.g);
+  bg.bottom[2] = static_cast<float>(activeBg.bottom.b);
   bg.bottom[3] = 1.0f;
-  bg.heightPx = static_cast<float>(snapshot.viewportHeightPx);
+  bg.heightPx = static_cast<float>(color->texture()->height());
+  bg.widthPx = static_cast<float>(color->texture()->width());
+  bg.radialStrength = snapshot.theme == CanvasTheme::Light ? 0.06f : 0.0f;
   encoder->setRenderPipelineState(backgroundPipeline_.get());
   encoder->setDepthStencilState(depthIgnore_.get());
   encoder->setFragmentBytes(&bg, sizeof(bg), 0);
   encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
 
+  // During live resize the drawable can still be the previous size. Never
+  // submit an out-of-bounds scissor or stretch a frame to a different aspect.
+  const NS::UInteger width = snapshot.viewportWidthPx, height = snapshot.viewportHeightPx;
+  if (width == 0 || height == 0 || leftPx + width > color->texture()->width() ||
+      topPx + height > color->texture()->height()) {
+    encoder->endEncoding();
+    return;
+  }
+  encoder->setViewport({double(leftPx), double(topPx), double(width), double(height), 0.0, 1.0});
+  encoder->setScissorRect({leftPx, topPx, width, height});
   const FrameUniforms frame = frameUniforms(snapshot);
   if (!snapshot.clouds.empty()) {
     encoder->setRenderPipelineState(snapshot.roundPoints ? pointRound_.get() : pointSquare_.get());
     encoder->setDepthStencilState(depthTest_.get());
     encoder->setVertexBytes(&frame, sizeof(frame), kBufferFrame);
-    encoder->setVertexBuffer(palette_.get(), 0, kBufferPalette);
+    MTL::Buffer* activePalette = snapshot.theme == CanvasTheme::Light ? paletteLight_.get() : palette_.get();
+    encoder->setVertexBuffer(activePalette, 0, kBufferPalette);
 
     for (const DrawCloud& cloud : snapshot.clouds) {
       MTL::Buffer* positions = allocator.buffer(cloud.positions);
@@ -327,7 +357,7 @@ std::vector<PickTicket> MetalRenderer::encodePicks(const RenderSceneSnapshot& sn
       tickets.push_back(std::move(ticket));
       continue;
     }
-    encoder->setLabel(str("Pointloom pick"));
+    encoder->setLabel(str("PointLoom pick"));
     encoder->setRenderPipelineState(snapshot.roundPoints ? pickRound_.get() : pickSquare_.get());
     encoder->setDepthStencilState(depthTest_.get());
     MTL::ScissorRect scissor{NS::UInteger(x0), NS::UInteger(y0), NS::UInteger(x1 - x0), NS::UInteger(y1 - y0)};

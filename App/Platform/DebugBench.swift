@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PointloomBridge
+import PointLoomBridge
 
 /// Debug ▸ Run Navigation Stress Test and the measurements behind docs/perf.md
 /// (SPEC 10, SPEC 11 performance targets), driven through the real UI path:
@@ -229,7 +229,7 @@ final class DebugBench {
             self.model.rows.count >= 2
                 && self.model.rows.prefix(2).allSatisfy { self.model.coreRowState($0.id) == .Ready }
         }) else { return "The first two files did not get ready." }
-        let view = model.viewport as? PointloomMetalView
+        let view = model.viewport as? PointLoomMetalView
         var switches: [CadenceSwitch] = []
         var previous = 0.0
         var valid = 0
@@ -303,7 +303,7 @@ final class DebugBench {
         if let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
            let content = window.contentView {
             let scale = window.backingScaleFactor
-            let px = (model.viewport as? PointloomMetalView)?.drawableSize ?? .zero
+            let px = (model.viewport as? PointLoomMetalView)?.canvasPixels.size ?? .zero
             let hz = window.screen?.maximumFramesPerSecond ?? 0
             lines.append("""
                 Conditions: window content \(Int(content.bounds.width)) × \(Int(content.bounds.height)) pt at \

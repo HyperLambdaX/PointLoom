@@ -4,12 +4,10 @@
 #include <array>
 #include <cmath>
 
+#include "pointloom/render/ColorTables.hpp"
+
 namespace pointloom::render {
 namespace {
-
-constexpr Color8 kMarkerLight{250, 250, 250};
-constexpr Color8 kMarkerShadow{16, 18, 22};
-constexpr Color8 kAxisColors[3] = {{236, 84, 84}, {104, 206, 104}, {92, 152, 255}};
 
 void line(std::vector<OverlayLine>& out, double x0, double y0, double x1, double y1, double width, Color8 color,
           float alpha) {
@@ -45,13 +43,15 @@ void glyph(std::vector<OverlayLine>& out, const Stroke (&strokes)[N], double cx,
 
 }  // namespace
 
-void appendPivotMarker(std::vector<OverlayLine>& out, double xPx, double yPx, double backingScale, float alpha) {
+void appendPivotMarker(std::vector<OverlayLine>& out, double xPx, double yPx, double backingScale, float alpha,
+                       CanvasTheme canvasTheme) {
   if (alpha <= 0.0f) return;
+  const color::Theme& palette = color::theme(canvasTheme);
   const double pt = backingScale > 0.0 ? backingScale : 1.0;
   const double inner = 3.0 * pt, outer = 10.0 * pt, radius = 6.0 * pt;
   constexpr int kSegments = 20;
-  // A dark outline under a light line keeps the marker visible on any colour.
-  for (const auto& [width, color] : {std::pair{3.5 * pt, kMarkerShadow}, std::pair{1.5 * pt, kMarkerLight}}) {
+  // A contrasting outline under the primary line keeps the marker visible on any colour.
+  for (const auto& [width, color] : {std::pair{3.5 * pt, palette.markerHalo}, std::pair{1.5 * pt, palette.markerPrimary}}) {
     line(out, xPx - outer, yPx, xPx - inner, yPx, width, color, alpha);
     line(out, xPx + inner, yPx, xPx + outer, yPx, width, color, alpha);
     line(out, xPx, yPx - outer, xPx, yPx - inner, width, color, alpha);
@@ -65,8 +65,10 @@ void appendPivotMarker(std::vector<OverlayLine>& out, double xPx, double yPx, do
   }
 }
 
-void appendAxisGizmo(std::vector<OverlayLine>& out, const CameraState& camera, const Viewport& viewport) {
+void appendAxisGizmo(std::vector<OverlayLine>& out, const CameraState& camera, const Viewport& viewport,
+                     CanvasTheme canvasTheme) {
   if (!viewport.valid()) return;
+  const color::Theme& palette = color::theme(canvasTheme);
   const double pt = viewport.backingScale > 0.0 ? viewport.backingScale : 1.0;
   const double radius = kAxisGizmoRadiusPt * pt;
   const double cx = viewport.widthPx - (kAxisGizmoMarginPt + kAxisGizmoRadiusPt) * pt;
@@ -85,27 +87,43 @@ void appendAxisGizmo(std::vector<OverlayLine>& out, const CameraState& camera, c
   // Axes pointing away from the viewer first, so the nearer ones overlap them.
   std::sort(axes.begin(), axes.end(), [](const Axis& a, const Axis& b) { return a.view.z < b.view.z; });
 
-  const double letterW = 6.5 * pt, letterH = 8.5 * pt, letterStroke = 1.4 * pt;
+  const double letterW = 6.5 * pt, letterH = 9.0 * pt, letterStroke = 1.75 * pt;
+  // Keep the letters outside the shafts. Give an overlapping pair separate
+  // positions when looking along the diagonal between two axes.
+  std::array<Vec3d, 3> labels{};
   for (const Axis& a : axes) {
-    const Color8 color = kAxisColors[a.index];
+    const Color8 color = palette.axisColors[a.index];
     const double ex = cx + a.view.x * radius;
     const double ey = cy - a.view.y * radius;
-    line(out, cx, cy, ex, ey, 2.0 * pt, color, 1.0f);
+    line(out, cx, cy, ex, ey, 4.0 * pt, palette.markerHalo, 0.75f);
+    line(out, cx, cy, ex, ey, 1.8 * pt, color, 1.0f);
+    line(out, ex, ey, ex, ey, 5.0 * pt, color, 1.0f);
     // The letter sits beyond the tip, or beside the centre when the axis
     // points straight at the viewer.
     const double len = std::hypot(a.view.x, a.view.y);
-    double lx = ex, ly = ey;
-    if (len > 0.2) {
-      lx += a.view.x / len * 8.0 * pt;
-      ly -= a.view.y / len * 8.0 * pt;
-    } else {
-      lx += 8.0 * pt;
-      ly -= 8.0 * pt;
+    const double offset = (len * kAxisGizmoRadiusPt + 11.0) * pt;
+    labels[a.index] = len > 0.2 ? Vec3d{offset * a.view.x / len, -offset * a.view.y / len, 0}
+                                : Vec3d{11.0 * pt, -11.0 * pt, 0};
+  }
+  line(out, cx, cy, cx, cy, 7.0 * pt, palette.markerHalo, 1);
+  line(out, cx, cy, cx, cy, 5.0 * pt, palette.markerPrimary, 1);
+  for (size_t i = 0; i < labels.size(); ++i) {
+    for (size_t j = i + 1; j < labels.size(); ++j) {
+      if (length(labels[i] - labels[j]) >= 14.0 * pt) continue;
+      const Vec3d perpendicular{-labels[i].y, labels[i].x, 0};
+      const double side = dot(perpendicular, labels[i] - labels[j]) >= 0 ? 1 : -1;
+      const Vec3d shift = perpendicular * (side * 7.0 * pt / length(perpendicular));
+      labels[i] = labels[i] + shift;
+      labels[j] = labels[j] - shift;
     }
-    switch (a.index) {
-      case 0: glyph(out, kX, lx, ly, letterW, letterH, letterStroke, color); break;
-      case 1: glyph(out, kY, lx, ly, letterW, letterH, letterStroke, color); break;
-      default: glyph(out, kZ, lx, ly, letterW, letterH, letterStroke, color); break;
+    const double lx = cx + labels[i].x, ly = cy + labels[i].y;
+    for (const auto& [stroke, color] : {std::pair{letterStroke + 2 * pt, palette.markerHalo},
+                                       std::pair{letterStroke, palette.axisColors[i]}}) {
+      switch (i) {
+        case 0: glyph(out, kX, lx, ly, letterW, letterH, stroke, color); break;
+        case 1: glyph(out, kY, lx, ly, letterW, letterH, stroke, color); break;
+        default: glyph(out, kZ, lx, ly, letterW, letterH, stroke, color); break;
+      }
     }
   }
 }

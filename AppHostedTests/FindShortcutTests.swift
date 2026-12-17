@@ -1,8 +1,8 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
-@testable import Pointloom
+@testable import PointLoom
 
 /// ⌘F followed at once by typing (SPEC 9.4), through the real App: the SwiftUI
 /// menu of AppCommands, the KeyboardRouter, the sidebar and the engine. The

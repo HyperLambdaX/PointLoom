@@ -1,12 +1,12 @@
 import AppKit
 import MetalKit
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 /// The Metal viewport. Handles mouse and trackpad events directly (no SwiftUI
 /// gestures), converts them to pixels with the origin at the top-left and hands
 /// them to the core, which decides what they mean (SPEC 9.3).
-final class PointloomMetalView: MTKView {
+final class PointLoomMetalView: MTKView {
     weak var model: EngineModel?
 
     // MARK: - Frame scheduling (SPEC 9.3)
@@ -81,18 +81,36 @@ final class PointloomMetalView: MTKView {
     override var acceptsFirstResponder: Bool { true }
 
     override func resetCursorRects() {
-        if pickingPivot { addCursorRect(bounds, cursor: .crosshair) }
+        if pickingPivot { addCursorRect(canvasBounds, cursor: .crosshair) }
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2.0 }
 
+    // Pixel alignment is shared by the scissor, pointer conversion and cursor rect.
+    private(set) var canvasPixels = CGRect.zero
+    var canvasBounds: CGRect {
+        CGRect(x: canvasPixels.minX / scale, y: bounds.height - canvasPixels.maxY / scale,
+               width: canvasPixels.width / scale, height: canvasPixels.height / scale)
+    }
+
+    var canvasInsets = EdgeInsets() {
+        didSet {
+            if canvasInsets != oldValue { reportViewport() }
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard canvasBounds.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point)
+    }
+
     private func pointerEvent(_ kind: pointloom.PointerKind, _ event: NSEvent) -> pointloom.PointerEvent {
         let location = convert(event.locationInWindow, from: nil)
         var e = pointloom.PointerEvent()
         e.kind = kind
-        e.x = Float(location.x * scale)
-        e.y = Float((bounds.height - location.y) * scale)
+        e.x = Float(location.x * scale - canvasPixels.minX)
+        e.y = Float((bounds.height - location.y) * scale - canvasPixels.minY)
         e.modifiers = Self.modifiers(event.modifierFlags)
         e.clickCount = Int32(event.type == .scrollWheel || event.type == .magnify ? 0 : event.clickCount)
         return e
@@ -149,16 +167,28 @@ final class PointloomMetalView: MTKView {
         reportViewport()
     }
 
+
     func reportViewport(size newSize: CGSize? = nil) {
         let size = newSize ?? drawableSize
-        guard size.width >= 1, size.height >= 1 else { return }
+        let left = (canvasInsets.leading * scale).rounded()
+        let top = (canvasInsets.top * scale).rounded()
+        let width = size.width - left - (canvasInsets.trailing * scale).rounded()
+        let height = size.height - top - (canvasInsets.bottom * scale).rounded()
+        guard width >= 1, height >= 1 else { return }
+        let next = CGRect(x: left, y: top, width: width, height: height)
+        if next != canvasPixels {
+            canvasPixels = next
+            if pickingPivot { window?.invalidateCursorRects(for: self) }
+            // A change of origin alone is invisible to the core.
+            setNeedsRedraw()
+        }
         MainActor.assumeIsolated {
-            model?.setViewport(widthPx: UInt32(size.width), heightPx: UInt32(size.height), backingScale: Float(scale))
+            model?.setViewport(widthPx: UInt32(width), heightPx: UInt32(height), backingScale: Float(scale))
         }
     }
 }
 
-extension PointloomMetalView: ViewportRedrawing {
+extension PointLoomMetalView: ViewportRedrawing {
     func setNeedsRedraw() {
         redrawPending = true
         updateFrameLink()
@@ -189,9 +219,9 @@ extension PointloomMetalView: ViewportRedrawing {
 /// link and the link keeps its target, so a strong reference would keep a
 /// closed viewport alive.
 private final class FrameLinkTarget: NSObject {
-    weak var view: PointloomMetalView?
+    weak var view: PointLoomMetalView?
 
-    init(view: PointloomMetalView) {
+    init(view: PointLoomMetalView) {
         self.view = view
     }
 
@@ -210,11 +240,12 @@ private final class FrameLinkTarget: NSObject {
 struct ViewportView: NSViewRepresentable {
     let model: EngineModel
     var pickingPivot = false
+    var canvasInsets = EdgeInsets()
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
-    func makeNSView(context: Context) -> PointloomMetalView {
-        let view = PointloomMetalView(frame: .zero, device: model.metalDevice)
+    func makeNSView(context: Context) -> PointLoomMetalView {
+        let view = PointLoomMetalView(frame: .zero, device: model.metalDevice)
         view.model = model
         view.delegate = context.coordinator
         view.colorPixelFormat = pointloom.mac.MetalViewRenderer.colorPixelFormat()
@@ -233,8 +264,9 @@ struct ViewportView: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: PointloomMetalView, context: Context) {
+    func updateNSView(_ nsView: PointLoomMetalView, context: Context) {
         nsView.pickingPivot = pickingPivot
+        nsView.canvasInsets = canvasInsets
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
@@ -243,14 +275,15 @@ struct ViewportView: NSViewRepresentable {
         init(model: EngineModel) { self.model = model }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-            (view as? PointloomMetalView)?.reportViewport(size: size)
+            (view as? PointLoomMetalView)?.reportViewport(size: size)
         }
 
         func draw(in view: MTKView) {
             MainActor.assumeIsolated {
                 // Fetch the pass descriptor first: it acquires the drawable.
                 let pass = view.currentRenderPassDescriptor
-                model.draw(drawable: view.currentDrawable, pass: pass)
+                guard let metalView = view as? PointLoomMetalView else { return }
+                model.draw(drawable: view.currentDrawable, pass: pass, originPx: metalView.canvasPixels.origin)
             }
         }
     }

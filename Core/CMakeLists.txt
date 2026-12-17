@@ -1,17 +1,17 @@
-# PointloomCore: pure C++20 core. No Apple SDK, no Swift, no GPU API, no GCD.
+# PointLoomCore: pure C++20 core. No Apple SDK, no Swift, no GPU API, no GCD.
 # Can be configured on its own:  cmake -S Core -B build-core-only
 cmake_minimum_required(VERSION 3.24)
 
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/PointloomSettings.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/PointLoomSettings.cmake)
 
-project(PointloomCore LANGUAGES C CXX)
+project(PointLoomCore LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Threads REQUIRED)
 
 # ---- Library -----------------------------------------------------------------
 
-add_library(PointloomCore STATIC
+add_library(PointLoomCore STATIC
   src/backend/HeapAllocator.cpp
   src/camera/Camera.cpp
   src/data/Dataset.cpp
@@ -47,25 +47,25 @@ add_library(PointloomCore STATIC
   src/workspace/Search.cpp
   src/workspace/Workspace.cpp
 )
-target_include_directories(PointloomCore
+target_include_directories(PointLoomCore
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_include_directories(PointloomCore SYSTEM PRIVATE
+target_include_directories(PointLoomCore SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fast_float/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/turbo)
-target_link_libraries(PointloomCore PUBLIC Threads::Threads)
-pointloom_target_defaults(PointloomCore)
+target_link_libraries(PointLoomCore PUBLIC Threads::Threads)
+pointloom_target_defaults(PointLoomCore)
 
 # Internal headers (src/) for tools and tests that exercise core internals.
-add_library(PointloomCoreInternal INTERFACE)
-target_include_directories(PointloomCoreInternal INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(PointloomCoreInternal INTERFACE PointloomCore)
+add_library(PointLoomCoreInternal INTERFACE)
+target_include_directories(PointLoomCoreInternal INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(PointLoomCoreInternal INTERFACE PointLoomCore)
 
 # ---- Tools ---------------------------------------------------------------------
 
 if(POINTLOOM_BUILD_TOOLS)
   add_executable(cloudinfo tools/cloudinfo.cpp)
-  target_link_libraries(cloudinfo PRIVATE PointloomCoreInternal)
+  target_link_libraries(cloudinfo PRIVATE PointLoomCoreInternal)
   pointloom_target_defaults(cloudinfo)
 endif()
 
@@ -74,32 +74,32 @@ endif()
 if(POINTLOOM_BUILD_TESTS)
   enable_testing()
 
-  if(NOT TARGET PointloomCatch2)
-    add_library(PointloomCatch2 STATIC third_party/catch2/catch_amalgamated.cpp)
-    target_include_directories(PointloomCatch2 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/catch2)
-    target_compile_features(PointloomCatch2 PUBLIC cxx_std_20)
+  if(NOT TARGET PointLoomCatch2)
+    add_library(PointLoomCatch2 STATIC third_party/catch2/catch_amalgamated.cpp)
+    target_include_directories(PointLoomCatch2 SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/catch2)
+    target_compile_features(PointLoomCatch2 PUBLIC cxx_std_20)
     if(POINTLOOM_ASAN)
-      target_compile_options(PointloomCatch2 PUBLIC -fsanitize=address -fno-omit-frame-pointer)
-      target_link_options(PointloomCatch2 PUBLIC -fsanitize=address)
+      target_compile_options(PointLoomCatch2 PUBLIC -fsanitize=address -fno-omit-frame-pointer)
+      target_link_options(PointLoomCatch2 PUBLIC -fsanitize=address)
     endif()
   endif()
 
   # liblzf: the reference LZF compressor, used by tests only (SPEC 4).
-  add_library(PointloomLzfReference STATIC third_party/liblzf/lzf_c.c third_party/liblzf/lzf_d.c)
-  target_include_directories(PointloomLzfReference SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/liblzf)
-  target_compile_options(PointloomLzfReference PRIVATE -w)
+  add_library(PointLoomLzfReference STATIC third_party/liblzf/lzf_c.c third_party/liblzf/lzf_d.c)
+  target_include_directories(PointLoomLzfReference SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/liblzf)
+  target_compile_options(PointLoomLzfReference PRIVATE -w)
   if(POINTLOOM_ASAN)
-    target_compile_options(PointloomLzfReference PUBLIC -fsanitize=address -fno-omit-frame-pointer)
-    target_link_options(PointloomLzfReference PUBLIC -fsanitize=address)
+    target_compile_options(PointLoomLzfReference PUBLIC -fsanitize=address -fno-omit-frame-pointer)
+    target_link_options(PointLoomLzfReference PUBLIC -fsanitize=address)
   endif()
 
   # Test-only PCD writer and helpers.
-  add_library(PointloomTestSupport STATIC tests/support/PcdTestWriter.cpp tests/support/LasTestWriter.cpp)
-  target_include_directories(PointloomTestSupport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  target_link_libraries(PointloomTestSupport PUBLIC PointloomCoreInternal PointloomLzfReference)
-  pointloom_target_defaults(PointloomTestSupport)
+  add_library(PointLoomTestSupport STATIC tests/support/PcdTestWriter.cpp tests/support/LasTestWriter.cpp)
+  target_include_directories(PointLoomTestSupport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(PointLoomTestSupport PUBLIC PointLoomCoreInternal PointLoomLzfReference)
+  pointloom_target_defaults(PointLoomTestSupport)
 
-  add_executable(PointloomCoreTests
+  add_executable(PointLoomCoreTests
     tests/test_camera.cpp
     tests/test_color.cpp
     tests/test_crs.cpp
@@ -127,16 +127,16 @@ if(POINTLOOM_BUILD_TESTS)
     tests/test_view.cpp
     tests/test_workspace.cpp
   )
-  target_link_libraries(PointloomCoreTests PRIVATE PointloomCoreInternal PointloomTestSupport PointloomCatch2)
-  target_compile_definitions(PointloomCoreTests PRIVATE
+  target_link_libraries(PointLoomCoreTests PRIVATE PointLoomCoreInternal PointLoomTestSupport PointLoomCatch2)
+  target_compile_definitions(PointLoomCoreTests PRIVATE
     POINTLOOM_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
-  pointloom_target_defaults(PointloomCoreTests)
+  pointloom_target_defaults(PointLoomCoreTests)
 
-  add_test(NAME core_unit_tests COMMAND PointloomCoreTests --order rand --warn NoAssertions)
+  add_test(NAME core_unit_tests COMMAND PointLoomCoreTests --order rand --warn NoAssertions)
 
   # Writes large synthetic PCD files for performance measurements.
   add_executable(pcdgen tests/tools/pcdgen.cpp)
-  target_link_libraries(pcdgen PRIVATE PointloomTestSupport)
+  target_link_libraries(pcdgen PRIVATE PointLoomTestSupport)
   pointloom_target_defaults(pcdgen)
 
   # The purity check is part of the test suite (SPEC 10).

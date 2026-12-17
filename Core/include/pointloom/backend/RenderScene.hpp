@@ -105,6 +105,7 @@ struct RenderSceneSnapshot {
   float pointSizePx = 2.0f;
   bool roundPoints = false;  // pointSizePx > kRoundPointMinPx
   LabelPalette labelPalette = LabelPalette::Categorical;
+  CanvasTheme theme = CanvasTheme::Dark;
   std::vector<DrawCloud> clouds;
   bool interacting = false;
   /// Drawn last, in order, without depth testing.

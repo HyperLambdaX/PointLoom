@@ -1,5 +1,5 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 
 /// The single path for plain keys (ADR-017, SPEC 9.3): watches key events in
 /// the App, hands the keys of SPEC 8.5 (arrows and their combinations, single
@@ -48,7 +48,7 @@ final class KeyboardRouter {
         guard let window = event.window, window.attachedSheet == nil, !(window is NSPanel) else { return .Modal }
         switch window.firstResponder {
         case is NSText: return .TextField  // the field editor of a text field
-        case is PointloomMetalView: return .Viewport
+        case is PointLoomMetalView: return .Viewport
         default: return .List
         }
     }

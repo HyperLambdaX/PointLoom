@@ -1,11 +1,11 @@
 # Test fixtures
 
 Small PCD and LAS files written by independent implementations, so the reader is not
-only checked against Pointloom's own test writer (which shares the reader's
+only checked against PointLoom's own test writer (which shares the reader's
 assumptions). `Core/tests/test_pcd_fixtures.cpp` decodes every file and
 compares it with the formulas below.
 
-PCL, Open3D and laspy are optional, one-off generators, **not** Pointloom
+PCL, Open3D and laspy are optional, one-off generators, **not** PointLoom
 dependencies: a normal build and the tests do not need them. The generator
 sources live in `gen/`, are not part of the main CMake build and do not run in
 CI. Only their output is committed.
@@ -123,7 +123,7 @@ Record index `i` (file order); raw integers, world = raw * scale + offset:
 Coordinate systems, as laspy writes them: LAS 1.2 / 1.3 get GeoTIFF keys with
 the projected EPSG code and a citation but **no linear unit key**
 (`pf1_v12_utm`: EPSG:32650, `pf3_v12_rgb16_ftus`: EPSG:2227 in US survey
-feet, `pf5_v13_utm`), so Pointloom reports the unit as not specified (it
+feet, `pf5_v13_utm`), so PointLoom reports the unit as not specified (it
 does not resolve EPSG codes, SPEC 8.1). LAS 1.4 gets a WKT 2 record and the
 global encoding's WKT bit: `pf6_v14_utm` (EPSG:32650, metres), `pf7_v14_ftus`
 (EPSG:2227, US survey feet), `pf8_v14_geographic` (EPSG:4326, degrees) and

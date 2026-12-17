@@ -27,7 +27,8 @@ OffscreenTarget::OffscreenTarget(MetalContext& context, uint32_t width, uint32_t
 }
 
 double OffscreenTarget::render(MetalRenderer& renderer, MetalAllocator& allocator,
-                               const RenderSceneSnapshot& snapshot, Image* out, std::vector<PickReadback>* picks) {
+                               const RenderSceneSnapshot& snapshot, Image* out, std::vector<PickReadback>* picks,
+                               uint32_t leftPx, uint32_t topPx) {
   NS::SharedPtr<NS::AutoreleasePool> pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
   MTL::CommandBuffer* cmd = context_.queue()->commandBuffer();
   NS::SharedPtr<MTL::RenderPassDescriptor> pass = NS::TransferPtr(MTL::RenderPassDescriptor::alloc()->init());
@@ -35,7 +36,7 @@ double OffscreenTarget::render(MetalRenderer& renderer, MetalAllocator& allocato
   pass->depthAttachment()->setTexture(depth_.get());
 
   const uint64_t serial = allocator.beginFrame();
-  renderer.encode(snapshot, allocator, cmd, pass.get());
+  renderer.encode(snapshot, allocator, cmd, pass.get(), leftPx, topPx);
   std::vector<PickTicket> tickets;
   if (picks != nullptr) tickets = renderer.encodePicks(snapshot, allocator, cmd);
 

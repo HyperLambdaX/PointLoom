@@ -1,5 +1,5 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 import XCTest
 

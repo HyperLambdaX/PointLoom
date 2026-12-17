@@ -14,12 +14,12 @@
 - **分配器** `GpuAllocator`（由 GPU 后端实现）：`allocate` 返回 CPU 可写的内存；`publish` 在 CPU 写完后调用，完成时通过事件通知核心；`release` 延迟到 GPU 不再使用后才真正释放；`memoryModel` 说明是统一内存还是 CPU / 显存分开计算。核心另有一个普通内存的默认实现，`cloudinfo` 和测试都走这条路径。
 - **渲染快照** `RenderSceneSnapshot`：核心每帧生成一个不可变的快照，包括视图旋转矩阵和投影矩阵、每个参与绘制的点云的 `AllocationId`、`originRel`、本帧绘制的点数、着色模式和参数、是否变暗、转动中心标记、方向轴，以及待处理的拾取请求。后端只照着快照画，不读任何工作区状态。
 - 拾取请求由核心发起并放在快照里；后端用一次小范围的 ID 渲染完成拾取，异步读回后带 `pickRequestId` 交回核心（第 7.3 节拾取协议）。
-- v1 只有 `PointloomMetal`。
+- v1 只有 `PointLoomMetal`。
 
 ## 理由
 
 - 核心保持不含 GPU API，以后新增后端时核心不动（ADR-011）。
-- 分配器把"内存来自哪里"和解码分开：Apple Silicon 上 `PointloomMetal` 分配 `storageModeShared` 的 `MTLBuffer`，解码器直接写进去，`publish` 几乎可以立即完成；以后如果有独立显卡的后端，`publish` 就是"从暂存区上传到显存"。
+- 分配器把"内存来自哪里"和解码分开：Apple Silicon 上 `PointLoomMetal` 分配 `storageModeShared` 的 `MTLBuffer`，解码器直接写进去，`publish` 几乎可以立即完成；以后如果有独立显卡的后端，`publish` 就是"从暂存区上传到显存"。
 
 ## 影响
 
