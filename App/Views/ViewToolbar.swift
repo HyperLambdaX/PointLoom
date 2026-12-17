@@ -164,6 +164,58 @@ final class CapsuleSegmentedView: NSView {
         }
     }
 
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.resignFirstResponder()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: stepSelection(-1)  // Left arrow
+        case 124: stepSelection(1)   // Right arrow
+        case 49, 36, 76:             // Space / Return / Enter
+            if isEnabled(forSegment: selectedSegment) { triggerSegment(selectedSegment) }
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    private func stepSelection(_ delta: Int) {
+        guard !items.isEmpty else { return }
+        var idx = selectedSegment
+        for _ in 0..<items.count {
+            idx = (idx + delta + items.count) % items.count
+            if isEnabled(forSegment: idx) {
+                triggerSegment(idx)
+                return
+            }
+        }
+    }
+
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
+
+    override func accessibilityChildren() -> [Any]? {
+        if segmentRects.isEmpty { recomputeRects() }
+        return items.enumerated().map { index, item in
+            SegmentAccessibilityElement(owner: self, index: index, item: item)
+        }
+    }
+
+    fileprivate func screenFrame(forSegment index: Int) -> NSRect {
+        guard index >= 0 && index < segmentRects.count else { return .zero }
+        let inWindow = convert(segmentRects[index], to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
     override func mouseDown(with event: NSEvent) {
         let idx = segment(at: convert(event.locationInWindow, from: nil))
         if isEnabled(forSegment: idx) { triggerSegment(idx) }
@@ -246,6 +298,38 @@ final class CapsuleSegmentedView: NSView {
 
     private func segment(at point: NSPoint) -> Int {
         segmentRects.firstIndex { $0.contains(point) } ?? -1
+    }
+}
+
+private final class SegmentAccessibilityElement: NSAccessibilityElement {
+    weak var owner: CapsuleSegmentedView?
+    let index: Int
+    let item: CapsuleSegmentedView.Item
+
+    init(owner: CapsuleSegmentedView, index: Int, item: CapsuleSegmentedView.Item) {
+        self.owner = owner
+        self.index = index
+        self.item = item
+        super.init()
+        setAccessibilityParent(owner)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(item.title)
+        setAccessibilityHelp(item.help)
+        setAccessibilityEnabled(item.enabled)
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        owner?.screenFrame(forSegment: index) ?? .zero
+    }
+
+    override func accessibilityValue() -> Any? {
+        NSNumber(value: owner?.selectedSegment == index)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let owner, owner.isEnabled(forSegment: index) else { return false }
+        owner.triggerSegment(index)
+        return true
     }
 }
 
