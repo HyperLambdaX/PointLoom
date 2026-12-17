@@ -416,18 +416,16 @@ final class EngineModel {
 
     private func savePreferences(_ toolbar: ToolbarState) {
         guard let preferences else { return }
-        // integer / bool also read launch arguments (strings such as "YES"),
-        // so a value given on the command line is not written back.
-        let pointSize = PreferenceKey.pointSize, edl = PreferenceKey.eyeDomeLighting, policy = PreferenceKey.switchPolicy
-        if preferences.object(forKey: pointSize) == nil || preferences.integer(forKey: pointSize) != toolbar.pointSize {
-            preferences.set(toolbar.pointSize, forKey: pointSize)
+        // Nothing stored means the default, so a default is not written (a
+        // later default can still change). integer / bool also read launch
+        // arguments (strings such as "YES"): those are not written back either.
+        func store(_ value: Int, _ key: String, default fallback: Int) {
+            let stored = preferences.object(forKey: key) == nil ? fallback : preferences.integer(forKey: key)
+            if stored != value { preferences.set(value, forKey: key) }
         }
-        if preferences.object(forKey: edl) == nil || preferences.bool(forKey: edl) != toolbar.eyeDomeLighting {
-            preferences.set(toolbar.eyeDomeLighting, forKey: edl)
-        }
-        if preferences.object(forKey: policy) == nil || preferences.integer(forKey: policy) != Int(toolbar.switchPolicy) {
-            preferences.set(Int(toolbar.switchPolicy), forKey: policy)
-        }
+        store(toolbar.pointSize, PreferenceKey.pointSize, default: 2)
+        store(toolbar.eyeDomeLighting ? 1 : 0, PreferenceKey.eyeDomeLighting, default: 0)
+        store(Int(toolbar.switchPolicy), PreferenceKey.switchPolicy, default: Int(pointloom.SwitchPolicy.Smart.rawValue))
     }
 
     func setLabelPalette(_ palette: pointloom.LabelPalette) {

@@ -1045,6 +1045,8 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
     - **第 1 阶段完成**（2026-12-17，分支 `m7-1-rendering`）：EDL（8.6）、Label 调色板 Automatic（8.6）、显示偏好保存（9.4）。核心、Metal、App 测试，警告视为错误、只构建核心、ASan 和纯度检查都通过；实测：交互时 300 万点开 EDL 离屏 7.5 ms（2880 × 1800）/ 9.2 ms（5K），App 里 1000 万点按住 → 开关 EDL 都是约 58 fps（同一时间 1000 点也是 58.6 fps，是当时系统的上限，见 `docs/perf.md` "M7 第 1 阶段"）。
     - **第 2 阶段完成**（2026-12-17，分支 `m7-2-watch-settings`）：文件夹监听自动刷新（8.3、9.2）、设置窗口（9.2，7 项设置加自动刷新，保存到下次启动）。核心、App 测试（含真实 FSEvents：往打开的文件夹写一个 PCD，约 2 s 内出现在列表里，选中项不变）和警告视为错误、只构建核心、ASan、纯度检查都通过。
     - **第 3 阶段完成**（2026-12-17，分支 `m7-3-icon-accessibility`）：App 图标和辅助功能标签（9.2）。App 测试（视口的 VoiceOver 元素和标签、色标标签）通过；VoiceOver 的完整走查需要维护者手动做（`docs/manual-checklist.html`）。
+    - **第 4 阶段完成**（2026-12-17，分支 `m7-4-release`）：MIT `LICENSE`、App 内的许可证和第三方声明、英文 README、`scripts/package_release.sh`（0.1.0 的 zip 2.1 MB，解压后能启动）；从提交克隆一份干净的仓库，按 README 的步骤构建和测试都通过（不需要联网，构建后没有未忽略的新文件）；Bundle ID 是 `io.github.hyperlambdax.pointloom`，仓库里没有本机路径。
+    - M7 的复选框等维护者统一做完手动验证、CI 恢复并通过后再勾选（清单见 `docs/manual-checklist.html`）。
 
 ### 待办（不属于某个里程碑的未完成项）
 
@@ -1103,7 +1105,8 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 - **别人 clone 下来就能构建**：不提交生成的 `.xcodeproj`、`build/` 目录和任何样例数据（`tests/fixtures/` 里的小样本除外）；第三方库放在 `third_party/`，构建不需要联网。README 写明构建依赖：Xcode 26+、Metal Toolchain（Xcode 26 起需要单独下载：Xcode ▸ Settings ▸ Components，或 `xcodebuild -downloadComponent MetalToolchain`）、XcodeGen、CMake。
 - **语言**：代码、注释、commit message、README 用英文。
 - **仓库里不出现个人信息**：代码和配置里不能有本机路径、用户名。样例数据路径只通过环境变量 `CLOUD_SAMPLE_DIR` 读取；Bundle ID 在 `project.yml` 里集中配置，建议用 `io.github.<GitHub 用户名>.pointloom` 这种格式。
-- **Release**：GitHub Releases 里提供打包好的 .app（zip），暂不做 Developer ID 签名和公证。README 里说明首次打开的方法：系统设置 → 隐私与安全性 → 点击 "Open Anyway"。
+- **Release**：GitHub Releases 里提供打包好的 .app（zip），暂不做 Developer ID 签名和公证。README 里说明首次打开的方法：系统设置 → 隐私与安全性 → 点击 "Open Anyway"。打包用 `scripts/package_release.sh`（M7）：标准 Release 构建（没有 Debug 菜单，脚本会检查）、ad hoc 签名（带 hardened runtime）、`ditto` 打成 `PointLoom-<版本>-macOS-arm64.zip` 并生成 `.sha256`，输出到 `dist/`（不提交）；发布（`gh release create`）由维护者手动做。
+- **许可证文件**（M7）：根目录 `LICENSE`（MIT）；App 的构建阶段运行 `scripts/third_party_notices.sh`，把 `LICENSE.txt` 和 `ThirdPartyNotices.txt`（编进 App 的 fast_float、Turbo、metal-cpp 的版本、来源和完整许可证文本；Catch2、liblzf 只用于测试，不列）放进 `.app/Contents/Resources`，Help 菜单可以打开。
 - **以后**：如果加入 Apple Developer Program，再加 Developer ID 签名 + 公证的脚本，到时再定。
 - README 包含：功能介绍、截图、键盘快捷键、构建步骤、首次打开说明。LICENSE 用 MIT（维护者 2026-12-17 确定）。
 
@@ -1147,3 +1150,5 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-12-17 | M7 第 1 阶段：8.6 EDL 后处理（半径 1 pt 的 8 个邻居，log2 深度差，`exp(−300 × 平均差)`，背景邻居算 0.004，视口外不算，叠加层在 EDL 之后画；同一颜色目标上的第二个 pass，深度附件要能被着色器读取）；8.6 Label 调色板默认 Automatic（LAS 用 ASPRS、PCD 用分类调色板，按点云选择，View ▸ Color ▸ Label Colors 可强制统一），渲染快照的调色板从整帧移到每个点云，色标用活动点云的调色板；7.2 Facade 加 `setEyeDomeLighting`，`LabelPalette` 加 `Automatic`；9.4 Inspector Display 分组加 EDL 开关，View 菜单加 Eye-Dome Lighting；点大小、EDL、Canvas Background 保存到下次启动；7.4 EDL 在 gamma 空间相乘，不需要 ADR；`render_bench` 加 `--cloud` / `--edl` / `--light` / `--save` | SPEC 第 11 节 M7，维护者 2026-12-17 确认的计划；单色点云看起来是平的 | 7.2、7.3、7.4、8.6、9.4、第 11 节；M7 | 核心（新增 EDL 开关、LAS / PCD 调色板和多云混合的测试）、Metal（EDL 压暗、视口边缘、叠加层不被压暗、空帧不变、同一帧里不同调色板）、App（偏好保存和恢复）测试全部通过，还原旧行为时新测试失败；警告视为错误、只构建核心、ASan、纯度检查通过 | 否 |
 | 2026-12-17 | M7 第 2 阶段：8.3 自动刷新（FSEvents 监听当前文件夹，只算点云、文件夹和重新扫描通知，核心 0.3 s 去抖后按 ⌘R 的规则刷新，不提示、不抢焦点、不动相机，打开新工作区时丢掉；默认开）；9.2 设置窗口（⌘,）：内存预算（256 MiB–75% 物理内存，调小时丢缓存）、移动时每帧点数、旋转步长（1–45°）、Smart 阈值（0.5–20）、Camera on Switch、Pivot marker（Show Briefly / Always Show）、屏幕外自动拾取开关、自动刷新开关，Restore Defaults；全部保存到下次启动；7.2 Facade 加 `ViewerSettings`、`setSettings` / `settings` / `defaultSettings`、`notifyFolderChanged`，`UiSnapshot` 加 `workspaceFolder` | SPEC 第 11 节 M7 和 8.5 / 8.7 / 8.4 里写着"可以在设置里修改"的几项；维护者 2026-12-17 确认的计划 | 7.2、8.3、8.4、8.5、8.6、8.7、9.2、9.4、第 11 节；M7 | 核心（钳制和默认值、旋转步长、一直显示的转动中心标记、点预算、调小内存预算丢缓存、关掉自动拾取、0.3 s 去抖和取消）、App（设置保存 / 恢复 / Restore Defaults、FSEvents 过滤规则、真实 FSEvents 刷新和关闭监听）测试全部通过，还原旧行为时新测试失败；警告视为错误、只构建核心、ASan、纯度检查通过 | 否 |
 | 2026-12-17 | M7 第 3 阶段：9.2 App 图标（`scripts/make_app_icon.swift` 生成 `AppIcon.appiconset`，`project.yml` 设 `ASSETCATALOG_COMPILER_APPICON_NAME`）；9.2 辅助功能：视口作为一个命名的 VoiceOver 元素，HUD、色标、Inspector 行合成元素，toast 播报，按键提示、侧边栏状态图标和面板开关有标签 | SPEC 第 11 节 M7；维护者 2026-12-17 确认的计划 | 9.2、第 11 节；M7 | App 测试全部通过（新增视口元素和色标标签的测试）；VoiceOver 走查列入手动清单 | 否 |
+| 2026-12-17 | M7 第 4 阶段：第 13 节 LICENSE 用 MIT；构建时把 `LICENSE.txt` 和 `ThirdPartyNotices.txt` 放进 App 的 Resources，Help 菜单打开；`scripts/package_release.sh` 打包 Release zip；README 改写（功能、下载和首次打开、快捷键、构建、打包、许可证）；偏好只在和默认值不同时写入 | SPEC 第 11、13 节 M7；维护者 2026-12-17 选定 MIT | 第 11、13 节；M7 | App 测试全部通过；打包脚本实际跑通，zip 解压后能启动；干净克隆按 README 构建和测试通过 | 否 |
+| 2026-12-17 | LICENSE 的版权人写 "HyperLambdaX"；0.1.0 暂不发布；PR #6–#10 合进 `main`，已合并的分支全部删除 | 维护者决定 | 第 13 节；M7 | 只改文字 | 否 |

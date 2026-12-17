@@ -74,6 +74,17 @@ targets:
     dependencies:
       - target: PointLoomNative
         link: false
+    postBuildScripts:
+      # SPEC 13: the app carries its own licence and the third-party notices.
+      - name: Bundle Licences
+        script: '"${PROJECT_DIR}/scripts/third_party_notices.sh" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"'
+        showEnvVars: false
+        inputFiles:
+          - $(PROJECT_DIR)/LICENSE
+          - $(PROJECT_DIR)/scripts/third_party_notices.sh
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LICENSE.txt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ThirdPartyNotices.txt
     info:
       path: App/Generated/Info.plist
       properties:

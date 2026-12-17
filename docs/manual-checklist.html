@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（M7 第 3 阶段，分支 <code>m7-3-icon-accessibility</code>）</p>
+<p class="meta">最后更新：2026-12-17。M7 四个阶段和审阅修正（PR #6–#10）都已合进 <code>main</code>。</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -116,13 +116,23 @@
 <h2>三、决定</h2>
 
 <div class="item" data-id="decide-branches">
-  <input type="checkbox"><span class="title">清理已合并的分支</span><span class="tag decide">待决定</span>
-  <div class="body">都已合进 <code>main</code>：本地 <code>m0</code>–<code>m6</code>、<code>m6-wrapup</code>、<code>fix/hud-layout</code>；远程 <code>devin/1797477138-inspector-layout</code>、<code>devin/1797499047-floating-viewport</code>、<code>fix/hud-layout</code>。删除前需要你确认。</div>
+  <input type="checkbox"><span class="title">合并 PR #6–#10 并清理分支</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 要求：PR #6–#10 按顺序合进 <code>main</code>，已合并的分支（本地和远程）全部删除，只留 <code>main</code>。#7–#10 合并时 CI 因为账单没有运行，合并依据是本机的完整检查。</div>
 </div>
 
 <div class="item" data-id="decide-ci-billing">
   <input type="checkbox"><span class="title">GitHub Actions 停了：账单或支出上限</span><span class="tag decide">待决定</span>
   <div class="body">从 <code>m7-1-rendering</code> 起 CI 的任务没有启动，GitHub 的提示是 "The job was not started because recent account payments have failed or your spending limit needs to be increased"（macOS runner 按 10 倍计费分钟）。PR #6 的 CI 在这之前通过了。需要你在 GitHub ▸ Settings ▸ Billing and plans 处理，之后在每个 PR 上 Re-run（或 <code>gh run rerun &lt;id&gt;</code>）。在这之前我每个阶段都在本机跑和 CI 相同的检查：纯度检查、警告视为错误的构建和 ctest、App 构建和测试，另加只构建核心和 ASan。</div>
+</div>
+
+<div class="item" data-id="decide-copyright">
+  <input type="checkbox"><span class="title">LICENSE 的版权人：HyperLambdaX</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 决定写 "Copyright (c) 2026 HyperLambdaX"，已改。</div>
+</div>
+
+<div class="item" data-id="decide-release">
+  <input type="checkbox"><span class="title">发布 0.1.0：先不发布</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 决定：还有细节要打磨，先不发布。打包脚本已经可用（<code>scripts/package_release.sh</code> 生成 <code>dist/PointLoom-0.1.0-macOS-arm64.zip</code>），发布前补 README 的截图（见第四节第 4 阶段）。没有创建 tag 或 release。</div>
 </div>
 
 <div class="item" data-id="decide-redraw">
@@ -250,6 +260,24 @@
       <li>设置窗口（⌘,）的每个控件都有标签。</li>
     </ol>
   </div>
+</div>
+
+<h3>第 4 阶段：开源与发布</h3>
+
+<div class="item" data-id="m7-4-package">
+  <input type="checkbox"><span class="title">Release 包和首次打开</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>运行 <code>scripts/package_release.sh</code>，把 zip 用 AirDrop 或网盘传到另一台 Mac（或用浏览器下载一次，让它带上隔离属性）。</li>
+      <li>解压、拖进"应用程序"、双击：被系统拦下；到系统设置 ▸ 隐私与安全性点 "Open Anyway" 后能打开（README 写的步骤）。</li>
+      <li>标准 Release 没有 Debug 菜单；Help ▸ PointLoom License 和 Third-Party Notices 能打开文本。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-4-readme">
+  <input type="checkbox"><span class="title">README 截图和内容</span><span class="tag todo">待测</span>
+  <div class="body">README 里留了截图的位置（深色和浅色画布各一张，放在 <code>docs/images/</code>），先空着，维护者之后截图给我再补（2026-12-17）。也请通读一遍 README 的功能介绍和快捷键表。</div>
 </div>
 
 </main>
