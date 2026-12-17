@@ -84,7 +84,8 @@ class MetalRenderer {
   NS::SharedPtr<MTL::RenderPipelineState> pickRound_;
   NS::SharedPtr<MTL::RenderPipelineState> backgroundPipeline_;
   NS::SharedPtr<MTL::RenderPipelineState> overlayPipeline_;
-  NS::SharedPtr<MTL::DepthStencilState> depthTest_;    // greater, writes (reverse-Z)
+  NS::SharedPtr<MTL::DepthStencilState> depthTest_;         // greater, writes (reverse-Z, single/first cloud)
+  NS::SharedPtr<MTL::DepthStencilState> depthTestOverlay_;  // greater-equal, writes (later overlay clouds)
   NS::SharedPtr<MTL::DepthStencilState> depthIgnore_;  // always, no writes
   NS::SharedPtr<MTL::Buffer> palette_;       // dark ramps and palettes (ColorTables)
   NS::SharedPtr<MTL::Buffer> paletteLight_;  // light ramps and palettes (ColorTables)
