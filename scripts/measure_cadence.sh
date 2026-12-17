@@ -86,7 +86,9 @@ for fmt in ${formats}; do
   esac
   dir="${data}/${fmt}"
   mkdir -p "${dir}"
-  if [[ -n "$(find "${dir}" -mindepth 1 -maxdepth 1 ! -name .DS_Store -print -quit)" ]]; then
+  # Output folders and logs can share the data directory.
+  existing="$(find "${dir}" -mindepth 1 -maxdepth 1 \( -iname '*.las' -o -iname '*.laz' -o -iname '*.pcd' \) -print -quit)"
+  if [[ -n "${existing}" ]]; then
     for i in 1 2 3 4 5 6 7; do
       if [[ ! -f "${dir}/${i}.${fmt}" ]]; then
         echo "measure_cadence: incomplete set in ${dir}; use an empty data folder or supply 1–7.${fmt}" >&2
