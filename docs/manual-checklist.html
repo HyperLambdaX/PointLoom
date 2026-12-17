@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（M7 第 3 阶段，分支 <code>m7-3-icon-accessibility</code>）</p>
+<p class="meta">最后更新：2026-12-17（M7 第 4 阶段，分支 <code>m7-4-release</code>）。PR：#6 审阅修正 → #7 第 1 阶段 → #8 第 2 阶段 → #9 第 3 阶段 → #10 第 4 阶段，依次叠在前一个上，按顺序合并。</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -123,6 +123,16 @@
 <div class="item" data-id="decide-ci-billing">
   <input type="checkbox"><span class="title">GitHub Actions 停了：账单或支出上限</span><span class="tag decide">待决定</span>
   <div class="body">从 <code>m7-1-rendering</code> 起 CI 的任务没有启动，GitHub 的提示是 "The job was not started because recent account payments have failed or your spending limit needs to be increased"（macOS runner 按 10 倍计费分钟）。PR #6 的 CI 在这之前通过了。需要你在 GitHub ▸ Settings ▸ Billing and plans 处理，之后在每个 PR 上 Re-run（或 <code>gh run rerun &lt;id&gt;</code>）。在这之前我每个阶段都在本机跑和 CI 相同的检查：纯度检查、警告视为错误的构建和 ctest、App 构建和测试，另加只构建核心和 ASan。</div>
+</div>
+
+<div class="item" data-id="decide-copyright">
+  <input type="checkbox"><span class="title">LICENSE 的版权人写法</span><span class="tag decide">待决定</span>
+  <div class="body">现在写的是 "Copyright (c) 2026 HyperLambdaX and the PointLoom contributors"（GitHub 组织名，不写个人姓名）。想改成你的名字或别的写法，告诉我。</div>
+</div>
+
+<div class="item" data-id="decide-release">
+  <input type="checkbox"><span class="title">发布 0.1.0</span><span class="tag decide">待决定</span>
+  <div class="body">打包脚本已经可用（<code>scripts/package_release.sh</code> 生成 <code>dist/PointLoom-0.1.0-macOS-arm64.zip</code>）。是否、何时在 GitHub Releases 发布由你决定；发布前建议先补 README 的截图（见第四节第 4 阶段）。我没有创建 tag 或 release。</div>
 </div>
 
 <div class="item" data-id="decide-redraw">
@@ -250,6 +260,24 @@
       <li>设置窗口（⌘,）的每个控件都有标签。</li>
     </ol>
   </div>
+</div>
+
+<h3>第 4 阶段：开源与发布</h3>
+
+<div class="item" data-id="m7-4-package">
+  <input type="checkbox"><span class="title">Release 包和首次打开</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>运行 <code>scripts/package_release.sh</code>，把 zip 用 AirDrop 或网盘传到另一台 Mac（或用浏览器下载一次，让它带上隔离属性）。</li>
+      <li>解压、拖进"应用程序"、双击：被系统拦下；到系统设置 ▸ 隐私与安全性点 "Open Anyway" 后能打开（README 写的步骤）。</li>
+      <li>标准 Release 没有 Debug 菜单；Help ▸ PointLoom License 和 Third-Party Notices 能打开文本。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-4-readme">
+  <input type="checkbox"><span class="title">README 截图和内容</span><span class="tag todo">待测</span>
+  <div class="body">README 里留了截图的位置（深色和浅色画布各一张，放在 <code>docs/images/</code>）。我没法在你不在时截取窗口（需要屏幕录制权限），截图请你来截，或者告诉我用哪份数据、我在你在的时候截。也请通读一遍 README 的功能介绍和快捷键表。</div>
 </div>
 
 </main>
