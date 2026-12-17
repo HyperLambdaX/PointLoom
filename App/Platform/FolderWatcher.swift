@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 final class FolderWatcher {
     private weak var model: EngineModel?
-    private var stream: FSEventStreamRef?
+    nonisolated(unsafe) private var stream: FSEventStreamRef?
     private(set) var watchedPath: String?
 
     /// Extensions the folder scan lists (the open dialog's filter, ADR-022).
@@ -47,6 +47,14 @@ final class FolderWatcher {
         FSEventStreamSetDispatchQueue(created, DispatchQueue.main)
         FSEventStreamStart(created)
         stream = created
+    }
+
+    deinit {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
     }
 
     func stop() {
