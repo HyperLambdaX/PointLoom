@@ -13,6 +13,7 @@
 #include <limits>
 #include <set>
 #include <string>
+#include <tuple>
 
 #include "facade/EngineImpl.hpp"
 #include "pointloom/render/ColorTables.hpp"
@@ -771,4 +772,30 @@ TEST_CASE("a new workspace clears the visible sets and keeps overlay mode", "[ov
   CHECK(f.drawn() == f.ids({1}));
   REQUIRE(f.key(Key::O));
   CHECK(f.impl().overlayVisibleFiles() == std::unordered_set<FileId>{f.f(1)});
+}
+
+TEST_CASE("overlay mode: denser clouds are drawn first, equal ones in row order", "[overlay][render]") {
+  OverlayFixture f(3, 1000);
+  f.write(2, 2000);
+  f.write(3, 2000);
+  f.openFolder();
+  f.overlay();
+  f.show(2);
+  f.show(3);
+  REQUIRE(f.drawn() == f.ids({1, 2, 3}));
+  // Later clouds win depth ties (8.6), so a sparse extracted cloud stays
+  // visible on the dense cloud it came from.
+  const RenderSceneSnapshot frame = f.frame();
+  REQUIRE(frame.clouds.size() == 3);
+  CHECK(frame.clouds[0].pointCount == 2000);
+  CHECK(frame.clouds[1].pointCount == 2000);
+  CHECK(frame.clouds[2].pointCount == 1000);
+  auto colorOf = [](const DrawCloud& c) { return std::tuple{c.solidColor.r, c.solidColor.g, c.solidColor.b}; };
+  auto expected = [&](int i) {
+    const Color8 c = color::cloudColor(f.f(i));
+    return std::tuple{c.r, c.g, c.b};
+  };
+  CHECK(colorOf(frame.clouds[0]) == expected(2));
+  CHECK(colorOf(frame.clouds[1]) == expected(3));
+  CHECK(colorOf(frame.clouds[2]) == expected(1));
 }
