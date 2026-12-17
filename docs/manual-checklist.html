@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（M7 第 1 阶段，分支 <code>m7-1-rendering</code>）</p>
+<p class="meta">最后更新：2026-12-17（M7 第 2 阶段，分支 <code>m7-2-watch-settings</code>）</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -120,6 +120,11 @@
   <div class="body">都已合进 <code>main</code>：本地 <code>m0</code>–<code>m6</code>、<code>m6-wrapup</code>、<code>fix/hud-layout</code>；远程 <code>devin/1797477138-inspector-layout</code>、<code>devin/1797499047-floating-viewport</code>、<code>fix/hud-layout</code>。删除前需要你确认。</div>
 </div>
 
+<div class="item" data-id="decide-ci-billing">
+  <input type="checkbox"><span class="title">GitHub Actions 停了：账单或支出上限</span><span class="tag decide">待决定</span>
+  <div class="body">从 <code>m7-1-rendering</code> 起 CI 的任务没有启动，GitHub 的提示是 "The job was not started because recent account payments have failed or your spending limit needs to be increased"（macOS runner 按 10 倍计费分钟）。PR #6 的 CI 在这之前通过了。需要你在 GitHub ▸ Settings ▸ Billing and plans 处理，之后在每个 PR 上 Re-run（或 <code>gh run rerun &lt;id&gt;</code>）。在这之前我每个阶段都在本机跑和 CI 相同的检查：纯度检查、警告视为错误的构建和 ctest、App 构建和测试，另加只构建核心和 ASan。</div>
+</div>
+
 <div class="item" data-id="decide-redraw">
   <input type="checkbox"><span class="title">补绘策略：v1 保留 150 ms 规则</span><span class="tag done">已决定</span>
   <div class="body">采用之前的建议。"分块完整补绘"已列入 SPEC 第 12 节 v1 之后的候选。</div>
@@ -185,6 +190,40 @@
       <li>打开带 label 字段的 PCD，按 4：分类调色板，色标只写数字。</li>
       <li>多云模式下同时显示 LAS 和 PCD：各用各的调色板；切换活动点云时色标跟着变。</li>
       <li>View ▸ Color ▸ Label Colors 改成 Categorical 或 ASPRS Classes：所有点云都用选定的；改回 Automatic 恢复按格式。</li>
+    </ol>
+  </div>
+</div>
+
+<h3>第 2 阶段：文件夹自动刷新 + 设置窗口</h3>
+
+<div class="item" data-id="m7-2-watch">
+  <input type="checkbox"><span class="title">文件夹自动刷新</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>打开一个文件夹，在 Finder 或终端里往里面复制一个 PCD / LAS：约 1 秒内出现在列表里，不用按 ⌘R；选中项、视角和焦点（比如正在搜索框里打字）都不变。</li>
+      <li>删除一个不是当前显示的文件：从列表消失。删除当前显示的文件：按 ⌘R 的规则选中相邻的文件。</li>
+      <li>让算法往正在显示的文件里重新写结果（或用 <code>cp</code> 覆盖）：自动重新加载，手动设置的转动中心和视角保留（和 ⌘R 一样）。</li>
+      <li>只在文件夹里写日志或其他非点云文件：不刷新（侧边栏不闪）。</li>
+      <li>单文件模式（⇧⌘O 打开一个文件）：覆盖这个文件后自动重新加载。</li>
+      <li>⌘, ▸ Folder ▸ 关掉 "Refresh automatically when files change"：再复制文件不会自动出现，⌘R 仍然可用。</li>
+      <li>外接盘 / NAS 上的文件夹：FSEvents 在网络盘上可能不报告别的机器写入的变化，这种情况只能按 ⌘R（如果你在 NAS 上测试，告诉我实际表现）。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-2-settings">
+  <input type="checkbox"><span class="title">设置窗口（⌘,）</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>⌘, 打开设置窗口，三组：Folder、Camera、Performance，最下面 Restore Defaults。</li>
+      <li>Rotation step 改成 15°：按一下 ← 转 15°；按住仍是平滑连续旋转。</li>
+      <li>Pivot marker 改成 Always Show：转动中心标记一直显示（在视锥内时）；改回 Show Briefly 后照常淡出。</li>
+      <li>关掉 "Pick the screen center when the pivot is off screen"：把转动中心平移出屏幕后再旋转，直接绕原转动中心转（可能甩出画面，这是预期）；打开时先拾取屏幕中央。</li>
+      <li>Smart framing threshold 调小（比如 0.5）：切换到相邻的文件也会自动取景；调大则更多保持视角。</li>
+      <li>Memory budget 调到最小（256 MB）：性能面板的总额跟着变，切换文件仍正常（大文件按 8.4 加载子集）。</li>
+      <li>Points per frame while moving 调小（比如 0.5 million）：按住 ← 时性能面板的每帧点数随之变小。</li>
+      <li>Camera on switch 和 Inspector 里的 Camera on Switch 同步。</li>
+      <li>退出再打开：全部保留；Restore Defaults 后恢复默认（Camera on switch 回到 Smart，自动刷新打开）。</li>
     </ol>
   </div>
 </div>
