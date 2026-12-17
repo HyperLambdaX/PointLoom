@@ -297,6 +297,20 @@ TEST_CASE("M5 acceptance: A at (1e6, 1e6, 0) and B at (1e7, 1e7, 0) visible toge
   CHECK(distance(f.cam().pivotWorld, a) < 1e-6);
 }
 
+TEST_CASE("restoring a hidden cloud uses the resized viewport", "[overlay][resize]") {
+  OverlayFixture f(1);
+  f.openFolder();
+  f.overlay();
+  f.show(1, false);
+  REQUIRE(f.drawn().empty());
+  f.engine->setViewport(400, 1000, 1.0f);
+  f.show(1);
+  REQUIRE(f.drawn() == f.ids({1}));
+  const CameraState restored = f.cam();
+  REQUIRE(f.key(Key::F));
+  CHECK(distance(f.cam().eyeWorld, restored.eyeWorld) == 0);
+}
+
 TEST_CASE("automatic framing survives a three-cloud overlay and a change of active file", "[overlay][resize]") {
   OverlayFixture f(3);
   f.openFolder();
