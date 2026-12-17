@@ -121,8 +121,8 @@
 </div>
 
 <div class="item" data-id="decide-ci-billing">
-  <input type="checkbox"><span class="title">GitHub Actions 停了：账单或支出上限</span><span class="tag decide">待决定</span>
-  <div class="body">从 <code>m7-1-rendering</code> 起 CI 的任务没有启动，GitHub 的提示是 "The job was not started because recent account payments have failed or your spending limit needs to be increased"（macOS runner 按 10 倍计费分钟）。PR #6 的 CI 在这之前通过了。需要你在 GitHub ▸ Settings ▸ Billing and plans 处理，之后在每个 PR 上 Re-run（或 <code>gh run rerun &lt;id&gt;</code>）。在这之前我每个阶段都在本机跑和 CI 相同的检查：纯度检查、警告视为错误的构建和 ctest、App 构建和测试，另加只构建核心和 ASan。</div>
+  <input type="checkbox"><span class="title">CI 免费额度：仓库已改为公开</span><span class="tag done">已决定</span>
+  <div class="body">私有仓库的免费额度（每月 2000 分钟，macOS 按 10 倍计）用完后，GitHub 不再启动任务。维护者 2026-12-17 决定把仓库改为公开：公开仓库使用 GitHub 托管的标准 runner（包括 <code>macos-26</code>）不收费。改为公开前检查了全部历史：没有密钥、凭据文件或大数据文件，只有几个旧版本的 SPEC / perf 里出现过 <code>~/Downloads/…</code> 这样的相对路径。改为公开后任务不再被拒绝，但当天 GitHub 的 macOS arm64 runner 容量不足，排队约 15 分钟后没分到机器（前一天也出现过），需要稍后重跑；PR #7–#10 合并时没有 CI 结果，第一次成功的 <code>main</code> 运行就是它们的验证。</div>
 </div>
 
 <div class="item" data-id="decide-copyright">
