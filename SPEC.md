@@ -255,7 +255,7 @@ public:
   void selectFile(FileId id, bool fitActive) noexcept;   // 点击列表行；双击时 fitActive = true
   void setVisible(FileId id, bool visible) noexcept;     // 多云模式下的显示开关
   void perform(Action) noexcept;                          // 菜单命令
-  void setPointSize(float pt) noexcept;                   // 工具栏的点大小菜单（1–8 pt）
+  void setPointSize(float pt) noexcept;                   // Inspector 的 Display 页点大小菜单（1–8 pt）
   void setSwitchPolicy(SwitchPolicy) noexcept;            // Camera on Switch
   void setLabelPalette(LabelPalette) noexcept;            // Label 的调色板：Categorical / ASPRS
   void debugSetCacheEnabled(bool) noexcept;               // 调试用（M4）：关掉缓存和预读，测缓存未命中的加载
@@ -897,7 +897,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ● ● ●  [Single|Overlay]  [Height|Intensity|RGB|Label|Cloud]  Size  ⓘ  │  ← 工具栏
+│ ● ● ●        [Single|Overlay]  [Height|Intensity|RGB|Label|Cloud]  ⓘ  │  ← 工具栏
 ├────────────────────┬─────────────────────────────────────────────────┤
 │ 🔍 Search files    │ wire_result.pcd                                 │
 │ 12 of 86 files     │ 3 of 12 · 2,104,377 pts · 412 × 86 × 52 m       │
