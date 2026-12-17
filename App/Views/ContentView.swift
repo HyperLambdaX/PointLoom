@@ -7,6 +7,8 @@ struct ContentView: View {
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
     @State private var dropTargeted = false
+    @State private var inspectorPage = InspectorPage.info
+    @State private var toolbarLayout = ViewToolbar.Layout.regular
 
     var body: some View {
         NavigationSplitView {
@@ -48,24 +50,54 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
             }
+            // Let the canvas shrink independently of the legend and key hints.
+            .frame(minWidth: 0, maxWidth: .infinity)
             // An overlay, so the panels' text never sizes the window.
             .overlay(alignment: .topLeading) {
                 HudTopRow {
-                    HudInfoPanel(model: model)
+                    HudInfoPanel(model: model, showingInfo: model.contentState.inspectorVisible && inspectorPage == .info)
                     HudToast(model: model).hudTopRowSlot(.toast)
                     if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
                 }
                 .padding(12)
                 .allowsHitTesting(false)
             }
+            .onGeometryChange(for: ViewToolbar.Layout.self) { proxy in
+                ViewToolbar.Layout(viewportWidth: proxy.size.width)
+            } action: { layout in
+                toolbarLayout = layout
+            }
+            .toolbar { ViewToolbar(model: model, layout: toolbarLayout) }
         }
         .inspector(isPresented: inspectorShown) {
-            InspectorColumn(model: model)
+            InspectorColumn(model: model, page: inspectorPage)
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+                .toolbar {
+                    if model.contentState.inspectorVisible {
+                        ToolbarItem(placement: .principal) {
+                            Picker("Inspector", selection: $inspectorPage) {
+                                Text("Info").tag(InspectorPage.info)
+                                Text("Display").tag(InspectorPage.display)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
+                    }
+                    // SwiftUI moves this item to the window toolbar when the column closes.
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            model.perform(.ToggleInspector)
+                        } label: {
+                            Label("Inspector", systemImage: "sidebar.right")
+                        }
+                        .help(model.contentState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
+                    }
+                }
         }
         .navigationTitle(windowTitle)
-        .toolbar { ViewToolbar(model: model) }
-        .frame(minWidth: 800, minHeight: 500)
+        // A fixed minimum overrides the split view's own minimum. With both
+        // panels open, this can center a wider split view and clip both edges.
+        .frame(minWidth: model.contentState.inspectorVisible ? nil : 800, minHeight: 500)
         // A folder opens as a folder, a .pcd file (any letter case) as a single file.
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, opener.canOpen(url) else { return false }
@@ -88,15 +120,26 @@ struct EmptyStateView: View {
     }
 }
 
+enum InspectorPage {
+    case info, display
+}
+
 /// The Inspector's column. SwiftUI keeps an inspector's content alive while
 /// it is hidden, so the Inspector (which reads the whole snapshot) is built
 /// only while it is shown: hidden, it must not be updated on every switch.
 struct InspectorColumn: View {
     let model: EngineModel
+    let page: InspectorPage
 
     var body: some View {
         if model.contentState.inspectorVisible {
-            InspectorView(model: model)
+            Group {
+                switch page {
+                case .info: InspectorView(model: model)
+                case .display: DisplayInspector(model: model)
+                }
+            }
+            .contentMargins(.top, 8, for: .scrollContent)
         } else {
             Color.clear
         }
