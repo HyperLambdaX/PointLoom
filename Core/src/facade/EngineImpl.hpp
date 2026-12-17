@@ -219,6 +219,7 @@ struct Engine::Impl final : BackendEventSink {
   void setSwitchPolicy(SwitchPolicy policy);
   void setLabelPalette(LabelPalette palette);
   void setCanvasTheme(CanvasTheme theme);
+  void setEyeDomeLighting(bool enabled);
   void debugLoadSyntheticCloud(uint32_t pointCount);
   void debugSetCacheEnabled(bool enabled);
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale);
@@ -483,6 +484,8 @@ struct Engine::Impl final : BackendEventSink {
   // View: camera commands, colour modes, snapshots (EngineView.cpp)
   /// Frames the active cloud (F / ⌥F). False when there is nothing to frame.
   bool fitActive(bool fullExtent);
+  /// The palette a cloud's labels use: the chosen one, or by format when Automatic.
+  LabelPalette labelPaletteFor(const DisplayCloud& cloud) const noexcept;
   bool frameBounds(const Bounds3d& bounds, PivotSource source);
   void resetView();
   double activeRadius() const noexcept;
@@ -639,8 +642,9 @@ struct Engine::Impl final : BackendEventSink {
   /// The mode the user chose; each cloud falls back when it lacks the
   /// attribute (SPEC 8.6). RGB first, so a file with colours shows them.
   ColorMode preferredColorMode_ = ColorMode::Rgb;
-  LabelPalette labelPalette_ = LabelPalette::Categorical;
+  LabelPalette labelPalette_ = LabelPalette::Automatic;
   CanvasTheme canvasTheme_ = CanvasTheme::Dark;
+  bool eyeDomeLighting_ = false;
   float pointSizePt_ = 2.0f;
   bool hudVisible_ = true;
   bool inspectorVisible_ = false;

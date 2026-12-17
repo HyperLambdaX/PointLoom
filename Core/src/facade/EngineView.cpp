@@ -156,6 +156,13 @@ void Engine::Impl::setCanvasTheme(CanvasTheme theme) {
   requestRedraw();
 }
 
+void Engine::Impl::setEyeDomeLighting(bool enabled) {
+  if (enabled == eyeDomeLighting_) return;
+  eyeDomeLighting_ = enabled;
+  markUiChanged();
+  requestRedraw();
+}
+
 std::vector<const DisplayCloud*> Engine::Impl::drawnClouds() const {
   std::vector<const DisplayCloud*> clouds;
   if (displayed_ && displayed_->pointCount > 0) {
@@ -207,6 +214,11 @@ bool Engine::Impl::fitActive(bool fullExtent) {
   if (!displayed_) return false;
   const Bounds3d& bounds = fullExtent ? displayed_->stats.sourceBounds : displayed_->stats.robustBounds;
   return frameBounds(bounds, PivotSource::ActiveCenter);
+}
+
+LabelPalette Engine::Impl::labelPaletteFor(const DisplayCloud& cloud) const noexcept {
+  if (labelPalette_ != LabelPalette::Automatic) return labelPalette_;
+  return cloud.format == io::CloudFormat::Las ? LabelPalette::Asprs : LabelPalette::Categorical;
 }
 
 bool Engine::Impl::frameBounds(const Bounds3d& bounds, PivotSource source) {
@@ -392,6 +404,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.canBrowseEnclosingFolder = workspace_.kind() == WorkspaceKind::SingleFile;
   s.switchPolicy = switchPolicy_;
   s.labelPalette = labelPalette_;
+  s.eyeDomeLighting = eyeDomeLighting_;
   s.pickingPivot = pickingPivot_;
 
   HudInfo& hud = s.hud;
@@ -476,9 +489,11 @@ UiSnapshot Engine::Impl::snapshot() const {
       legend.high = ranges.intensityHi;
       legend.ramp = color::rampSamples(color::intensityRamp(canvasTheme_), kLegendRampSamples);
     } else if (legend.mode == ColorMode::Label) {
+      legend.labelPalette = labelPaletteFor(cloud);
       legend.classes.reserve(st.labelCounts.size());
       for (const LabelCount& c : st.labelCounts) {
-        legend.classes.push_back(LegendClass{c.value, c.points, color::labelColor(labelPalette_, c.value, canvasTheme_)});
+        legend.classes.push_back(
+            LegendClass{c.value, c.points, color::labelColor(legend.labelPalette, c.value, canvasTheme_)});
       }
       legend.untrackedLabelPoints = st.untrackedLabelPoints;
     }
@@ -598,8 +613,9 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
   snap.backingScale = static_cast<float>(viewport_.backingScale);
   snap.pointSizePx = static_cast<float>(pointSizePt_ * viewport_.backingScale);
   snap.roundPoints = snap.pointSizePx > kRoundPointMinPx;
-  snap.labelPalette = labelPalette_;
   snap.theme = canvasTheme_;
+  snap.edl.enabled = eyeDomeLighting_;
+  snap.edl.radiusPx = static_cast<float>(kEdlRadiusPt * viewport_.backingScale);
   snap.interacting = interacting_;
   snap.viewRotation = toColumnMajor(camera::viewRotation(camera_));
   snap.projection = toColumnMajor(camera::projection(camera_, viewport_));
@@ -648,6 +664,7 @@ RenderSceneSnapshot Engine::Impl::buildRenderSnapshot() {
     }
     if (!(cloud.intensityHigh > cloud.intensityLow)) cloud.intensityHigh = cloud.intensityLow + 1.0f;
     cloud.solidColor = color::cloudColor(c->file, canvasTheme_);
+    cloud.labelPalette = labelPaletteFor(*c);
     cloud.dimmed = dimmed;
     // Global pick ids: one contiguous range per cloud, 0 means "no hit" (SPEC 7.3).
     if (nextPickId + cloud.pickPointCount > uint64_t{0xFFFFFFFFu}) {

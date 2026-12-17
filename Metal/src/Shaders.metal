@@ -18,7 +18,7 @@ struct FrameUniforms {
   float4x4 viewRotation;
   float2 viewportSizePx;
   float pointSizePx;
-  uint labelPalette;  // 0 categorical, 1 ASPRS
+  float pad;
 };
 
 struct CloudUniforms {
@@ -31,7 +31,7 @@ struct CloudUniforms {
   float brightness;
   uint colorMode;  // 0 Height, 1 Intensity, 2 RGB, 3 Label, 4 By Cloud
   uint pickIdBase;
-  uint pad0;
+  uint labelPalette;  // 0 categorical, 1 ASPRS
 };
 
 struct OverlayLine {
@@ -117,7 +117,7 @@ vertex PointOut pointVertex(uint vid [[vertex_id]],
       break;
     case 3: {
       const uint v = labels[vid];
-      const uint entry = (frame.labelPalette == 1u && v < 256u) ? kAsprsOffset + v : kCategoricalOffset + v % kCategoricalSize;
+      const uint entry = (cloud.labelPalette == 1u && v < 256u) ? kAsprsOffset + v : kCategoricalOffset + v % kCategoricalSize;
       color = float3(palette[entry].rgb) / 255.0f;
       break;
     }
@@ -188,6 +188,42 @@ fragment float4 backgroundFragment(BackgroundOut in [[stage_in]], constant Backg
     color.rgb = saturate(color.rgb * shade);
   }
   return color;
+}
+
+// ---- Eye-Dome Lighting: shade point pixels from the frame's depth ------------------------
+
+struct EdlUniforms {
+  float2 viewMin;
+  float2 viewMax;
+  float radiusPx;
+  float strength;
+  float backgroundStep;
+  float pad;
+};
+
+// Drawn over the finished points with straight-alpha blending: black with
+// alpha 1 - shade multiplies the pixel by shade. Reverse-Z stores near / distance,
+// so log2(d_neighbour) - log2(d_centre) is how much nearer the neighbour is
+// in log2 of the distance (positive: the pixel lies behind an edge).
+fragment float4 edlFragment(BackgroundOut in [[stage_in]], depth2d<float, access::read> depth [[texture(0)]],
+                            constant EdlUniforms& u [[buffer(0)]]) {
+  const float centre = depth.read(uint2(in.position.xy));
+  if (centre <= 0.0f) return float4(0.0f);  // the background stays as it is
+  const float logCentre = log2(centre);
+  const float diagonal = 0.70710678f;
+  const float2 directions[8] = {float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
+                                float2(diagonal, diagonal), float2(-diagonal, diagonal),
+                                float2(diagonal, -diagonal), float2(-diagonal, -diagonal)};
+  float sum = 0.0f;
+  for (uint i = 0; i < 8; ++i) {
+    const float2 q = in.position.xy + directions[i] * u.radiusPx;
+    // Outside the viewport (a panel, the window edge) is not an edge.
+    if (any(q < u.viewMin) || any(q >= u.viewMax)) continue;
+    const float neighbour = depth.read(uint2(q));
+    sum += neighbour > 0.0f ? max(0.0f, log2(neighbour) - logCentre) : u.backgroundStep;
+  }
+  const float shade = exp(-u.strength * sum / 8.0f);
+  return float4(0.0f, 0.0f, 0.0f, 1.0f - shade);
 }
 
 // ---- Overlay lines: pivot marker and axis gizmo, in screen space ------------------------

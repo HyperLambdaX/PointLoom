@@ -95,7 +95,6 @@ FrameUniforms frameUniforms(const RenderSceneSnapshot& snapshot) {
   frame.viewportSizePx[0] = static_cast<float>(snapshot.viewportWidthPx);
   frame.viewportSizePx[1] = static_cast<float>(snapshot.viewportHeightPx);
   frame.pointSizePx = snapshot.pointSizePx;
-  frame.labelPalette = static_cast<uint32_t>(snapshot.labelPalette);
   return frame;
 }
 
@@ -117,6 +116,7 @@ CloudUniforms cloudUniforms(const DrawCloud& cloud) {
   u.brightness = cloud.dimmed ? kDimBrightness : 1.0f;
   u.colorMode = static_cast<uint32_t>(cloud.colorMode);
   u.pickIdBase = cloud.pickIdBase;
+  u.labelPalette = cloud.labelPalette == LabelPalette::Asprs ? 1u : 0u;
   return u;
 }
 
@@ -146,6 +146,10 @@ MetalRenderer::MetalRenderer(MTL::Device* device, MTL::PixelFormat colorFormat, 
       makePipeline(device, lib, {"Background", "backgroundVertex", "backgroundFragment", colorFormat_, depthFormat_});
   overlayPipeline_ =
       makePipeline(device, lib, {"Overlay", "overlayVertex", "overlayFragment", colorFormat_, depthFormat_, true});
+  edlPipeline_ = makePipeline(
+      device, lib, {"Eye-Dome Lighting", "backgroundVertex", "edlFragment", colorFormat_, MTL::PixelFormatInvalid, true});
+  overlayPostPipeline_ = makePipeline(
+      device, lib, {"Overlay after EDL", "overlayVertex", "overlayFragment", colorFormat_, MTL::PixelFormatInvalid, true});
   // Reverse-Z: strict > for single/first cloud; >= only for later overlay clouds
   // so coincident points in sparser overlays win ties without changing single-cloud order.
   depthTest_ = makeDepthState(device, MTL::CompareFunctionGreater, true);
@@ -193,8 +197,13 @@ void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAlloc
   const Background& activeBg = backgroundFor(snapshot.theme);
   color->setClearColor(MTL::ClearColor::Make(activeBg.top.r, activeBg.top.g, activeBg.top.b, 1.0));
   MTL::RenderPassDepthAttachmentDescriptor* depth = pass->depthAttachment();
+  // Eye-Dome Lighting reads the depth after the points, so it must be kept.
+  MTL::Texture* depthTexture = depth->texture();
+  const bool edl = snapshot.edl.enabled && !snapshot.clouds.empty() && depthTexture != nullptr &&
+                   (depthTexture->usage() & MTL::TextureUsageShaderRead) != 0 &&
+                   depthTexture->storageMode() != MTL::StorageModeMemoryless;
   depth->setLoadAction(MTL::LoadActionClear);
-  depth->setStoreAction(MTL::StoreActionDontCare);
+  depth->setStoreAction(edl ? MTL::StoreActionStore : MTL::StoreActionDontCare);
   depth->setClearDepth(0.0);  // reverse-Z: far is 0
 
   MTL::RenderCommandEncoder* encoder = commandBuffer->renderCommandEncoder(pass);
@@ -263,10 +272,37 @@ void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAlloc
     }
   }
 
-  // Overlays on top: pivot marker and axis gizmo.
+  if (edl) {
+    // A second pass on the same colour target, reading the stored depth.
+    encoder->endEncoding();
+    NS::SharedPtr<MTL::RenderPassDescriptor> post = NS::TransferPtr(MTL::RenderPassDescriptor::alloc()->init());
+    MTL::RenderPassColorAttachmentDescriptor* target = post->colorAttachments()->object(0);
+    target->setTexture(color->texture());
+    target->setLoadAction(MTL::LoadActionLoad);
+    target->setStoreAction(MTL::StoreActionStore);
+    encoder = commandBuffer->renderCommandEncoder(post.get());
+    if (encoder == nullptr) return;
+    encoder->setLabel(str("PointLoom Eye-Dome Lighting"));
+    encoder->setViewport({double(leftPx), double(topPx), double(width), double(height), 0.0, 1.0});
+    encoder->setScissorRect({leftPx, topPx, width, height});
+    EdlUniforms u{};
+    u.viewMin[0] = static_cast<float>(leftPx);
+    u.viewMin[1] = static_cast<float>(topPx);
+    u.viewMax[0] = static_cast<float>(leftPx + width);
+    u.viewMax[1] = static_cast<float>(topPx + height);
+    u.radiusPx = std::max(snapshot.edl.radiusPx, 1.0f);
+    u.strength = snapshot.edl.strength;
+    u.backgroundStep = snapshot.edl.backgroundStep;
+    encoder->setRenderPipelineState(edlPipeline_.get());
+    encoder->setFragmentTexture(depthTexture, 0);
+    encoder->setFragmentBytes(&u, sizeof(u), 0);
+    encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+  }
+
+  // Overlays on top: pivot marker and axis gizmo (never shaded by EDL).
   if (!snapshot.overlay.empty()) {
-    encoder->setRenderPipelineState(overlayPipeline_.get());
-    encoder->setDepthStencilState(depthIgnore_.get());
+    encoder->setRenderPipelineState(edl ? overlayPostPipeline_.get() : overlayPipeline_.get());
+    if (!edl) encoder->setDepthStencilState(depthIgnore_.get());
     encoder->setVertexBytes(&frame, sizeof(frame), kBufferFrame);
     OverlayLineGpu batch[kOverlayBatch];
     for (size_t first = 0; first < snapshot.overlay.size(); first += kOverlayBatch) {

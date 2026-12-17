@@ -92,6 +92,10 @@ void Engine::setCanvasTheme(CanvasTheme theme) noexcept {
   guardedVoid(*impl_, [&] { impl_->setCanvasTheme(theme); });
 }
 
+void Engine::setEyeDomeLighting(bool enabled) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setEyeDomeLighting(enabled); });
+}
+
 void Engine::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   guardedVoid(*impl_, [&] { impl_->debugLoadSyntheticCloud(pointCount); });
 }

@@ -286,11 +286,14 @@ TEST_CASE("the legend spans the shared range and lists the classes", "[color][en
   CHECK(s.legend.classes[2].value == 16);
   CHECK(s.legend.classes[2].points == 1);
   CHECK(same(s.legend.classes[1].color, color::labelColor(LabelPalette::Categorical, 14)));
+  CHECK(s.labelPalette == LabelPalette::Automatic);  // a PCD: categorical
+  CHECK(s.legend.labelPalette == LabelPalette::Categorical);
   f.engine->setLabelPalette(LabelPalette::Asprs);
   s = f.snap();
   CHECK(s.labelPalette == LabelPalette::Asprs);
+  CHECK(s.legend.labelPalette == LabelPalette::Asprs);
   CHECK(same(s.legend.classes[1].color, color::labelColor(LabelPalette::Asprs, 14)));
-  CHECK(buildRenderSnapshot(*f.engine).labelPalette == LabelPalette::Asprs);
+  CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).labelPalette == LabelPalette::Asprs);
 }
 
 TEST_CASE("point size: 1-8 pt, round once larger than 3 px", "[color][engine]") {
@@ -349,4 +352,21 @@ TEST_CASE("light canvas theme inverts intensity, darkens palettes and updates ro
   REQUIRE(s.legend.mode == ColorMode::Intensity);
   REQUIRE(s.legend.ramp.size() >= 2);
   CHECK(s.legend.ramp.front().r > s.legend.ramp.back().r);
+}
+
+TEST_CASE("Eye-Dome Lighting: off by default, switched through the facade, radius in points", "[color][engine][edl]") {
+  ViewFixture f;
+  writeTestCloud(f.file("a.pcd"), gridCloud({0.0, 0.0, 0.0}, 4, 4, 1.0));
+  f.openFolder();
+  CHECK_FALSE(f.snap().eyeDomeLighting);
+  CHECK_FALSE(buildRenderSnapshot(*f.engine).edl.enabled);
+  const uint64_t revision = f.snap().revision;
+  f.engine->setEyeDomeLighting(true);
+  CHECK(f.snap().eyeDomeLighting);
+  CHECK(f.snap().revision != revision);  // the menu and the Inspector follow
+  const RenderSceneSnapshot frame = buildRenderSnapshot(*f.engine);
+  CHECK(frame.edl.enabled);
+  CHECK(frame.edl.radiusPx == Catch::Approx(kEdlRadiusPt * frame.backingScale));
+  f.engine->setEyeDomeLighting(false);
+  CHECK_FALSE(buildRenderSnapshot(*f.engine).edl.enabled);
 }

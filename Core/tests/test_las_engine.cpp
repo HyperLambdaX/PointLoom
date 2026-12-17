@@ -11,6 +11,7 @@
 #include "facade/EngineImpl.hpp"
 #include "pointloom/backend/EngineBackend.hpp"
 #include "pointloom/data/Stats.hpp"
+#include "pointloom/render/ColorTables.hpp"
 #include "support/LasTestWriter.hpp"
 #include "support/ManualExecutor.hpp"
 #include "support/PcdTestWriter.hpp"
@@ -388,4 +389,56 @@ TEST_CASE("LAS header warnings reach the Inspector", "[las][engine]") {
   REQUIRE(s.inspector.warnings.size() == 1);
   CHECK(s.inspector.warnings[0].kind == HeaderWarningKind::PointFormatVersion);
   CHECK(s.inspector.warnings[0].token == "1.2/6");
+}
+
+TEST_CASE("Label colours: LAS uses the ASPRS classes, PCD the categorical palette, per cloud",
+          "[las][engine][color]") {
+  // SPEC 8.6: LAS classification is defined as ASPRS classes. Automatic (the
+  // default) picks per cloud, so an overlay of LAS and PCD keeps both right.
+  Fixture f;
+  LasSpec las;
+  las.pointCount = 400;  // classifications 2-4
+  writeLas(f.file("a.las"), las, point);
+  PcdSpec pcd;
+  pcd.width = 100;
+  pcd.fields = {{"x", 'F', 4, 1}, {"y", 'F', 4, 1}, {"z", 'F', 4, 1}, {"label", 'U', 4, 1}};
+  writePcd(f.file("b.pcd"), pcd, [](uint64_t i, size_t field, uint32_t) {
+    return field == 3 ? static_cast<double>(2 + i % 3) : static_cast<double>(i % 10) * (field + 1);
+  });
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  f.select("a.las");
+  f.engine->perform(Action::ColorLabel);
+  UiSnapshot s = f.snap();
+  REQUIRE(s.legend.mode == ColorMode::Label);
+  CHECK(s.labelPalette == LabelPalette::Automatic);
+  CHECK(s.legend.labelPalette == LabelPalette::Asprs);
+  REQUIRE_FALSE(s.legend.classes.empty());
+  const Color8 asprs2 = color::labelColor(LabelPalette::Asprs, 2);
+  CHECK(s.legend.classes[0].color.r == asprs2.r);
+  CHECK(s.legend.classes[0].color.g == asprs2.g);
+  CHECK(s.legend.classes[0].color.b == asprs2.b);
+
+  f.engine->perform(Action::ToggleOverlayMode);
+  f.engine->setVisible(f.idOf("b.pcd"), true);
+  f.pump();
+  auto palettes = [&] {
+    const RenderSceneSnapshot frame = buildRenderSnapshot(*f.engine);
+    REQUIRE(frame.clouds.size() == 2);
+    // The LAS cloud has more points, so it is drawn first (8.8).
+    REQUIRE(frame.clouds[0].pointCount == 400);
+    return std::pair{frame.clouds[0].labelPalette, frame.clouds[1].labelPalette};
+  };
+  CHECK(palettes() == std::pair{LabelPalette::Asprs, LabelPalette::Categorical});
+  f.select("b.pcd");
+  CHECK(f.snap().legend.labelPalette == LabelPalette::Categorical);
+
+  // A chosen palette applies to every cloud.
+  f.engine->setLabelPalette(LabelPalette::Asprs);
+  CHECK(palettes() == std::pair{LabelPalette::Asprs, LabelPalette::Asprs});
+  CHECK(f.snap().legend.labelPalette == LabelPalette::Asprs);
+  f.engine->setLabelPalette(LabelPalette::Categorical);
+  CHECK(palettes() == std::pair{LabelPalette::Categorical, LabelPalette::Categorical});
+  f.engine->setLabelPalette(LabelPalette::Automatic);
+  CHECK(palettes() == std::pair{LabelPalette::Asprs, LabelPalette::Categorical});
 }

@@ -46,6 +46,8 @@ class MetalRenderer {
   /// Encodes one frame: background, points, overlays. The caller owns the pass
   /// attachments (colour + depth); this sets their load/store actions and
   /// clear values (reverse-Z clears depth to 0 and tests with "greater").
+  /// With Eye-Dome Lighting on, the depth attachment must be shader-readable
+  /// (MTLTextureUsageShaderRead, not memoryless); otherwise the pass is skipped.
   /// The snapshot uses local pixels. Only the display pass offsets it into the window.
   void encode(const RenderSceneSnapshot& snapshot, const MetalAllocator& allocator,
               MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass,
@@ -81,6 +83,9 @@ class MetalRenderer {
   NS::SharedPtr<MTL::RenderPipelineState> pickRound_;
   NS::SharedPtr<MTL::RenderPipelineState> backgroundPipeline_;
   NS::SharedPtr<MTL::RenderPipelineState> overlayPipeline_;
+  // The Eye-Dome Lighting pass and the overlays after it: colour only, no depth attachment.
+  NS::SharedPtr<MTL::RenderPipelineState> edlPipeline_;
+  NS::SharedPtr<MTL::RenderPipelineState> overlayPostPipeline_;
   NS::SharedPtr<MTL::DepthStencilState> depthTest_;         // greater, writes (reverse-Z, single/first cloud)
   NS::SharedPtr<MTL::DepthStencilState> depthTestOverlay_;  // greater-equal, writes (later overlay clouds)
   NS::SharedPtr<MTL::DepthStencilState> depthIgnore_;  // always, no writes

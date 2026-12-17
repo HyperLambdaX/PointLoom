@@ -5,6 +5,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -138,7 +139,7 @@ TEST_CASE("colour modes read the right attribute and colours come back unchanged
 
   auto render = [&](DrawCloud c, LabelPalette palette = LabelPalette::Categorical) {
     RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
-    snap.labelPalette = palette;
+    c.labelPalette = palette;
     snap.clouds = {c};
     Image image;
     target.render(renderer, allocator, snap, &image);
@@ -332,4 +333,131 @@ TEST_CASE("coincident points: later clouds win depth ties, the first cloud keeps
   snap.clouds = {sparse, dense};
   target.render(renderer, allocator, snap, &image);
   requireColor(image, x, y, {255, 0, 0});
+}
+
+TEST_CASE("each cloud uses its own label palette in one frame", "[metal][color]") {
+  // SPEC 8.6: in overlay mode a LAS cloud (ASPRS) and a PCD (categorical) are
+  // drawn together, each with its palette.
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene(64, 32);
+  const Vec3d left = scene.ahead(-1.5, 0.0), right = scene.ahead(1.5, 0.0);
+  Attributes labels;
+  labels.label = {14};
+  DrawCloud las = uploadCloud(allocator, scene, left, {{0.0f, 0.0f, 0.0f}}, labels);
+  las.colorMode = ColorMode::Label;
+  las.labelPalette = LabelPalette::Asprs;
+  DrawCloud pcd = uploadCloud(allocator, scene, right, {{0.0f, 0.0f, 0.0f}}, labels);
+  pcd.colorMode = ColorMode::Label;
+  pcd.labelPalette = LabelPalette::Categorical;
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  snap.clouds = {las, pcd};
+  OffscreenTarget target(*context, 64, 32);
+  Image image;
+  target.render(renderer, allocator, snap, &image);
+  const auto [lx, ly] = pixelOf(scene, left);
+  const auto [rx, ry] = pixelOf(scene, right);
+  requireColor(image, lx, ly, color::labelColor(LabelPalette::Asprs, 14), 0);
+  requireColor(image, rx, ry, color::labelColor(LabelPalette::Categorical, 14), 0);
+}
+
+TEST_CASE("Eye-Dome Lighting darkens pixels behind nearer points and nothing else", "[metal][edl]") {
+  // SPEC 8.6: a white wall 10 m ahead covering the view, one red point 5 m
+  // ahead in the middle. With EDL the wall darkens around the point; the
+  // wall elsewhere, the point itself, the viewport edges and the overlays
+  // keep their colours.
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene(64, 64);
+  const Vec3d origin = scene.ahead(0.0, 0.0);
+  std::vector<PackedPosition> wall;
+  Attributes white;
+  for (int i = -24; i <= 24; ++i) {
+    for (int j = -24; j <= 24; ++j) {
+      const Vec3d p = scene.ahead(i * 0.25, j * 0.25) - origin;  // about 2 px apart
+      wall.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+      white.rgba.push_back({255, 255, 255, 255});
+    }
+  }
+  DrawCloud wallCloud = uploadCloud(allocator, scene, origin, wall, white);
+  wallCloud.colorMode = ColorMode::Rgb;
+  const Vec3d nearWorld = scene.ahead(0.0, 0.0, 5.0);
+  DrawCloud nearCloud = uploadCloud(allocator, scene, nearWorld, {{0.0f, 0.0f, 0.0f}});
+  nearCloud.colorMode = ColorMode::ByCloud;
+  nearCloud.solidColor = {255, 0, 0};
+  const auto [cx, cy] = pixelOf(scene, nearWorld);
+
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  snap.clouds = {wallCloud, nearCloud};
+  OverlayLine line;  // across the bottom, over the wall
+  line.x0 = 0.0f;
+  line.y0 = line.y1 = 60.5f;
+  line.x1 = 64.0f;
+  line.widthPx = 3.0f;
+  line.color = {0, 255, 0};
+  snap.overlay = {line};
+  OffscreenTarget target(*context, 64, 64);
+  Image plain, shaded;
+  target.render(renderer, allocator, snap, &plain);
+  snap.edl.enabled = true;
+  snap.edl.radiusPx = 2.0f;
+  target.render(renderer, allocator, snap, &shaded);
+
+  const auto grey = [](const Image& image, uint32_t x, uint32_t y) { return int(image.at(x, y)[1]); };
+  CHECK(grey(plain, cx + 3, cy) == 255);
+  CHECK(grey(plain, cx - 3, cy) == 255);
+  // The wall right next to the 3 x 3 sprite (its position rounds either way).
+  CHECK(std::min(grey(shaded, cx + 3, cy), grey(shaded, cx - 3, cy)) < 160);
+  CHECK(std::min(grey(shaded, cx, cy + 3), grey(shaded, cx, cy - 3)) < 160);
+  requireColor(shaded, cx, cy, {255, 0, 0});  // the nearer point itself
+  for (const auto& [x, y] : {std::pair{10u, 10u}, std::pair{50u, 20u}, std::pair{0u, 30u}, std::pair{63u, 30u},
+                             std::pair{30u, 0u}}) {
+    INFO("wall pixel " << x << ", " << y);
+    CHECK(grey(shaded, x, y) == 255);  // flat wall and viewport edges: no edge
+  }
+  requireColor(shaded, 32, 60, {0, 255, 0}, 0);
+  // Overlays are drawn after EDL: a line through the darkened band keeps its colour.
+  const uint32_t band = grey(shaded, cx + 3, cy) < 160 ? cx + 3 : cx - 3;
+  RenderSceneSnapshot marked = snap;
+  OverlayLine across;
+  across.x0 = across.x1 = static_cast<float>(band) + 0.5f;
+  across.y0 = 0.0f;
+  across.y1 = 64.0f;
+  across.widthPx = 1.0f;
+  across.color = {0, 255, 0};
+  marked.overlay = {across};
+  Image overlaid;
+  target.render(renderer, allocator, marked, &overlaid);
+  requireColor(overlaid, band, cy, {0, 255, 0}, 0);
+
+  // Offset into a larger drawable (panels): the viewport edges stay unshaded
+  // and nothing outside the viewport is touched.
+  OffscreenTarget window(*context, 96, 80);
+  Image offset;
+  window.render(renderer, allocator, snap, &offset, nullptr, 20, 10);
+  CHECK(grey(offset, 20, 40) == 255);
+  CHECK(grey(offset, 83, 40) == 255);
+  CHECK(std::min(grey(offset, cx + 20 + 3, cy + 10), grey(offset, cx + 20 - 3, cy + 10)) < 160);
+  CHECK_FALSE(isForeground(offset, 5, 40, renderer.background));
+}
+
+TEST_CASE("Eye-Dome Lighting leaves an empty frame and the background alone", "[metal][edl]") {
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene(32, 32);
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  OffscreenTarget target(*context, 32, 32);
+  Image plain, shaded;
+  target.render(renderer, allocator, snap, &plain);
+  snap.edl.enabled = true;
+  target.render(renderer, allocator, snap, &shaded);
+  CHECK(plain.bgra == shaded.bgra);
+  // One point: the background around it is not darkened, only its rim.
+  const Vec3d p = scene.ahead(0.0, 0.0);
+  snap.clouds = {uploadCloud(allocator, scene, p, {{0.0f, 0.0f, 0.0f}})};
+  target.render(renderer, allocator, snap, &shaded);
+  CHECK(countForeground(shaded, renderer.background) == 9);  // the 3 x 3 sprite, nothing around it
 }

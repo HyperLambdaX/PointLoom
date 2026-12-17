@@ -584,7 +584,7 @@ struct LegendView: View {
             ramp = legend.ramp.map(LegendView.color)
             classes = legend.classes.map { Class(value: $0.value, points: $0.points, color: LegendView.color($0.color)) }
             untrackedLabelPoints = legend.untrackedLabelPoints
-            asprs = s.labelPalette == .Asprs
+            asprs = legend.labelPalette == .Asprs
             heightUnit = Formatting.unitSymbol(legend.heightUnit)
             clouds = legend.clouds.map { cloud in
                 var name = String(cloud.name)
