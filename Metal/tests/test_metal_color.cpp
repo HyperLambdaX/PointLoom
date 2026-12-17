@@ -294,3 +294,42 @@ TEST_CASE("light canvas theme draws light gradient and light palette", "[metal][
   requireColor(image, bx, by, color::intensityRamp(CanvasTheme::Light).back());
   CHECK(image.at(ax, ay)[0] > image.at(bx, by)[0]);
 }
+
+TEST_CASE("coincident points: later clouds win depth ties, the first cloud keeps its order", "[metal][depth]") {
+  // SPEC 8.6: the first (densest) cloud tests with "greater", later clouds
+  // with "greater-equal", so a sparse cloud extracted from a dense one stays
+  // visible where both have the same coordinates.
+  auto context = contextOrSkip();
+  MetalAllocator allocator(context->device());
+  MetalRenderer renderer(context->device());
+  Scene scene(32, 32);
+  const Vec3d origin = scene.ahead(0.0, 0.0);
+  const std::vector<PackedPosition> twice = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+  const auto [x, y] = pixelOf(scene, origin);
+  OffscreenTarget target(*context, 32, 32);
+  Image image;
+
+  // One cloud: of two points at the same place, the first one drawn stays.
+  Attributes colours;
+  colours.rgba = {Rgba8{255, 0, 0, 255}, Rgba8{0, 255, 0, 255}};
+  DrawCloud single = uploadCloud(allocator, scene, origin, twice, colours);
+  single.colorMode = ColorMode::Rgb;
+  RenderSceneSnapshot snap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+  snap.clouds = {single};
+  target.render(renderer, allocator, snap, &image);
+  requireColor(image, x, y, {255, 0, 0});
+
+  // Two clouds at the same place: the later one shows, in either order.
+  DrawCloud dense = uploadCloud(allocator, scene, origin, {twice[0]});
+  dense.colorMode = ColorMode::ByCloud;
+  dense.solidColor = {255, 0, 0};
+  DrawCloud sparse = uploadCloud(allocator, scene, origin, {twice[0]});
+  sparse.colorMode = ColorMode::ByCloud;
+  sparse.solidColor = {0, 0, 255};
+  snap.clouds = {dense, sparse};
+  target.render(renderer, allocator, snap, &image);
+  requireColor(image, x, y, {0, 0, 255});
+  snap.clouds = {sparse, dense};
+  target.render(renderer, allocator, snap, &image);
+  requireColor(image, x, y, {255, 0, 0});
+}

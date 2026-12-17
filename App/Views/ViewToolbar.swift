@@ -164,8 +164,11 @@ final class CapsuleSegmentedView: NSView {
         }
     }
 
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
+    // Like NSSegmentedControl: take focus (from a click or Tab) only with Full
+    // Keyboard Access. Otherwise a click would keep the focus here and the
+    // arrow keys would change the selection instead of rotating the view.
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
 
     override func becomeFirstResponder() -> Bool {
         needsDisplay = true
