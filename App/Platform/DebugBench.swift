@@ -285,7 +285,10 @@ final class DebugBench {
         func count(_ kind: CadenceSwitch.Kind) -> Int { switches.filter { $0.kind == kind }.count }
         let slow = measured.filter { $0.latencyMs >= 50 }
         let slowBusy = slow.filter { $0.framesInFlight > 0 }.count
-        let f1 = { (v: Double) in v.formatted(.number.precision(.fractionLength(1)).grouping(.never)) }
+        // A decimal comma would split values across CSV columns.
+        let csvNumber = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_US_POSIX"))
+            .precision(.fractionLength(1)).grouping(.never)
+        let f1 = { (v: Double) in v.formatted(csvNumber) }
         var lines: [String] = []
         let gap = measured.count < wanted ? " (\(wanted - measured.count) short of \(wanted))" : ""
         lines.append("Fixed-interval switching, \(intervalMs) ms: \(measured.count) valid switches\(gap)")
