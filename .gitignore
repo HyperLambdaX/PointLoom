@@ -21,3 +21,6 @@ App/Generated/
 
 # Editor / language server caches
 .cache/
+
+# Release packages (scripts/package_release.sh)
+dist/

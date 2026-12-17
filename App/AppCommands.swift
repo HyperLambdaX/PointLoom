@@ -1,3 +1,4 @@
+import AppKit
 import PointLoomBridge
 import SwiftUI
 
@@ -112,6 +113,11 @@ struct AppCommands: Commands {
                 .disabled(!model.menuState.loading)
         }
 
+        CommandGroup(replacing: .help) {
+            // The licence files the build bundles (SPEC 13), opened in the default text viewer.
+            Button("PointLoom License") { Self.openBundled("LICENSE", "txt") }
+            Button("Third-Party Notices") { Self.openBundled("ThirdPartyNotices", "txt") }
+        }
         #if DEBUG
         CommandMenu("Debug") {
             Button("Load Synthetic Cloud (100K Points)") { model.loadSyntheticCloud(points: 100_000) }
@@ -150,6 +156,10 @@ struct AppCommands: Commands {
                 set: { raw in
                     if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
                 })
+    }
+
+    private static func openBundled(_ name: String, _ ext: String) {
+        if let url = Bundle.main.url(forResource: name, withExtension: ext) { NSWorkspace.shared.open(url) }
     }
 
     private var eyeDomeLighting: Binding<Bool> {
