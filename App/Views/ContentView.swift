@@ -12,12 +12,12 @@ struct ContentView: View {
     @State private var dropTargeted = false
     @State private var sidebarWidth: CGFloat = 260
     @State private var sidebar = PanelMotion(open: true)
-    @State private var inspector = PanelMotion(open: false)
+    @State private var inspectorReserved = false
 
     var body: some View {
         let shown = model.contentState.inspectorVisible
         let leading = sidebar.reserved ? sidebarWidth + Panel.margin : 0
-        let trailing = inspector.reserved || shown ? Panel.inspectorWidth + Panel.margin : 0
+        let trailing = inspectorReserved || shown ? Panel.inspectorWidth + Panel.margin : 0
         let canvasScheme: ColorScheme = model.resolvedCanvasTheme(systemIsDark: colorScheme == .dark) == .Dark ? .dark : .light
         GeometryReader { geometry in
             let titleHeight: CGFloat = 52
@@ -25,7 +25,8 @@ struct ContentView: View {
             Canvas(model: model, reselect: reselect, searchFocus: searchFocus,
                    dropTargeted: dropTargeted, sidebarWidth: $sidebarWidth, titleHeight: titleHeight,
                    interfaceScheme: colorScheme, canvasScheme: canvasScheme,
-                   sidebarProgress: sidebar.progress, inspectorProgress: inspector.progress)
+                   sidebarProgress: sidebar.progress, inspectorProgress: shown ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: shown)
                 .overlay(alignment: .top) {
                     HStack(spacing: 12) {
                         Button {
@@ -76,12 +77,23 @@ struct ContentView: View {
         .background(WindowChrome())
         .navigationTitle(model.contentState.title)
         .onAppear {
-            inspector = PanelMotion(open: shown)
+            inspectorReserved = shown
             model.syncCanvasTheme(systemIsDark: colorScheme == .dark)
         }
         .onChange(of: colorScheme) { _, scheme in model.syncCanvasTheme(systemIsDark: scheme == .dark, drawNow: true) }
         .onChange(of: model.canvasBackground) { _, _ in model.syncCanvasTheme(systemIsDark: colorScheme == .dark, drawNow: true) }
-        .onChange(of: shown) { _, open in slide($inspector, open: open) }
+        .task(id: shown) {
+            if shown {
+                inspectorReserved = true
+            } else {
+                if !reduceMotion {
+                    try? await Task.sleep(for: .milliseconds(260))
+                }
+                if !Task.isCancelled {
+                    inspectorReserved = false
+                }
+            }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, opener.canOpen(url) else { return false }
             return opener.open(url)
