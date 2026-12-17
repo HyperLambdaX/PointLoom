@@ -13,7 +13,7 @@
 #   -a  Pointloom.app of the measurement build
 #       (default: <repo>/build-xcode-release/Build/Products/Release/Pointloom.app)
 #   -g  pcdgen, only needed when DATA_DIR has no files yet (default: <repo>/build/Core/pcdgen)
-#   -d  test data; created when missing (default: $TMPDIR/pointloom-cadence-data):
+#   -d  test data; use empty folders or complete sets (default: $TMPDIR/pointloom-cadence-data):
 #       las/1..7.las  LAS 1.2 point format 3, 8.5M points (RGB, intensity, classification)
 #       pcd/1..7.pcd  binary PCD x y z intensity rgb label, the same points
 #       (2..7 are hard links to 1, as in the M6 E1 measurement)
@@ -25,6 +25,7 @@
 # measuring window floats above other windows. For manual checks open the
 # App normally (no -n), which reuses a running instance.
 set -euo pipefail
+set -f  # Split the format and interval lists without expanding globs.
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="${TMPDIR:-/tmp}"
@@ -67,22 +68,38 @@ mkdir -p "${data}" "${out}"
 data="$(cd "${data}" && pwd)"
 out="$(cd "${out}" && pwd)"
 
-# Test data, generated once.
+# Generate privately, then link without replacing anything in the data folder.
+generate_set() (
+  staging="$(mktemp -d "${dir}/.cadence.XXXXXXXX")"
+  trap 'rm -f "${staging}/1.${fmt}"; rmdir "${staging}"' EXIT
+  "${pcdgen}" "${staging}/1.${fmt}" 8500000 "$@"
+  for i in 1 2 3 4 5 6 7; do
+    ln "${staging}/1.${fmt}" "${dir}/${i}.${fmt}"
+  done
+)
+
 for fmt in ${formats}; do
+  case "${fmt}" in
+    las) args=(las --pf 3 --minor 2) ;;
+    pcd) args=(binary xyzirgbl) ;;
+    *) echo "measure_cadence: unknown format ${fmt}" >&2; exit 2 ;;
+  esac
   dir="${data}/${fmt}"
-  [[ -f "${dir}/7.${fmt}" ]] && continue
+  mkdir -p "${dir}"
+  if [[ -n "$(find "${dir}" -mindepth 1 -maxdepth 1 ! -name .DS_Store -print -quit)" ]]; then
+    for i in 1 2 3 4 5 6 7; do
+      if [[ ! -f "${dir}/${i}.${fmt}" ]]; then
+        echo "measure_cadence: incomplete set in ${dir}; use an empty data folder or supply 1–7.${fmt}" >&2
+        exit 2
+      fi
+    done
+    continue
+  fi
   if [[ ! -x "${pcdgen}" ]]; then
     echo "measure_cadence: ${dir} is missing and there is no pcdgen at ${pcdgen}" >&2
     exit 2
   fi
-  mkdir -p "${dir}"
-  rm -f "${dir}"/*."${fmt}"
-  case "${fmt}" in
-    las) "${pcdgen}" "${dir}/1.las" 8500000 las --pf 3 --minor 2 ;;
-    pcd) "${pcdgen}" "${dir}/1.pcd" 8500000 binary xyzirgbl ;;
-    *) echo "measure_cadence: unknown format ${fmt}" >&2; exit 2 ;;
-  esac
-  for i in 2 3 4 5 6 7; do ln "${dir}/1.${fmt}" "${dir}/${i}.${fmt}"; done
+  generate_set "${args[@]}"
 done
 
 # The conditions, next to the results.
