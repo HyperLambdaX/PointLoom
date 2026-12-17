@@ -35,6 +35,9 @@ final class KeyboardRouter {
                                            charactersIgnoringModifiers: event.charactersIgnoringModifiers),
               KeyTranslation.shouldRoute(key, flags: event.modifierFlags)
         else { return false }
+        if event.window?.firstResponder is CapsuleSegmentedView, key == .Left || key == .Right {
+            return false
+        }
         var keyEvent = pointloom.KeyEvent()
         keyEvent.key = key
         keyEvent.modifiers = KeyTranslation.modifiers(event.modifierFlags)
