@@ -482,6 +482,7 @@ struct Engine::Impl final : BackendEventSink {
   // View: camera commands, colour modes, snapshots (EngineView.cpp)
   /// Frames the active cloud (F / ⌥F). False when there is nothing to frame.
   bool fitActive(bool fullExtent);
+  bool frameBounds(const Bounds3d& bounds, PivotSource source);
   void resetView();
   double activeRadius() const noexcept;
   double panFallbackDepth() const noexcept;
@@ -609,6 +610,8 @@ struct Engine::Impl final : BackendEventSink {
 
   // Camera and input
   CameraState camera_;
+  // Last framed scene, independent of the active cloud's rotation pivot.
+  Bounds3d fittedBounds_;
   Viewport viewport_;
   Press press_;
   bool interacting_ = false;

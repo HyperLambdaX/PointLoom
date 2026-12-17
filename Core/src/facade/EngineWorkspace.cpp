@@ -125,6 +125,7 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   failureBytes_ = 0;
   cancelledStatus_ = false;
   cameraFile_.reset();
+  fittedBounds_ = {};
   lastDirection_ = 1;
   lastSwitchAt_ = -1.0e9;  // switches in the old workspace do not debounce this one
   markUiChanged();
@@ -353,7 +354,9 @@ void Engine::Impl::browseEnclosingFolder() {
     displayed_.reset();
   }
   const fs::path folder = workspace_.root();
+  const Bounds3d framing = fittedBounds_;
   beginWorkspace(WorkspaceKind::Folder, folder);
+  if (carry.cloud) fittedBounds_ = framing;
   carry_ = std::move(carry);
   autoSelectAfterWalk_ = true;
   startWalk(false);

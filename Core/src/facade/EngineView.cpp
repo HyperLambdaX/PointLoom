@@ -194,12 +194,17 @@ double Engine::Impl::panFallbackDepth() const noexcept {
 
 bool Engine::Impl::fitActive(bool fullExtent) {
   if (!displayed_) return false;
-  settleCamera();
   const Bounds3d& bounds = fullExtent ? displayed_->stats.sourceBounds : displayed_->stats.robustBounds;
-  if (!camera::fitBounds(camera_, viewport_, bounds, PivotSource::ActiveCenter)) {
+  return frameBounds(bounds, PivotSource::ActiveCenter);
+}
+
+bool Engine::Impl::frameBounds(const Bounds3d& bounds, PivotSource source) {
+  settleCamera();
+  if (!camera::fitBounds(camera_, viewport_, bounds, source)) {
     raiseToast(ToastKind::NoPoints);
     return false;
   }
+  fittedBounds_ = bounds;
   showPivotMarker();
   markUiChanged();
   requestRedraw();
@@ -214,6 +219,9 @@ void Engine::Impl::resetView() {
 }
 
 void Engine::Impl::setPivot(Vec3d pivot, PivotSource source) {
+  // Changing the active file only moves the pivot. Keep any automatic
+  // framing of the scene until the user chooses a pivot or moves the camera.
+  if (source != PivotSource::ActiveCenter) fittedBounds_ = {};
   camera::setPivotKeepView(camera_, pivot, source);  // the image does not move (SPEC 8.7)
   showPivotMarker();
   markUiChanged();

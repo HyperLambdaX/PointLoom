@@ -36,6 +36,54 @@ void requireSameView(const CameraState& a, const CameraState& b) {
 
 }  // namespace
 
+TEST_CASE("a fitted view follows the limiting field of view on resize", "[camera][resize]") {
+  ShownCloud f;
+  const CameraState wide = f.cam();
+  f.engine->setViewport(400, 1000, 1.0f);
+  CHECK(f.project(kHere + Vec3d{-10, 0, 0}).x > 0);
+  CHECK(f.project(kHere + Vec3d{10, 0, 0}).x < 400);
+  const CameraState narrow = f.cam();
+  f.engine->perform(Action::FitActive);
+  requireSameView(narrow, f.cam());
+  f.engine->setViewport(0, 0, 1.0f);
+  requireSameView(narrow, f.cam());
+  f.engine->setViewport(1600, 1000, 2.0f);
+  requireSameView(wide, f.cam());
+}
+
+TEST_CASE("resizing respects manual camera changes until the next fit", "[camera][resize]") {
+  ShownCloud f;
+  const CameraState initial = f.cam();
+  SECTION("rotation") {
+    REQUIRE(f.key(Key::Left));
+    REQUIRE(f.key(Key::Left, false));
+  }
+  SECTION("pan") {
+    f.pointer(PointerKind::RightDown, 800, 500);
+    f.pointer(PointerKind::RightDrag, 900, 500, 100, 0);
+    f.pointer(PointerKind::RightUp, 900, 500);
+    REQUIRE(f.project(kHere).x == Approx(900.0));
+  }
+  SECTION("zoom") {
+    f.scroll(1);
+    REQUIRE(length(f.cam().eyeWorld - kHere) < length(initial.eyeWorld - kHere));
+  }
+  SECTION("picked pivot") {
+    f.click(800, 500, 0, 2);
+    f.frame();
+    REQUIRE(f.cam().pivotSource == PivotSource::Picked);
+  }
+  f.settleTimers();
+  const CameraState manual = f.cam();
+  f.engine->setViewport(400, 1000, 1.0f);
+  requireSameView(manual, f.cam());
+  CHECK(f.cam().pivotSource == manual.pivotSource);
+  f.engine->perform(Action::ResetView);
+  const CameraState fitted = f.cam();
+  f.engine->setViewport(1600, 1000, 2.0f);
+  CHECK(length(f.cam().eyeWorld - kHere) < length(fitted.eyeWorld - kHere));
+}
+
 // ---- Pure camera helpers -------------------------------------------------------------
 
 TEST_CASE("centring keeps the orientation and the distance", "[camera]") {
