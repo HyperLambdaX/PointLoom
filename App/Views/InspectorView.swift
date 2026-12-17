@@ -1,34 +1,31 @@
 import PointloomBridge
 import SwiftUI
 
-struct DisplayInspector: View {
+private struct DisplaySettings: View {
     let model: EngineModel
 
     var body: some View {
-        Form {
-            Section("Display") {
-                LabeledContent("Point Size") {
-                    HStack(spacing: 6) {
-                        Text("\(model.toolbarState.pointSize) pt")
-                            .monospacedDigit()
-                        Stepper("Point Size", value: pointSize, in: 1...8)
-                            .labelsHidden()
-                    }
-                }
-                Picker("Camera on Switch", selection: switchPolicy) {
-                    Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
-                    Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
-                    Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
-                }
-                .disabled(model.toolbarState.overlay)
-                if model.toolbarState.overlay {
-                    Text("Overlay keeps the current view when you switch clouds.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        DisclosureGroup("Display") {
+            LabeledContent("Point Size") {
+                HStack(spacing: 6) {
+                    Text("\(model.toolbarState.pointSize) pt")
+                        .monospacedDigit()
+                    Stepper("Point Size", value: pointSize, in: 1...8)
+                        .labelsHidden()
                 }
             }
+            Picker("Camera on Switch", selection: switchPolicy) {
+                Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
+                Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
+                Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
+            }
+            .disabled(model.toolbarState.overlay)
+            if model.toolbarState.overlay {
+                Text("Overlay keeps the current view when you switch clouds.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .formStyle(.grouped)
     }
 
     private var pointSize: Binding<Int> {
@@ -54,6 +51,7 @@ struct InspectorView: View {
     var body: some View {
         let info = Info(model.snapshot)
         Form {
+            Section { DisplaySettings(model: model) }
             Section("File") {
                 row("Name", info.name.isEmpty ? "—" : info.name)
                 row("Format", info.format)

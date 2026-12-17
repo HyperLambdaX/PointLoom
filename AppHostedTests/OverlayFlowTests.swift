@@ -131,6 +131,19 @@ final class OverlayFlowTests: XCTestCase {
                 }
             }, "Both sides of the split view must fit inside the window at \(width) pt")
             XCTAssertGreaterThanOrEqual(view.bounds.width, 400, "Canvas width at \(width) pt")
+            // Reopen as soon as the canvas expands. At compact widths this
+            // also swaps the color menu for the segmented control and back.
+            let openSize = view.bounds.size
+            for _ in 0..<3 {
+                model.perform(.ToggleInspector)
+                XCTAssertTrue(spin(timeout: 2) { window.frame.width - view.convert(view.bounds, to: nil).maxX < 1 })
+                XCTAssertEqual(window.frame.width, width, accuracy: 1)
+                model.perform(.ToggleInspector)
+                XCTAssertTrue(spin(timeout: 2) {
+                    view.bounds.size == openSize && window.frame.width - view.convert(view.bounds, to: nil).maxX >= 260
+                })
+                XCTAssertEqual(window.frame.width, width, accuracy: 1)
+            }
         }
         XCTAssertEqual(view.bounds.width, 400, accuracy: 1, "Count each panel only once at the minimum")
         // Opening the inspector in an already narrow window must also leave room.

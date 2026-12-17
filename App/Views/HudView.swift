@@ -19,6 +19,7 @@ struct HudView: View {
     /// properties field by field, and C++ structs holding strings and vectors
     /// crashed that comparison in Xcode previews).
     let model: EngineModel
+    let sidebarVisible: Bool
     private var snapshot: pointloom.UiSnapshot { model.snapshot }
     @State private var hintsVisible = true
     @State private var hintGeneration = 0
@@ -30,7 +31,7 @@ struct HudView: View {
                     Spacer()
                     HStack(alignment: .bottom, spacing: 0) {
                         if snapshot.hasData {
-                            LegendView(legend: LegendView.Data(snapshot))
+                            LegendView(legend: LegendView.Data(snapshot), sidebarVisible: sidebarVisible)
                                 .layoutPriority(1)
                         }
                         Spacer(minLength: 0)
@@ -70,7 +71,7 @@ struct HudView: View {
     }
 }
 
-/// Keep file identity independent of the selected inspector tab.
+/// Avoid repeating the file identity while it is visible in the sidebar.
 struct HudInfoPanel: View {
     let model: EngineModel
     var sidebarVisible = false
@@ -82,7 +83,7 @@ struct HudInfoPanel: View {
         let compact = sidebarVisible && hud.index > 0 && hud.status == .Idle && hud.displayed != 0
             && hud.displayed == hud.selected && !hud.displayedRemoved
         let lines = Formatting.hudLines(snapshot, compact: compact)
-        if snapshot.hudVisible && (!name.isEmpty || !lines.isEmpty) {
+        if snapshot.hudVisible && (!name.isEmpty || !lines.isEmpty || hud.alignmentNotVerified) {
             VStack(alignment: .leading, spacing: 2) {
                 if !compact && !name.isEmpty {
                     Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
@@ -92,6 +93,11 @@ struct HudInfoPanel: View {
                         .font(.callout)
                         .monospacedDigit()
                         .foregroundStyle(index == 0 && snapshot.hasData ? Color.white : HudStyle.secondary)
+                }
+                if hud.alignmentNotVerified {
+                    Label("Alignment not verified", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.yellow)
                 }
             }
             .padding(.horizontal, 10)
@@ -232,7 +238,8 @@ enum Formatting {
         if s.hasData && (s.mode == .Single || hud.displayed != 0) {
             var parts: [String] = []
             if hud.total > 0 && hud.displayed == hud.selected && hud.index > 0 {
-                parts.append("\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())")
+                let position = "\(Int(hud.index).formatted()) of \(Int(hud.total).formatted())"
+                parts.append(s.mode == .Overlay ? "Active file \(position)" : position)
             }
             if !compact {
                 parts.append("\(hud.loadedPointCount.formatted(.number)) pts")
@@ -272,10 +279,6 @@ enum Formatting {
             lines.append("No visible clouds")
         default:
             break
-        }
-        if hud.alignmentNotVerified {
-            // PCD has no coordinate reference system (SPEC 8.8).
-            lines.append("Alignment not verified")
         }
         if s.hasData && hud.geographic {
             lines.append(geographicNote(hud.horizontalUnit))
@@ -584,26 +587,38 @@ struct LegendView: View {
     }
 
     let legend: Data
+    var sidebarVisible = false
 
     private static let maxClassRows = 12
 
+    private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return content()
+            .font(.caption)
+            .padding(8)
+            .background(.regularMaterial, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+            .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         if legend.available && (legend.mode == .Height || legend.mode == .Intensity) {
-            colorBar
+            panel { colorBar }
         } else if legend.mode == .Label && (!legend.classes.isEmpty || legend.untrackedLabelPoints > 0) {
-            ViewThatFits(in: .horizontal) {
-                classList.fixedSize(horizontal: true, vertical: false)
-                classList
+            panel {
+                ViewThatFits(in: .horizontal) {
+                    classList.fixedSize(horizontal: true, vertical: false)
+                    classList
+                }
             }
-        } else if legend.mode == .ByCloud && !legend.clouds.isEmpty {
-            cloudList
+        } else if legend.mode == .ByCloud && !sidebarVisible && !legend.clouds.isEmpty {
+            panel { cloudList }
         }
     }
 
     private var cloudList: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Cloud")
-                .font(.caption)
                 .foregroundStyle(HudStyle.secondary)
             ForEach(legend.clouds, id: \.file) { cloud in
                 HStack(spacing: 6) {
@@ -621,11 +636,8 @@ struct LegendView: View {
                     .foregroundStyle(HudStyle.secondary)
             }
         }
-        .font(.caption2)
+        .font(.callout)
         .frame(minWidth: 168, maxWidth: 280, alignment: .leading)
-        .padding(8)
-        .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .combine)
     }
 
     private var colorBar: some View {
@@ -641,13 +653,9 @@ struct LegendView: View {
                 Spacer()
                 Text(Formatting.legendValue(legend.high, mode: legend.mode, heightUnit: legend.heightUnit))
             }
-            .font(.caption2)
             .monospacedDigit()
         }
         .frame(width: 168)
-        .padding(8)
-        .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .combine)
     }
 
     private var classList: some View {
@@ -679,12 +687,8 @@ struct LegendView: View {
                     .foregroundStyle(HudStyle.secondary)
             }
         }
-        .font(.caption2)
         .monospacedDigit()
         .frame(minWidth: 168, alignment: .leading)
-        .padding(8)
-        .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .combine)
     }
 
     private func name(_ value: UInt32) -> String {
