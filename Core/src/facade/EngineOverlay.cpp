@@ -345,16 +345,8 @@ bool Engine::Impl::fitVisible() {
   if (drawn.empty()) return false;
   Bounds3d all;
   for (const DisplayCloud* c : drawn) all.merge(c->stats.robustBounds);
-  settleCamera();
   // ⇧F: the union of the visible clouds; the pivot is its centre (ADR-003).
-  if (!camera::fitBounds(camera_, viewport_, all, PivotSource::VisibleCenter)) {
-    raiseToast(ToastKind::NoPoints);
-    return false;
-  }
-  showPivotMarker();
-  markUiChanged();
-  requestRedraw();
-  return true;
+  return frameBounds(all, PivotSource::VisibleCenter);
 }
 
 const DisplayCloud* Engine::Impl::nearestDrawnToViewLine() const noexcept {

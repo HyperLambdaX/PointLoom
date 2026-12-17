@@ -1,6 +1,46 @@
 import PointloomBridge
 import SwiftUI
 
+private struct DisplaySettings: View {
+    let model: EngineModel
+
+    var body: some View {
+        DisclosureGroup("Display") {
+            LabeledContent("Point Size") {
+                HStack(spacing: 6) {
+                    Text("\(model.toolbarState.pointSize) pt")
+                        .monospacedDigit()
+                    Stepper("Point Size", value: pointSize, in: 1...8)
+                        .labelsHidden()
+                }
+            }
+            Picker("Camera on Switch", selection: switchPolicy) {
+                Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
+                Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)
+                Text("Keep View").tag(pointloom.SwitchPolicy.KeepView.rawValue)
+            }
+            .disabled(model.toolbarState.overlay)
+            if model.toolbarState.overlay {
+                Text("Overlay keeps the current view when you switch clouds.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var pointSize: Binding<Int> {
+        Binding(get: { model.toolbarState.pointSize },
+                set: { model.setPointSize(Float($0)) })
+    }
+
+    private var switchPolicy: Binding<UInt8> {
+        Binding(get: { model.toolbarState.switchPolicy },
+                set: { raw in
+                    if let policy = pointloom.SwitchPolicy(rawValue: raw) { model.setSwitchPolicy(policy) }
+                })
+    }
+}
+
 /// The Inspector (SPEC 9.4, ⌥⌘I): everything known about the selected file.
 /// The header part is there from the scan on; what only a load tells appears
 /// once that file is on screen and shows "—" before (never the numbers of
@@ -11,6 +51,7 @@ struct InspectorView: View {
     var body: some View {
         let info = Info(model.snapshot)
         Form {
+            Section { DisplaySettings(model: model) }
             Section("File") {
                 row("Name", info.name.isEmpty ? "—" : info.name)
                 row("Format", info.format)
@@ -80,11 +121,15 @@ struct InspectorView: View {
                         .foregroundStyle(.orange)
                 }
             }
-            Section("Load Times") {
-                ForEach(info.timings, id: \.0) { stage, value in row(stage, value) }
+            Section {
+                DisclosureGroup("Load Times") {
+                    ForEach(info.timings, id: \.0) { stage, value in row(stage, value) }
+                }
             }
         }
         .formStyle(.grouped)
+        .controlSize(.small)
+        .environment(\.defaultMinListRowHeight, 24)
         .frame(minWidth: 260)
     }
 

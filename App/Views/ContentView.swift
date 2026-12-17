@@ -1,3 +1,4 @@
+import AppKit
 import PointloomBridge
 import SwiftUI
 
@@ -7,9 +8,13 @@ struct ContentView: View {
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
     @State private var dropTargeted = false
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var viewport = CGRect.zero
+    @State private var inspectorUpdate: Task<Void, Never>?
+    private static let inspectorMinimum: CGFloat = 260
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 260, max: 320)
         } detail: {
@@ -40,7 +45,8 @@ struct ContentView: View {
                 if state.showProgress {
                     LoadProgressOverlay(model: model)
                 }
-                HudView(model: model)
+                HudView(model: model, sidebarVisible: columns != .detailOnly)
+                    .environment(\.colorScheme, .dark)
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: 3)
@@ -48,24 +54,54 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
             }
+            // Let the canvas shrink independently of the legend and key hints.
+            .frame(minWidth: 0, maxWidth: .infinity)
             // An overlay, so the panels' text never sizes the window.
             .overlay(alignment: .topLeading) {
                 HudTopRow {
-                    HudInfoPanel(model: model)
+                    HudInfoPanel(model: model, sidebarVisible: columns != .detailOnly)
                     HudToast(model: model).hudTopRowSlot(.toast)
                     if model.contentState.perfVisible { PerfOverlay(model: model).hudTopRowSlot(.performance) }
                 }
                 .padding(12)
+                .environment(\.colorScheme, .dark)
                 .allowsHitTesting(false)
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                viewport = frame
+            }
+            .toolbar { ViewToolbar(model: model, layout: .init(viewportWidth: viewport.width)) }
         }
+        // Constrain the sidebar and canvas together. On macOS 26 a minimum
+        // on the detail column counts the inspector width twice.
+        .frame(minWidth: max(0, viewport.minX) + 400)
         .inspector(isPresented: inspectorShown) {
             InspectorColumn(model: model)
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+                .background(InspectorSizing())
+                .inspectorColumnWidth(min: Self.inspectorMinimum, ideal: 300, max: 420)
+                .toolbar {
+                    if #available(macOS 26, *) {
+                        ToolbarSpacer(.flexible, placement: .primaryAction)
+                    }
+                    // SwiftUI moves this item to the window toolbar when the column closes.
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            model.perform(.ToggleInspector)
+                        } label: {
+                            Label("Inspector", systemImage: "sidebar.right")
+                        }
+                        .help(model.contentState.inspectorVisible ? "Hide Inspector" : "Show Inspector")
+                    }
+                }
+        }
+        // Keep the toggle at the trailing edge while the canvas toolbar changes layout.
+        .transaction(value: model.contentState.inspectorVisible) { transaction in
+            transaction.disablesAnimations = true
+            transaction.animation = nil
         }
         .navigationTitle(windowTitle)
-        .toolbar { ViewToolbar(model: model) }
-        .frame(minWidth: 800, minHeight: 500)
+        // Let the split view enforce the combined minimum while the inspector is open.
+        .frame(minWidth: model.contentState.inspectorVisible ? nil : 800, minHeight: 500)
         // A folder opens as a folder, a .pcd file (any letter case) as a single file.
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first, opener.canOpen(url) else { return false }
@@ -75,11 +111,44 @@ struct ContentView: View {
 
     /// The core keeps whether the Inspector is shown (⌥⌘I, the toolbar button).
     private var inspectorShown: Binding<Bool> {
-        Binding(get: { model.contentState.inspectorVisible },
-                set: { shown in if shown != model.contentState.inspectorVisible { model.perform(.ToggleInspector) } })
+        Binding(get: { model.contentState.inspectorVisible }) { shown in
+            // AppKit can report both collapse and expansion during one layout.
+            // Toggling synchronously from didChangeCollapsed can start another
+            // layout before the first one finishes. Only forward the last change.
+            inspectorUpdate?.cancel()
+            guard shown != model.contentState.inspectorVisible else { return }
+            inspectorUpdate = Task { @MainActor in
+                guard !Task.isCancelled, shown != model.contentState.inspectorVisible else { return }
+                model.perform(.ToggleInspector)
+            }
+        }
     }
 
     private var windowTitle: String { model.contentState.title }
+}
+
+/// The default inspector behavior can grow the window by an entire column
+/// on quick reopen. Let the existing panel and canvas minima decide instead.
+private struct InspectorSizing: NSViewRepresentable {
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
+
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let split = view as? NSSplitView,
+                   let controller = split.delegate as? NSSplitViewController,
+                   let inspector = controller.splitViewItems.first(where: { $0.behavior == .inspector }) {
+                    inspector.collapseBehavior = .useConstraints
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
 }
 
 struct EmptyStateView: View {
@@ -97,6 +166,7 @@ struct InspectorColumn: View {
     var body: some View {
         if model.contentState.inspectorVisible {
             InspectorView(model: model)
+                .contentMargins(.top, 8, for: .scrollContent)
         } else {
             Color.clear
         }

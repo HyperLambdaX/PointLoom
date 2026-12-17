@@ -280,6 +280,9 @@ TEST_CASE("M5 acceptance: A at (1e6, 1e6, 0) and B at (1e7, 1e7, 0) visible toge
 
   // ⇧F frames both: the pivot is the centre of the union.
   REQUIRE(f.key(Key::F, true, static_cast<uint32_t>(Modifier::Shift)));
+  const CameraState wide = f.cam();
+  f.engine->setViewport(400, 1000, 1.0f);
+  CHECK(distance(f.cam().eyeWorld, wide.eyeWorld) > 0);
   CHECK(f.cam().pivotSource == PivotSource::VisibleCenter);
   CHECK(distance(f.cam().pivotWorld, (a + b) * 0.5) < 100.0);
   CHECK(camera::isInFrustum(f.cam(), f.impl().viewport(), a));
@@ -289,6 +292,45 @@ TEST_CASE("M5 acceptance: A at (1e6, 1e6, 0) and B at (1e7, 1e7, 0) visible toge
   f.pump();
   CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
   CHECK(distance(f.cam().pivotWorld, a) < 1e-6);
+  f.engine->setViewport(1600, 1000, 2.0f);
+  CHECK(distance(f.cam().eyeWorld, wide.eyeWorld) == 0);
+  CHECK(distance(f.cam().pivotWorld, a) < 1e-6);
+}
+
+TEST_CASE("restoring a hidden cloud uses the resized viewport", "[overlay][resize]") {
+  OverlayFixture f(1);
+  f.openFolder();
+  f.overlay();
+  f.show(1, false);
+  REQUIRE(f.drawn().empty());
+  f.engine->setViewport(400, 1000, 1.0f);
+  f.show(1);
+  REQUIRE(f.drawn() == f.ids({1}));
+  const CameraState restored = f.cam();
+  REQUIRE(f.key(Key::F));
+  CHECK(distance(f.cam().eyeWorld, restored.eyeWorld) == 0);
+}
+
+TEST_CASE("automatic framing survives a three-cloud overlay and a change of active file", "[overlay][resize]") {
+  OverlayFixture f(3);
+  f.openFolder();
+  f.overlay();
+  f.show(2);
+  f.show(3);
+  const CameraState wide = f.cam();
+  f.engine->setViewport(456, 968, 1.0f);
+  CHECK(distance(f.cam().eyeWorld, wide.eyeWorld) > 0);
+  f.click(2);
+  f.click(1);
+  f.engine->setViewport(400, 968, 1.0f);
+  const CameraState narrow = f.cam();
+  REQUIRE(f.key(Key::F));
+  CHECK(distance(f.cam().eyeWorld, narrow.eyeWorld) == 0);
+  f.scroll(1);
+  const CameraState manual = f.cam();
+  f.click(3);
+  f.engine->setViewport(1600, 1000, 2.0f);
+  CHECK(distance(f.cam().eyeWorld, manual.eyeWorld) == 0);
 }
 
 TEST_CASE("a far cloud that is cached but hidden never moves the camera", "[overlay][camera]") {

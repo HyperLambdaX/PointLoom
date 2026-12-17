@@ -158,6 +158,7 @@ bool Engine::Impl::wantsContinuousRedraw() const noexcept {
 }
 
 void Engine::Impl::noteInteraction() noexcept {
+  fittedBounds_ = {};
   interacting_ = true;
   timers_.schedule(TimerKind::InteractionSettle, now() + kInteractionSettleSeconds);
   showPivotMarker();  // shown while rotating, panning and zooming (SPEC 8.7)

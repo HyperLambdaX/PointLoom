@@ -43,7 +43,7 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertEqual(model.selectedFile, a)
         XCTAssertEqual(table.selectedRow, 0)
         XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
-        XCTAssertTrue(Formatting.hudLines(model.snapshot).contains("Alignment not verified"))
+        XCTAssertTrue(Formatting.hudLines(model.snapshot, compact: true).first?.hasPrefix("Active file 1 of 3 · ") == true)
 
         // The active row's checkbox hides it: b, the nearest visible one, becomes active.
         click(try checkbox(row: 0, in: table))
@@ -162,6 +162,8 @@ final class OverlayUiTests: XCTestCase {
         let host = NSHostingView(rootView: LegendView(legend: data))
         XCTAssertGreaterThan(host.fittingSize.height, 30)
         XCTAssertGreaterThan(host.fittingSize.width, 100)
+        host.rootView = LegendView(legend: data, sidebarVisible: true)
+        XCTAssertEqual(host.fittingSize, .zero)
     }
 
     func testOverlayModeHudLines() {
@@ -175,7 +177,8 @@ final class OverlayUiTests: XCTestCase {
         s.hud.requested = 2
         s.hud.status = .Loading
         s.hud.alignmentNotVerified = true
-        XCTAssertEqual(Formatting.hudLines(s), ["Loading…", "Alignment not verified"])
+        // The alignment warning has its own icon and label outside the status text.
+        XCTAssertEqual(Formatting.hudLines(s), ["Loading…"])
         // Refused toggles and partial restores say why.
         XCTAssertEqual(Formatting.toast(.NotEnoughMemory, hud: s.hud), "Not enough memory · hide other clouds first")
         XCTAssertEqual(Formatting.toast(.CloudsHidden, hud: s.hud), "Not enough memory · some clouds were left hidden")

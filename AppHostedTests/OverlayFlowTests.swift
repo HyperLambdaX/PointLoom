@@ -96,6 +96,70 @@ final class OverlayFlowTests: XCTestCase {
         XCTAssertNotEqual(model.cameraDigest(), framed)
     }
 
+    func testInspectorFitsInNarrowWindow() throws {
+        let model = try XCTUnwrap(AppDelegate.model)
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = try XCTUnwrap(wait { NSApp.windows.first { $0.isVisible && Self.metalView(in: $0) != nil } })
+        let view = try XCTUnwrap(Self.metalView(in: window))
+        let original = window.frame
+        let originalViewport = view.bounds.size
+        let shown = model.contentState.inspectorVisible
+        defer {
+            if shown != model.contentState.inspectorVisible { model.perform(.ToggleInspector) }
+            XCTAssertTrue(spin(timeout: 3) {
+                shown || window.frame.width - view.convert(view.bounds, to: nil).maxX < 1
+            })
+            window.setFrame(original, display: true)
+            XCTAssertTrue(spin(timeout: 3) { view.bounds.size == originalViewport })
+        }
+        window.setContentSize(NSSize(width: 1200, height: 680))
+        if !shown { model.perform(.ToggleInspector) }
+        // Wait for the opening animation to settle before measuring the minimum.
+        _ = spin(timeout: 0.6) { false }
+        XCTAssertTrue(model.contentState.inspectorVisible)
+
+        // Resize to the minimum AppKit allows while both side panels are open.
+        for width in [max(1024, window.contentMinSize.width), window.contentMinSize.width] {
+            window.setContentSize(NSSize(width: width, height: 680))
+            XCTAssertTrue(spin(timeout: 2) {
+                let frame = view.convert(view.bounds, to: nil)
+                let splits = Self.descendants(of: window.contentView).compactMap { $0 as? NSSplitView }
+                guard !splits.isEmpty, frame.minX >= 240, window.frame.width - frame.maxX >= 260 else { return false }
+                return splits.allSatisfy { split in
+                    let bounds = split.convert(split.bounds, to: nil)
+                    return bounds.minX >= 0 && bounds.maxX <= window.frame.width
+                }
+            }, "Both sides of the split view must fit inside the window at \(width) pt")
+            XCTAssertGreaterThanOrEqual(view.bounds.width, 400, "Canvas width at \(width) pt")
+            // Reopen as soon as the canvas expands. At compact widths this
+            // also swaps the color menu for the segmented control and back.
+            let openSize = view.bounds.size
+            for _ in 0..<3 {
+                model.perform(.ToggleInspector)
+                XCTAssertTrue(spin(timeout: 2) { window.frame.width - view.convert(view.bounds, to: nil).maxX < 1 })
+                XCTAssertEqual(window.frame.width, width, accuracy: 1)
+                model.perform(.ToggleInspector)
+                XCTAssertTrue(spin(timeout: 2) {
+                    view.bounds.size == openSize && window.frame.width - view.convert(view.bounds, to: nil).maxX >= 260
+                })
+                XCTAssertEqual(window.frame.width, width, accuracy: 1)
+            }
+        }
+        XCTAssertEqual(view.bounds.width, 400, accuracy: 1, "Count each panel only once at the minimum")
+        // Opening the inspector in an already narrow window must also leave room.
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(spin(timeout: 3) { window.frame.width - view.convert(view.bounds, to: nil).maxX < 1 })
+        window.setContentSize(NSSize(width: 800, height: 680))
+        XCTAssertTrue(spin(timeout: 3) {
+            abs(window.frame.width - 800) < 1 && abs(view.convert(view.bounds, to: nil).maxX - 800) < 1
+        })
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(spin(timeout: 3) {
+            let frame = view.convert(view.bounds, to: nil)
+            return frame.minX >= 240 && frame.width >= 400 && window.frame.width - frame.maxX >= 260
+        }, "The window should accommodate all three columns when reopening the inspector")
+    }
+
     // MARK: - Helpers
 
     private func spin(timeout: TimeInterval = 20, until condition: () -> Bool) -> Bool {

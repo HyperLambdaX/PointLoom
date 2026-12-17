@@ -278,6 +278,18 @@ void Engine::Impl::setViewport(uint32_t widthPx, uint32_t heightPx, float backin
   viewport_.widthPx = widthPx;
   viewport_.heightPx = heightPx;
   viewport_.backingScale = scale;
+  // Reuse the original fit, including full extent or an explicit Fit Visible.
+  // Overlay restores hidden clouds with Keep View, so the fitted camera
+  // must track the viewport even while all clouds are hidden.
+  if (viewport_.valid() && !fittedBounds_.empty()) {
+    CameraState fitted = camera_;
+    camera::fitBounds(fitted, viewport_, fittedBounds_, camera_.pivotSource);
+    if (length(fitted.eyeWorld - camera_.eyeWorld) > 0.0) {
+      camera_.eyeWorld = fitted.eyeWorld;
+      interacting_ = true;
+      timers_.schedule(TimerKind::InteractionSettle, now() + kInteractionSettleSeconds);
+    }
+  }
   requestRedraw();
 }
 

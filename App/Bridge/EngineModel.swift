@@ -78,12 +78,11 @@ struct MenuState: Equatable {
     var overlay = false
 }
 
-/// What the toolbar shows (ViewToolbar).
+/// What the viewport toolbar and Display inspector show.
 struct ToolbarState: Equatable {
     var colorMode = ColorModeControl.State()
     var pointSize = 2
     var switchPolicy: UInt8 = 0
-    var inspectorVisible = false
     var overlay = false
 }
 
@@ -455,8 +454,7 @@ final class EngineModel {
         menu.overlay = overlay
         if menu != menuState { menuState = menu }
         let toolbar = ToolbarState(colorMode: ColorModeControl.State(s), pointSize: Int(s.pointSizePt.rounded()),
-                                   switchPolicy: s.switchPolicy.rawValue, inspectorVisible: s.inspectorVisible,
-                                   overlay: overlay)
+                                   switchPolicy: s.switchPolicy.rawValue, overlay: overlay)
         if toolbar != toolbarState { toolbarState = toolbar }
         var content = ContentState()
         content.hasWorkspace = s.workspaceKind != .None
