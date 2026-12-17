@@ -110,6 +110,39 @@ final class EngineEventRelay: @unchecked Sendable {
     weak var model: EngineModel?
 }
 
+/// The Settings window's values (SPEC 9.4, M7), as the core holds them
+/// (clamped); a Swift copy of `pointloom.ViewerSettings`.
+struct SettingsState: Equatable {
+    var memoryBudgetBytes: UInt64 = 0
+    var pointBudget: UInt64 = 3_000_000
+    var rotationStepDegrees = 5.0
+    var smartThreshold = 3.0
+    var pivotMarkerAlways = false
+    var autoPickOffscreen = true
+
+    init() {}
+
+    init(_ s: pointloom.ViewerSettings) {
+        memoryBudgetBytes = s.memoryBudgetBytes
+        pointBudget = s.pointBudget
+        rotationStepDegrees = s.rotationStepDegrees
+        smartThreshold = s.smartThreshold
+        pivotMarkerAlways = s.pivotMarkerAlways
+        autoPickOffscreen = s.autoPickOffscreen
+    }
+
+    var viewer: pointloom.ViewerSettings {
+        var s = pointloom.ViewerSettings()
+        s.memoryBudgetBytes = memoryBudgetBytes
+        s.pointBudget = pointBudget
+        s.rotationStepDegrees = rotationStepDegrees
+        s.smartThreshold = smartThreshold
+        s.pivotMarkerAlways = pivotMarkerAlways
+        s.autoPickOffscreen = autoPickOffscreen
+        return s
+    }
+}
+
 /// User choice for the viewport background; Auto follows the interface appearance.
 enum CanvasBackground: String, CaseIterable {
     case auto = "Auto"
@@ -146,6 +179,21 @@ final class EngineModel {
     /// Where the display choices are kept between launches (SPEC 9.4, M7);
     /// set by `restorePreferences(from:)`. Tests leave it nil.
     @ObservationIgnored private var preferences: UserDefaults?
+    /// The Settings window's values in effect, and this Mac's defaults.
+    private(set) var settings = SettingsState()
+    private(set) var defaultSettings = SettingsState()
+    /// Refresh the open folder when files change (Settings, on by default).
+    var folderWatching = true {
+        didSet {
+            preferences?.set(folderWatching, forKey: PreferenceKey.folderWatching)
+            watchTargetChanged()
+        }
+    }
+    /// The folder of the open workspace (`UiSnapshot::workspaceFolder`).
+    private(set) var workspaceFolder: String?
+    /// The folder the FolderWatcher should watch: nil when watching is off.
+    var watchTarget: String? { folderWatching ? workspaceFolder : nil }
+    @ObservationIgnored var onWatchTargetChange: ((String?) -> Void)?
 
     /// The engine, as seen from Swift (a reference-counted bridge object that
     /// forwards the Facade; ADR-019).
@@ -172,6 +220,8 @@ final class EngineModel {
         self.engine = engine
         engineAvailable = true
         hasMetal = engine.hasMetal()
+        settings = SettingsState(engine.settings())
+        defaultSettings = SettingsState(engine.defaultSettings())
 
         let relay = EngineEventRelay()
         relay.model = self
@@ -260,17 +310,98 @@ final class EngineModel {
         afterEngineCall()
     }
 
+    // MARK: - Settings window
+
+    /// Changes Settings window values; the core clamps them, and what it keeps is saved.
+    func updateSettings(_ change: (inout SettingsState) -> Void) {
+        var next = settings
+        change(&next)
+        applySettings(next)
+        if let preferences {
+            preferences.set(settings.memoryBudgetBytes == defaultSettings.memoryBudgetBytes ? 0 : settings.memoryBudgetBytes,
+                            forKey: PreferenceKey.memoryBudget)
+            preferences.set(settings.pointBudget, forKey: PreferenceKey.pointBudget)
+            preferences.set(settings.rotationStepDegrees, forKey: PreferenceKey.rotationStep)
+            preferences.set(settings.smartThreshold, forKey: PreferenceKey.smartThreshold)
+            preferences.set(settings.pivotMarkerAlways, forKey: PreferenceKey.pivotMarkerAlways)
+            preferences.set(settings.autoPickOffscreen, forKey: PreferenceKey.autoPickOffscreen)
+        }
+    }
+
+    /// Settings window ▸ Restore Defaults: its values, Camera on Switch and folder watching.
+    func restoreDefaultSettings() {
+        applySettings(defaultSettings)
+        for key in PreferenceKey.settings { preferences?.removeObject(forKey: key) }
+        setSwitchPolicy(.Smart)
+        folderWatching = true
+    }
+
+    /// Tells the core about a change in the watched folder (FolderWatcher).
+    func notifyFolderChanged() {
+        engine?.notifyFolderChanged()
+        afterEngineCall()
+    }
+
+    private func applySettings(_ next: SettingsState) {
+        engine?.setSettings(next.viewer)
+        if let engine { settings = SettingsState(engine.settings()) }
+        afterEngineCall()
+    }
+
+    private func watchTargetChanged() {
+        onWatchTargetChange?(watchTarget)
+    }
+
     // MARK: - Preferences
 
     enum PreferenceKey {
         static let canvasBackground = "PointLoomCanvasBackground"
         static let pointSize = "PointLoomPointSize"
         static let eyeDomeLighting = "PointLoomEyeDomeLighting"
+        static let switchPolicy = "PointLoomSwitchPolicy"
+        static let folderWatching = "PointLoomFolderWatching"
+        static let memoryBudget = "PointLoomMemoryBudget"  // bytes; 0 or absent: the default
+        static let pointBudget = "PointLoomPointBudget"
+        static let rotationStep = "PointLoomRotationStep"
+        static let smartThreshold = "PointLoomSmartThreshold"
+        static let pivotMarkerAlways = "PointLoomPivotMarkerAlways"
+        static let autoPickOffscreen = "PointLoomAutoPickOffscreen"
+        /// What Settings ▸ Restore Defaults clears.
+        static let settings = [memoryBudget, pointBudget, rotationStep, smartThreshold, pivotMarkerAlways,
+                               autoPickOffscreen, switchPolicy, folderWatching]
     }
 
-    /// Applies the saved display choices and keeps saving them from now on:
-    /// Canvas Background, Point Size (also changed with + / −) and Eye-Dome Lighting.
+    /// Applies the saved choices and keeps saving them from now on: Canvas
+    /// Background, Point Size (also changed with + / −), Eye-Dome Lighting,
+    /// Camera on Switch, folder watching and the Settings window's values.
     func restorePreferences(from defaults: UserDefaults) {
+        var restored = settings
+        if defaults.object(forKey: PreferenceKey.memoryBudget) != nil {
+            restored.memoryBudgetBytes = UInt64(max(0, defaults.integer(forKey: PreferenceKey.memoryBudget)))
+        }
+        if defaults.object(forKey: PreferenceKey.pointBudget) != nil {
+            restored.pointBudget = UInt64(max(0, defaults.integer(forKey: PreferenceKey.pointBudget)))
+        }
+        if defaults.object(forKey: PreferenceKey.rotationStep) != nil {
+            restored.rotationStepDegrees = defaults.double(forKey: PreferenceKey.rotationStep)
+        }
+        if defaults.object(forKey: PreferenceKey.smartThreshold) != nil {
+            restored.smartThreshold = defaults.double(forKey: PreferenceKey.smartThreshold)
+        }
+        if defaults.object(forKey: PreferenceKey.pivotMarkerAlways) != nil {
+            restored.pivotMarkerAlways = defaults.bool(forKey: PreferenceKey.pivotMarkerAlways)
+        }
+        if defaults.object(forKey: PreferenceKey.autoPickOffscreen) != nil {
+            restored.autoPickOffscreen = defaults.bool(forKey: PreferenceKey.autoPickOffscreen)
+        }
+        applySettings(restored)
+        if defaults.object(forKey: PreferenceKey.switchPolicy) != nil,
+           let policy = pointloom.SwitchPolicy(rawValue: UInt8(clamping: defaults.integer(forKey: PreferenceKey.switchPolicy))) {
+            engine?.setSwitchPolicy(policy)
+        }
+        if defaults.object(forKey: PreferenceKey.folderWatching) != nil {
+            folderWatching = defaults.bool(forKey: PreferenceKey.folderWatching)
+        }
         if let raw = defaults.string(forKey: PreferenceKey.canvasBackground),
            let background = CanvasBackground(rawValue: raw) {
             canvasBackground = background
@@ -287,12 +418,15 @@ final class EngineModel {
         guard let preferences else { return }
         // integer / bool also read launch arguments (strings such as "YES"),
         // so a value given on the command line is not written back.
-        let pointSize = PreferenceKey.pointSize, edl = PreferenceKey.eyeDomeLighting
+        let pointSize = PreferenceKey.pointSize, edl = PreferenceKey.eyeDomeLighting, policy = PreferenceKey.switchPolicy
         if preferences.object(forKey: pointSize) == nil || preferences.integer(forKey: pointSize) != toolbar.pointSize {
             preferences.set(toolbar.pointSize, forKey: pointSize)
         }
         if preferences.object(forKey: edl) == nil || preferences.bool(forKey: edl) != toolbar.eyeDomeLighting {
             preferences.set(toolbar.eyeDomeLighting, forKey: edl)
+        }
+        if preferences.object(forKey: policy) == nil || preferences.integer(forKey: policy) != Int(toolbar.switchPolicy) {
+            preferences.set(Int(toolbar.switchPolicy), forKey: policy)
         }
     }
 
@@ -533,6 +667,11 @@ final class EngineModel {
         }
         var content = ContentState()
         content.hasWorkspace = s.workspaceKind != .None
+        let folder = s.workspaceKind == .None ? nil : String(s.workspaceFolder)
+        if folder != workspaceFolder {
+            workspaceFolder = folder
+            watchTargetChanged()
+        }
         content.hasData = s.hasData
         content.scanning = s.scanning
         content.failedWithNothingShown = !s.hasData && s.hud.status == .Failed

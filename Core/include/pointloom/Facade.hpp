@@ -134,6 +134,18 @@ enum class CanvasTheme : uint8_t { Dark, Light };
 /// classification is defined as ASPRS classes, categorical for PCD (SPEC 8.6).
 enum class LabelPalette : uint8_t { Categorical, Asprs, Automatic };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
+
+/// The Settings window (SPEC 9.4, M7). The App keeps the values between
+/// launches and hands them over at launch and on every change; the core
+/// clamps each to its range (`settings()` returns what is in effect).
+struct ViewerSettings {
+  uint64_t memoryBudgetBytes = 0;    // 0: the default, min(2 GiB, 12% of RAM) (SPEC 8.4)
+  uint64_t pointBudget = 3'000'000;  // points per frame while the camera moves (SPEC 8.6)
+  double rotationStepDegrees = 5.0;  // one press of ← / → (SPEC 8.5)
+  double smartThreshold = 3.0;       // Smart frames the new cloud above this separation (SPEC 8.7)
+  bool pivotMarkerAlways = false;    // keep the pivot marker on screen instead of fading it (SPEC 8.7)
+  bool autoPickOffscreen = true;     // pick at the screen centre when the pivot is off screen (SPEC 8.7)
+};
 enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
 enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
 enum class WorkspaceKind : uint8_t { None, Folder, SingleFile };
@@ -467,6 +479,8 @@ struct UiSnapshot {
   uint64_t workspaceEpoch = 0;
   WorkspaceKind workspaceKind = WorkspaceKind::None;
   std::string workspaceName;  // folder or file name, for the window title
+  /// The folder to watch for changes: the open folder, or the folder of the open file.
+  std::string workspaceFolder;
   uint32_t totalFiles = 0;    // files in the workspace
   uint32_t matchingFiles = 0; // files matching the search (the navigation list)
   bool scanning = false;      // listing or header reads still running
@@ -538,6 +552,16 @@ class Engine {
   void setCanvasTheme(CanvasTheme theme) noexcept;
   /// Eye-Dome Lighting post pass on or off (SPEC 8.6, M7). Off by default.
   void setEyeDomeLighting(bool enabled) noexcept;
+  /// Settings window values (M7). Lowering the memory budget drops cached clouds.
+  void setSettings(const ViewerSettings& settings) noexcept;
+  /// The values in effect (the memory budget resolved to bytes).
+  ViewerSettings settings() const noexcept;
+  /// The defaults on this Mac, for Restore Defaults.
+  ViewerSettings defaultSettings() const noexcept;
+  /// The App's folder watcher saw a change in `UiSnapshot::workspaceFolder`
+  /// (SPEC 8.3, M7). After 0.3 s without another change the core refreshes
+  /// by the ⌘R rules; calls in between postpone it.
+  void notifyFolderChanged() noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;

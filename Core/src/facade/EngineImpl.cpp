@@ -34,6 +34,7 @@ Engine::Impl::Impl(const EngineConfig& config) {
     ownedAllocator_ = std::make_unique<HeapAllocator>();
     allocator_ = ownedAllocator_.get();
   }
+  physicalMemoryBytes_ = config.physicalMemoryBytes;
   ledger_.setBudget(defaultMemoryBudget(config.physicalMemoryBytes));
   pointBudget_ = render::kDefaultPointBudget;
   if (config.decodeExecutor != nullptr) {
@@ -366,9 +367,65 @@ void Engine::Impl::onTimer(TimerKind kind) {
       }
       requestRedraw();
       break;
+    case TimerKind::FolderRefresh:
+      if (workspace_.kind() != WorkspaceKind::None) reloadFolder();
+      break;
     case TimerKind::Count:
       break;
   }
+}
+
+// ---- Settings and the folder watcher (M7) ---------------------------------------------
+
+ViewerSettings Engine::Impl::defaultSettings() const {
+  ViewerSettings d;
+  d.memoryBudgetBytes = defaultMemoryBudget(physicalMemoryBytes_);
+  d.pointBudget = render::kDefaultPointBudget;
+  d.rotationStepDegrees = 5.0;
+  d.smartThreshold = camera::kDefaultSmartThreshold;
+  return d;
+}
+
+ViewerSettings Engine::Impl::settings() const {
+  ViewerSettings s;
+  s.memoryBudgetBytes = ledger_.budget();
+  s.pointBudget = pointBudget_;
+  s.rotationStepDegrees = arrowStepRadians_ * 180.0 / kPi;
+  s.smartThreshold = smartThreshold_;
+  s.pivotMarkerAlways = pivotMarkerAlways_;
+  s.autoPickOffscreen = autoPickOffscreen_;
+  return s;
+}
+
+void Engine::Impl::setSettings(const ViewerSettings& in) {
+  const ViewerSettings d = defaultSettings();
+  auto finite = [](double v, double fallback) { return std::isfinite(v) ? v : fallback; };
+  // At least 256 MiB, at most 75% of the memory of this Mac.
+  const uint64_t maxBudget = std::max<uint64_t>(kMinMemoryBudget, physicalMemoryBytes_ / 4 * 3);
+  const uint64_t budget = in.memoryBudgetBytes == 0 ? d.memoryBudgetBytes
+                                                    : std::clamp(in.memoryBudgetBytes, kMinMemoryBudget, maxBudget);
+  pointBudget_ = std::clamp<uint64_t>(in.pointBudget, 100'000, 50'000'000);
+  arrowStepRadians_ = degToRad(std::clamp(finite(in.rotationStepDegrees, 5.0), 1.0, 45.0));
+  smartThreshold_ = std::clamp(finite(in.smartThreshold, d.smartThreshold), 0.5, 20.0);
+  pivotMarkerAlways_ = in.pivotMarkerAlways;
+  autoPickOffscreen_ = in.autoPickOffscreen;
+  const uint64_t previous = ledger_.budget();
+  ledger_.setBudget(budget);
+  if (budget < previous) {
+    // Less room: what was prefetched goes first, then whatever is not on screen (SPEC 8.4).
+    if (LoadJob* job = prefetchJob()) cancelJob(*job);
+    sweepJobs();
+    dropCache(/*prefetchedOnly=*/true);
+    if (ledger_.committedBytes() > budget) dropCache(false);
+  }
+  schedulePrefetch();
+  markUiChanged();
+  requestRedraw();
+}
+
+void Engine::Impl::notifyFolderChanged() {
+  if (workspace_.kind() == WorkspaceKind::None) return;
+  timers_.schedule(TimerKind::FolderRefresh, now() + kFolderRefreshSettleSeconds);
 }
 
 void Engine::Impl::handleEvent(GenerationFinished& event) {

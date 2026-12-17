@@ -19,6 +19,7 @@ enum class TimerKind : uint8_t {
   PickTimeout,        // a pick got no answer from the GPU
   PivotMarkerFade,    // the pivot marker starts / finishes fading out
   LoadProgress,       // a load has taken 300 ms: show (and then refresh) its progress
+  FolderRefresh,      // the watched folder has been quiet for 0.3 s: refresh it
   Count,
 };
 

@@ -1,0 +1,153 @@
+// The Settings window (SPEC 9.4, M7) and the folder watcher's refresh
+// (SPEC 8.3, M7): values are clamped, take effect at once, and a change in
+// the watched folder refreshes it by the ⌘R rules after a quiet moment.
+
+#include <catch_amalgamated.hpp>
+
+#include <cmath>
+#include <filesystem>
+
+#include "facade/EngineImpl.hpp"
+#include "support/ViewFixture.hpp"
+
+using namespace pointloom;
+using namespace pointloom::test;
+using Catch::Approx;
+
+namespace {
+
+const Vec3d kHere{500000.0, 3500000.0, 40.0};
+
+struct Shown : ViewFixture {
+  Shown() {
+    writeTestCloud(file("a.pcd"), gridCloud(kHere, 21, 11, 1.0));
+    openFolder();
+    settleTimers();  // the first frame's pivot marker
+  }
+};
+
+}  // namespace
+
+TEST_CASE("settings: defaults on this Mac, clamped values, the memory budget resolved", "[settings][engine]") {
+  Shown f;
+  const ViewerSettings d = f.engine->defaultSettings();
+  CHECK(d.memoryBudgetBytes == std::min<uint64_t>(2ull << 30, (16ull << 30) / 100 * 12));
+  CHECK(d.pointBudget == 3'000'000);
+  CHECK(d.rotationStepDegrees == 5.0);
+  CHECK(d.smartThreshold == 3.0);
+  CHECK_FALSE(d.pivotMarkerAlways);
+  CHECK(d.autoPickOffscreen);
+  const ViewerSettings now = f.engine->settings();
+  CHECK(now.memoryBudgetBytes == d.memoryBudgetBytes);
+  CHECK(now.rotationStepDegrees == Approx(5.0));
+
+  ViewerSettings wild;
+  wild.memoryBudgetBytes = 1;           // below 256 MiB
+  wild.pointBudget = 10;                // below 100,000
+  wild.rotationStepDegrees = 400.0;     // above 45
+  wild.smartThreshold = std::nan("");   // not a number: the default
+  f.engine->setSettings(wild);
+  ViewerSettings s = f.engine->settings();
+  CHECK(s.memoryBudgetBytes == 256ull << 20);
+  CHECK(s.pointBudget == 100'000);
+  CHECK(s.rotationStepDegrees == Approx(45.0));
+  CHECK(s.smartThreshold == 3.0);
+  CHECK(f.snap().perf.memoryBudgetBytes == 256ull << 20);  // the performance panel
+
+  wild.memoryBudgetBytes = 1ull << 50;  // above 75% of the 16 GiB of the fixture
+  f.engine->setSettings(wild);
+  CHECK(f.engine->settings().memoryBudgetBytes == (16ull << 30) / 4 * 3);
+  wild.memoryBudgetBytes = 0;  // back to the default
+  f.engine->setSettings(wild);
+  CHECK(f.engine->settings().memoryBudgetBytes == d.memoryBudgetBytes);
+}
+
+TEST_CASE("settings: the rotation step is one press of the arrow keys", "[settings][engine]") {
+  Shown f;
+  ViewerSettings s = f.engine->settings();
+  s.rotationStepDegrees = 15.0;
+  f.engine->setSettings(s);
+  const double before = f.cam().yaw;
+  REQUIRE(f.key(Key::Left));
+  REQUIRE(f.key(Key::Left, false));
+  const double turned = std::remainder(f.cam().yaw - before, 2.0 * kPi);
+  CHECK(std::abs(turned) == Approx(degToRad(15.0)));
+}
+
+TEST_CASE("settings: the pivot marker can stay on screen", "[settings][engine]") {
+  Shown f;
+  // Overlay lines: the axis gizmo, plus the marker while it shows.
+  auto markerDrawn = [&] { return buildRenderSnapshot(*f.engine).overlay.size(); };
+  const size_t faded = markerDrawn();  // settled: only the axis gizmo
+  ViewerSettings s = f.engine->settings();
+  s.pivotMarkerAlways = true;
+  f.engine->setSettings(s);
+  f.settleTimers();
+  const size_t always = markerDrawn();
+  CHECK(always > faded);
+  s.pivotMarkerAlways = false;
+  f.engine->setSettings(s);
+  f.settleTimers();
+  CHECK(markerDrawn() == faded);
+}
+
+TEST_CASE("settings: the point budget limits frames while the camera moves", "[settings][engine]") {
+  ViewFixture f;
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 400, 300, 0.1));  // 120,000 points
+  f.openFolder();
+  f.settleTimers();
+  ViewerSettings s = f.engine->settings();
+  s.pointBudget = 100'000;
+  f.engine->setSettings(s);
+  REQUIRE(f.key(Key::Left));  // a held arrow keeps the camera changing
+  CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).pointCount == 100'000);
+  REQUIRE(f.key(Key::Left, false));
+  f.settleTimers();
+  CHECK(buildRenderSnapshot(*f.engine).clouds.at(0).pointCount == 120'000);  // settled: every point
+}
+
+TEST_CASE("settings: a smaller memory budget drops cached clouds", "[settings][engine][memory]") {
+  ViewFixture f;
+  for (const char* name : {"a.pcd", "b.pcd", "c.pcd"}) writeTestCloud(f.file(name), gridCloud(kHere, 200, 100, 0.1));
+  f.openFolder();
+  f.pump();  // prefetched neighbours
+  REQUIRE(f.impl().cache().size() > 0);
+  ViewerSettings s = f.engine->settings();
+  s.memoryBudgetBytes = 256ull << 20;  // the minimum; still room for these clouds
+  f.engine->setSettings(s);
+  CHECK(f.impl().cache().size() == 0);  // a smaller budget starts from a clean cache
+  CHECK(f.snap().hasData);             // the cloud on screen stays
+}
+
+TEST_CASE("folder watcher: a change refreshes the folder after 0.3 s of quiet", "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.engine->fileRows().size() == 1);
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.2);
+  f.engine->notifyFolderChanged();  // another change postpones the refresh
+  f.clock.advance(0.2);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 1);  // only 0.2 s since the last change
+  f.clock.advance(0.11);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 2);  // refreshed by the ⌘R rules
+  CHECK(f.snap().hud.displayedName == "a.pcd");  // the selection and view stay
+}
+
+TEST_CASE("folder watcher: no workspace, or a new one, drops a pending refresh", "[settings][workspace][watch]") {
+  ViewFixture f;
+  f.engine->notifyFolderChanged();  // nothing open: ignored
+  CHECK(f.engine->nextDeadline() < 0.0);
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.openFolder();
+  f.settleTimers();
+  f.engine->notifyFolderChanged();
+  CHECK(f.engine->nextDeadline() == Approx(0.3));
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);  // a new workspace
+  f.pump();
+  f.settleTimers();
+  CHECK(f.engine->nextDeadline() < 0.0);
+}
