@@ -156,6 +156,7 @@ for fmt in ${formats}; do
         if (v["miss"] > 0) left = left ", " v["miss"] " misses"
         if (v["not_on_screen"] > 0) left = left ", " v["not_on_screen"] " not on screen"
         if (v["no_sample"] > 0) left = left ", " v["no_sample"] " without a sample"
+        if (v["missed_deadline"] > 0) left = left ", " v["missed_deadline"] " missed deadlines"
         short = (v["valid"] < v["wanted"]) ? " (" v["wanted"] - v["valid"] " short)" : ""
         printf "| %s | %s ms | %s%s / %s | %s / %s / %s | %s | %s | %s / %s |\n", toupper(fmt), v["interval_ms"],
           v["valid"], short, left, v["p50"], v["p95"], v["max"], v["over_50"], v["over_50_in_flight"],
