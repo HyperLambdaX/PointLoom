@@ -890,6 +890,8 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - **内存**：启动时把物理内存大小传给核心；监听内存压力并转发给核心。
 - **文件夹监听（M7）**：`FolderWatcher` 用 FSEvents（文件级事件，0.2 s 合并延迟，主队列回调）监听 `UiSnapshot::workspaceFolder`，规则见 8.3 "自动刷新"；关闭监听或工作区变化时停止旧的流。
 - **设置窗口（M7，⌘,）**：SwiftUI `Settings` 场景，分 Folder（自动刷新）、Camera（Camera on switch、Smart 阈值、旋转步长、Pivot marker、屏幕外自动拾取）、Performance（内存预算、移动时每帧点数）三组和 Restore Defaults。每次改动立即交给核心（`setSettings`，核心钳制后的值显示回来），保存在 `UserDefaults`；Restore Defaults 恢复这些值、Camera on Switch 和自动刷新。托管 App 测试时不读不写。
+- **App 图标（M7）**：`App/Assets.xcassets/AppIcon.appiconset`，由 `scripts/make_app_icon.swift` 用 CoreGraphics 画出（深色圆角方形上一片弯曲的点阵，按高度着色，两根线在点之间穿过，取"织点"之意），10 个尺寸都由脚本生成并提交；改图标时改脚本再运行，不要手改 PNG。
+- **辅助功能（M7）**：视口是一个 VoiceOver 元素（角色 image，描述 "3D view"，标签写出显示的文件，帮助写出鼠标和按键操作）；HUD 信息面板、色标（色条读作 "Height legend, 0.0 m to 18.3 m"）、Inspector 的每一行各合成一个元素；toast 同时用 VoiceOver 播报；按键提示读成完整的句子；侧边栏行的文字合成一个元素，粗间距、加载中、读取失败的图标都有标签，多云模式的复选框以文件名为标签；侧边栏和 Inspector 开关按状态读作 Show / Hide；工具栏分段控件按 radio group 读出（PR #5）。只在全键盘控制打开时分段控件才能用 Tab 获得焦点（和系统控件一样）。
 - **菜单**：所有命令都放进菜单栏（File / View / Navigate），菜单命令调用 `Engine::perform`。按 ADR-017，只有带 ⌘ 的字母快捷键注册为菜单快捷键，其余按键不在菜单上注册。
 
 ### 9.3 输入采集与视口
@@ -1042,6 +1044,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
     - Canvas Background、点大小、EDL 开关保存到下次启动；EDL 默认关，文件夹监听默认开；全白 / 单色 RGB 的 LAS 保持现状（8.6）。
     - **第 1 阶段完成**（2026-12-17，分支 `m7-1-rendering`）：EDL（8.6）、Label 调色板 Automatic（8.6）、显示偏好保存（9.4）。核心、Metal、App 测试，警告视为错误、只构建核心、ASan 和纯度检查都通过；实测：交互时 300 万点开 EDL 离屏 7.5 ms（2880 × 1800）/ 9.2 ms（5K），App 里 1000 万点按住 → 开关 EDL 都是约 58 fps（同一时间 1000 点也是 58.6 fps，是当时系统的上限，见 `docs/perf.md` "M7 第 1 阶段"）。
     - **第 2 阶段完成**（2026-12-17，分支 `m7-2-watch-settings`）：文件夹监听自动刷新（8.3、9.2）、设置窗口（9.2，7 项设置加自动刷新，保存到下次启动）。核心、App 测试（含真实 FSEvents：往打开的文件夹写一个 PCD，约 2 s 内出现在列表里，选中项不变）和警告视为错误、只构建核心、ASan、纯度检查都通过。
+    - **第 3 阶段完成**（2026-12-17，分支 `m7-3-icon-accessibility`）：App 图标和辅助功能标签（9.2）。App 测试（视口的 VoiceOver 元素和标签、色标标签）通过；VoiceOver 的完整走查需要维护者手动做（`docs/manual-checklist.html`）。
 
 ### 待办（不属于某个里程碑的未完成项）
 
@@ -1143,3 +1146,4 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-12-17 | PR #5 审阅后的修正：工具栏的分段控件只在打开"全键盘控制"时接受焦点（和系统 `NSSegmentedControl` 一样），否则点击后焦点留在控件上，← / → 改的是选中项而不是旋转视图（8.5）；删掉 `MetalRenderer.hpp` 里重复的浅色背景值（只在 `ColorTables` 定义） | 审阅发现：控件的 `acceptsFirstResponder` 恒为 true，按 AppKit 规则点击就会成为第一响应者，而 KeyboardRouter 在它有焦点时把 ← / → 交给它 | 8.5、8.6；M7 前 | 核心、Metal 和 App 测试通过；点击后按 ← 的实机检查列入手动清单（测试窗口不能成为 key window，合成的点击不送达） | 否 |
 | 2026-12-17 | M7 第 1 阶段：8.6 EDL 后处理（半径 1 pt 的 8 个邻居，log2 深度差，`exp(−300 × 平均差)`，背景邻居算 0.004，视口外不算，叠加层在 EDL 之后画；同一颜色目标上的第二个 pass，深度附件要能被着色器读取）；8.6 Label 调色板默认 Automatic（LAS 用 ASPRS、PCD 用分类调色板，按点云选择，View ▸ Color ▸ Label Colors 可强制统一），渲染快照的调色板从整帧移到每个点云，色标用活动点云的调色板；7.2 Facade 加 `setEyeDomeLighting`，`LabelPalette` 加 `Automatic`；9.4 Inspector Display 分组加 EDL 开关，View 菜单加 Eye-Dome Lighting；点大小、EDL、Canvas Background 保存到下次启动；7.4 EDL 在 gamma 空间相乘，不需要 ADR；`render_bench` 加 `--cloud` / `--edl` / `--light` / `--save` | SPEC 第 11 节 M7，维护者 2026-12-17 确认的计划；单色点云看起来是平的 | 7.2、7.3、7.4、8.6、9.4、第 11 节；M7 | 核心（新增 EDL 开关、LAS / PCD 调色板和多云混合的测试）、Metal（EDL 压暗、视口边缘、叠加层不被压暗、空帧不变、同一帧里不同调色板）、App（偏好保存和恢复）测试全部通过，还原旧行为时新测试失败；警告视为错误、只构建核心、ASan、纯度检查通过 | 否 |
 | 2026-12-17 | M7 第 2 阶段：8.3 自动刷新（FSEvents 监听当前文件夹，只算点云、文件夹和重新扫描通知，核心 0.3 s 去抖后按 ⌘R 的规则刷新，不提示、不抢焦点、不动相机，打开新工作区时丢掉；默认开）；9.2 设置窗口（⌘,）：内存预算（256 MiB–75% 物理内存，调小时丢缓存）、移动时每帧点数、旋转步长（1–45°）、Smart 阈值（0.5–20）、Camera on Switch、Pivot marker（Show Briefly / Always Show）、屏幕外自动拾取开关、自动刷新开关，Restore Defaults；全部保存到下次启动；7.2 Facade 加 `ViewerSettings`、`setSettings` / `settings` / `defaultSettings`、`notifyFolderChanged`，`UiSnapshot` 加 `workspaceFolder` | SPEC 第 11 节 M7 和 8.5 / 8.7 / 8.4 里写着"可以在设置里修改"的几项；维护者 2026-12-17 确认的计划 | 7.2、8.3、8.4、8.5、8.6、8.7、9.2、9.4、第 11 节；M7 | 核心（钳制和默认值、旋转步长、一直显示的转动中心标记、点预算、调小内存预算丢缓存、关掉自动拾取、0.3 s 去抖和取消）、App（设置保存 / 恢复 / Restore Defaults、FSEvents 过滤规则、真实 FSEvents 刷新和关闭监听）测试全部通过，还原旧行为时新测试失败；警告视为错误、只构建核心、ASan、纯度检查通过 | 否 |
+| 2026-12-17 | M7 第 3 阶段：9.2 App 图标（`scripts/make_app_icon.swift` 生成 `AppIcon.appiconset`，`project.yml` 设 `ASSETCATALOG_COMPILER_APPICON_NAME`）；9.2 辅助功能：视口作为一个命名的 VoiceOver 元素，HUD、色标、Inspector 行合成元素，toast 播报，按键提示、侧边栏状态图标和面板开关有标签 | SPEC 第 11 节 M7；维护者 2026-12-17 确认的计划 | 9.2、第 11 节；M7 | App 测试全部通过（新增视口元素和色标标签的测试）；VoiceOver 走查列入手动清单 | 否 |

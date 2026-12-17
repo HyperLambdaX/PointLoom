@@ -48,6 +48,7 @@ struct HudView: View {
                         if hintsVisible && snapshot.workspaceKind != .None {
                             ViewThatFits(in: .horizontal) {
                                 Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · O Overlay · H Hide HUD")
+                                    .accessibilityLabel(Formatting.keyHintsAccessibilityLabel)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 8)
@@ -115,6 +116,7 @@ struct HudInfoPanel: View {
             .padding(.vertical, 6)
             .floatingGlass()
             .frame(maxWidth: 520, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -147,6 +149,8 @@ struct HudToast: View {
         guard let text = Formatting.toast(hud.toast.kind, hud: hud) else { return }
         self.serial = serial
         withAnimation(.easeOut(duration: 0.15)) { self.text = text }
+        // VoiceOver says it too: the notice fades out on its own.
+        AccessibilityNotification.Announcement(text).post()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
             if self.serial == serial { withAnimation(.easeIn(duration: 0.3)) { self.text = nil } }
@@ -241,6 +245,26 @@ struct HudTopRow: Layout {
 }
 
 enum Formatting {
+    /// The key hints, spelled out for VoiceOver.
+    static let keyHintsAccessibilityLabel = "Keys: up and down arrows switch files, left and right arrows rotate, "
+        + "F fits the view, R resets it, P picks a pivot, 1 to 5 choose the color, O toggles overlay, H hides the HUD"
+
+    /// The colour bar for VoiceOver: "Height legend, 0.0 m to 18.3 m".
+    static func legendAccessibilityLabel(_ legend: LegendView.Data) -> String {
+        let name = legend.mode == .Height ? "Height" : "Intensity"
+        let low = legendValue(legend.low, mode: legend.mode, heightUnit: legend.heightUnit)
+        let high = legendValue(legend.high, mode: legend.mode, heightUnit: legend.heightUnit)
+        return "\(name) legend, \(low) to \(high)"
+    }
+
+    /// The viewport for VoiceOver: what it shows.
+    static func viewportAccessibilityLabel(_ snapshot: pointloom.UiSnapshot) -> String {
+        let hud = snapshot.hud
+        guard snapshot.hasData else { return "Point cloud view, empty" }
+        if snapshot.mode == .Overlay { return "Point cloud view, overlay, active cloud \(String(hud.displayedName))" }
+        return hud.displayed != 0 ? "Point cloud view, \(String(hud.displayedName))" : "Point cloud view"
+    }
+
     /// Lines under the file name: counts and size, then the status.
     static func hudLines(_ s: pointloom.UiSnapshot, compact: Bool = false) -> [String] {
         let hud = s.hud
@@ -613,6 +637,7 @@ struct LegendView: View {
     var body: some View {
         if legend.available && (legend.mode == .Height || legend.mode == .Intensity) {
             panel { colorBar }
+                .accessibilityLabel(Formatting.legendAccessibilityLabel(legend))
         } else if legend.mode == .Label && (!legend.classes.isEmpty || legend.untrackedLabelPoints > 0) {
             panel {
                 ViewThatFits(in: .horizontal) {

@@ -278,4 +278,16 @@ final class LasUiTests: XCTestCase {
         p.y = -0.0000001
         XCTAssertEqual(Formatting.coordinates(p, horizontal: degrees), "0.0000000°, -0.0000001°, -0.001 m")
     }
+
+    /// M7: the colour bar reads as one sentence with its units.
+    func testTheLegendHasAnAccessibilityLabelWithUnits() {
+        var legend = LegendView.Data()
+        legend.mode = .Height
+        legend.available = true
+        legend.low = -5.3e-8
+        legend.high = 18.288
+        legend.heightUnit = "m"
+        XCTAssertEqual(Formatting.legendAccessibilityLabel(legend), "Height legend, 0.0 m to 18.3 m")
+        XCTAssertTrue(Formatting.keyHintsAccessibilityLabel.contains("left and right arrows rotate"))
+    }
 }

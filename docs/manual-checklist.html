@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（M7 第 2 阶段，分支 <code>m7-2-watch-settings</code>）</p>
+<p class="meta">最后更新：2026-12-17（M7 第 3 阶段，分支 <code>m7-3-icon-accessibility</code>）</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -224,6 +224,30 @@
       <li>Points per frame while moving 调小（比如 0.5 million）：按住 ← 时性能面板的每帧点数随之变小。</li>
       <li>Camera on switch 和 Inspector 里的 Camera on Switch 同步。</li>
       <li>退出再打开：全部保留；Restore Defaults 后恢复默认（Camera on switch 回到 Smart，自动刷新打开）。</li>
+    </ol>
+  </div>
+</div>
+
+<h3>第 3 阶段：App 图标 + 辅助功能</h3>
+
+<div class="item" data-id="m7-3-icon">
+  <input type="checkbox"><span class="title">App 图标</span><span class="tag todo">待测</span>
+  <div class="body">Dock、Finder、⌘Tab 和 About 窗口里显示新图标（深色圆角方形上一片彩色点阵，两根白线穿过）。小尺寸（Finder 列表）仍能认出来。如果想换配色或图案，改 <code>scripts/make_app_icon.swift</code> 后重新运行即可，告诉我想要的方向。</div>
+</div>
+
+<div class="item" data-id="m7-3-voiceover">
+  <input type="checkbox"><span class="title">VoiceOver 走查</span><span class="tag todo">待测</span>
+  <div class="body">
+    ⌘F5 打开 VoiceOver，用 VO + 方向键走一遍：
+    <ol>
+      <li>侧边栏和 Inspector 的开关读作 "Show Sidebar" / "Hide Sidebar"、"Show Inspector" / "Hide Inspector"。</li>
+      <li>工具栏的 Single / Overlay 和着色模式读作单选组，能用 VO + 空格选择。</li>
+      <li>视口读作 "Point cloud view, &lt;文件名&gt;, 3D view"，帮助里有操作说明。</li>
+      <li>HUD 信息面板作为一个整体读出（文件、序号、点数、尺寸、状态）；色标读作 "Height legend, … to …"；按键提示读成完整句子。</li>
+      <li>切换文件或拾取时，toast（比如 "Kept view"、拾取坐标）被播报。</li>
+      <li>侧边栏每一行读出文件名和第二行信息；正在加载读 "Loading"，失败的行读出原因，粗间距标记读出 "Coarse coordinates…"；多云模式的复选框读出文件名和勾选状态。</li>
+      <li>Inspector 每一行读成 "名称, 值"。</li>
+      <li>设置窗口（⌘,）的每个控件都有标签。</li>
     </ol>
   </div>
 </div>

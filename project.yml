@@ -132,6 +132,7 @@ targets:
       base:
         PRODUCT_NAME: PointLoom
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperlambdax.pointloom
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Generated/Info.plist

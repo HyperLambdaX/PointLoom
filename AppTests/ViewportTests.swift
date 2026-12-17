@@ -37,6 +37,28 @@ final class ViewportTests: XCTestCase {
         let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
         XCTAssertEqual(layer.colorspace?.name, CGColorSpace.sRGB)
         XCTAssertTrue(view.pickingPivot, "P mode reaches the view (crosshair cursor)")
+        // Eye-Dome Lighting reads the depth after the points (SPEC 8.6).
+        XCTAssertEqual(view.depthStencilStorageMode, .private)
+        XCTAssertTrue(view.depthStencilAttachmentTextureUsage.contains(.shaderRead))
+    }
+
+    /// M7: VoiceOver sees the 3D view as one element named after what it shows.
+    func testTheViewportIsOneNamedAccessibilityElement() throws {
+        let folder = try makeFolder()
+        try Self.pcd(count: 20, intensity: true).write(to: folder.appendingPathComponent("a.pcd"))
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = show(ViewportView(model: model))
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
+        XCTAssertTrue(view.isAccessibilityElement())
+        XCTAssertEqual(view.accessibilityRole(), .image)
+        XCTAssertEqual(view.accessibilityRoleDescription(), "3D view")
+        XCTAssertEqual(view.accessibilityLabel(), "Point cloud view, empty")
+        XCTAssertFalse(view.accessibilityHelp()?.isEmpty ?? true)
+        XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
+        XCTAssertTrue(spin { model.snapshot.hasData && model.snapshot.hud.status == .Idle })
+        XCTAssertEqual(view.accessibilityLabel(), "Point cloud view, a.pcd")
     }
 
     /// SPEC 9.3: MetalKit never draws on its own; every frame comes from the

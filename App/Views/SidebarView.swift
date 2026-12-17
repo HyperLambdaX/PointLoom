@@ -158,19 +158,23 @@ struct FileRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 4)
             if row.precisionWarning {
                 Image(systemName: "ruler")
                     .foregroundStyle(.orange)
                     .help("The source coordinates are coarse (spacing greater than 1 cm).")
+                    .accessibilityLabel("Coarse coordinates, spacing greater than 1 cm")
             }
             switch row.state {
             case .Loading:
                 ProgressView().controlSize(.small)
+                    .accessibilityLabel("Loading")
             case .Failed:
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .help(Formatting.fileError(row.error, detail: row.errorDetail, format: row.format))
+                    .accessibilityLabel("Failed: " + Formatting.fileError(row.error, detail: row.errorDetail, format: row.format))
             default:
                 EmptyView()
             }
