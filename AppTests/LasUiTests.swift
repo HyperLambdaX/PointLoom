@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
 /// App-side M6 checks: LAS and LAZ rows, failure reasons that name the format,

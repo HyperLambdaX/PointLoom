@@ -1,8 +1,8 @@
 import AppKit
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
-@testable import Pointloom
+@testable import PointLoom
 
 /// SPEC 10: the navigation stress test in the real App (a shorter run of
 /// Debug ▸ Run Navigation Stress Test): switches, cancels and picks through

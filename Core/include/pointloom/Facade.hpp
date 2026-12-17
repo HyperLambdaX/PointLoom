@@ -11,7 +11,7 @@
 //    No std::optional / std::pair / std::array / std::function / C arrays.
 //  - Point data never crosses this boundary; the App only sees snapshots.
 //  - Swift interop annotations do NOT belong here; they live in
-//    PointloomMacBridge (see docs/adr/ADR-019).
+//    PointLoomMacBridge (see docs/adr/ADR-019).
 
 #include <cstdint>
 #include <memory>
@@ -128,6 +128,7 @@ struct PointerEvent {
 
 enum class DisplayMode : uint8_t { Single, Overlay };
 enum class ColorMode : uint8_t { Height, Intensity, Rgb, Label, ByCloud };
+enum class CanvasTheme : uint8_t { Dark, Light };
 /// Colours for ColorMode::Label: a fixed categorical palette, or the ASPRS classes.
 enum class LabelPalette : uint8_t { Categorical, Asprs };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
@@ -528,6 +529,8 @@ class Engine {
   /// Camera policy for file switches in single mode (SPEC 8.7, ADR-008).
   void setSwitchPolicy(SwitchPolicy policy) noexcept;
   void setLabelPalette(LabelPalette palette) noexcept;
+  /// Resolved viewport theme (dark or light canvas); updates ramps, palettes and overlays.
+  void setCanvasTheme(CanvasTheme theme) noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;

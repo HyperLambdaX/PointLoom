@@ -320,7 +320,7 @@ TEST_CASE("LAS in the HUD, legend and Inspector: units, coordinate system, heade
   CHECK(in.las.pointFormat == 7);
   CHECK(in.las.recordLength == 36);
   CHECK(in.las.extraBytes == 0);
-  CHECK(in.las.systemIdentifier == "Pointloom tests");
+  CHECK(in.las.systemIdentifier == "PointLoom tests");
   CHECK(in.las.generatingSoftware == "LasTestWriter");
   CHECK(in.las.creationYear == 2026);
   CHECK(in.las.scale.x == 0.01);

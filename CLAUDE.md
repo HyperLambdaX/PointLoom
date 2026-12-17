@@ -1,6 +1,6 @@
-# Pointloom
+# PointLoom
 
-高性能点云查看器（macOS）：纯 C++ 核心（PointloomCore）+ Metal 后端（PointloomMetal，metal-cpp）+ 桥接层（PointloomMacBridge）+ SwiftUI App。完整的需求和架构在 `SPEC.md`，开始任何工作之前先读它；架构决策记录在 `docs/adr/`。
+高性能点云查看器（macOS）：纯 C++ 核心（PointLoomCore）+ Metal 后端（PointLoomMetal，metal-cpp）+ 桥接层（PointLoomMacBridge）+ SwiftUI App。完整的需求和架构在 `SPEC.md`，开始任何工作之前先读它；架构决策记录在 `docs/adr/`。
 
 ## 环境要求
 
@@ -49,15 +49,15 @@ uv run Core/tests/fixtures/gen/laspy/gen_laspy_fixtures.py Core/tests/fixtures/l
 
 # App（修改 project.yml 或增删文件后都要重新生成工程）
 xcodegen generate
-xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Debug build
-xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'platform=macOS'
+xcodebuild -project PointLoom.xcodeproj -scheme PointLoom -configuration Debug build
+xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'platform=macOS'
 ```
 
 - CI 额外加了 `-DPOINTLOOM_WERROR=ON`（警告视为错误），本地提交前建议也这样构建一次。
-- Debug 版 App 支持启动参数 `-PointloomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
-- Debug 菜单里的 Run Navigation Stress Test、Measure File Switching、Measure Overlay、Measure Rotation Frame Rate 也可以用启动参数 `-PointloomBench stress|switching|overlay|rotation`（加 `-PointloomBenchQuit YES` 测完退出，结果打印到标准输出；`overlay` 默认打开前 3 个文件，`-PointloomBenchClouds N` 改个数）。测加载耗时要用 Release 构建（Debug 构建的原生库是 -O0）：`xcodebuild -project Pointloom.xcodeproj -scheme Pointloom -configuration Release -derivedDataPath build-xcode-release SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build`，再 `open -n -a "$PWD/build-xcode-release/Build/Products/Release/Pointloom.app" --stdout <日志> <文件夹> --args -PointloomBench switching -PointloomBenchQuit YES`。测量期间窗口会置顶（被遮住的窗口不合成，帧不上屏）。固定间隔切换（LAS / PCD × 110 / 165 / 320 ms 六组，每组 100 次有效命中）：先做上面的测量构建，再运行 `scripts/measure_cadence.sh`（首次运行用 `build/Core/pcdgen` 在 `$TMPDIR` 生成约 0.5 GB 数据；`-f`、`-i`、`-n`、`-w` 改格式、间隔、样本数和窗口尺寸，`-a` 指定别的 App 做对照构建），每组单独启动一个实例并检查没有残留，结果是 `summary.md`、`cadence.csv` 和每组日志（`docs/perf.md`"M6 收尾"）。用 Instruments 看主线程：直接运行 App 的可执行文件并加 `-PointloomOpen <文件夹> -PointloomBenchDelay 8`，再 `xcrun xctrace record --template "Time Profiler" --attach <pid>`（用 `--launch` 启动时 App 不会被激活，窗口不刷新）。
-- Xcode 构建 App 时，聚合目标 `PointloomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
-- `xcodebuild test` 会跑两个测试目标：`PointloomTests` 不托管，直接编译桥接层和用到的 App 源文件，在测试自己开的窗口里驱动 SwiftUI 视图；`PointloomAppTests` 托管在 Pointloom.app 里，测试时会启动 App，走真实的菜单、KeyboardRouter 和引擎。两者都在进程内发送 NSEvent，不需要辅助功能权限。
+- Debug 版 App 支持启动参数 `-PointLoomSyntheticPoints 100000`，启动后直接加载合成点云；也可以用 Debug 菜单。
+- Debug 菜单里的 Run Navigation Stress Test、Measure File Switching、Measure Overlay、Measure Rotation Frame Rate 也可以用启动参数 `-PointLoomBench stress|switching|overlay|rotation`（加 `-PointLoomBenchQuit YES` 测完退出，结果打印到标准输出；`overlay` 默认打开前 3 个文件，`-PointLoomBenchClouds N` 改个数）。测加载耗时要用 Release 构建（Debug 构建的原生库是 -O0）：`xcodebuild -project PointLoom.xcodeproj -scheme PointLoom -configuration Release -derivedDataPath build-xcode-release SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build`，再 `open -n -a "$PWD/build-xcode-release/Build/Products/Release/PointLoom.app" --stdout <日志> <文件夹> --args -PointLoomBench switching -PointLoomBenchQuit YES`。测量期间窗口会置顶（被遮住的窗口不合成，帧不上屏）。固定间隔切换（LAS / PCD × 110 / 165 / 320 ms 六组，每组 100 次有效命中）：先做上面的测量构建，再运行 `scripts/measure_cadence.sh`（首次运行用 `build/Core/pcdgen` 在 `$TMPDIR` 生成约 0.5 GB 数据；`-f`、`-i`、`-n`、`-w` 改格式、间隔、样本数和窗口尺寸，`-a` 指定别的 App 做对照构建），每组单独启动一个实例并检查没有残留，结果是 `summary.md`、`cadence.csv` 和每组日志（`docs/perf.md`"M6 收尾"）。用 Instruments 看主线程：直接运行 App 的可执行文件并加 `-PointLoomOpen <文件夹> -PointLoomBenchDelay 8`，再 `xcrun xctrace record --template "Time Profiler" --attach <pid>`（用 `--launch` 启动时 App 不会被激活，窗口不刷新）。
+- Xcode 构建 App 时，聚合目标 `PointLoomNative` 会调用 `scripts/xcode_build_native.sh`，用 CMake 把三个库编进 DerivedData（见 ADR-020）。
+- `xcodebuild test` 会跑两个测试目标：`PointLoomTests` 不托管，直接编译桥接层和用到的 App 源文件，在测试自己开的窗口里驱动 SwiftUI 视图；`PointLoomAppTests` 托管在 PointLoom.app 里，测试时会启动 App，走真实的菜单、KeyboardRouter 和引擎。两者都在进程内发送 NSEvent，不需要辅助功能权限。
 
 ## 样例数据
 
@@ -66,7 +66,7 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 
 ## 架构规则（必须）
 
-- `PointloomCore` 是纯 C++ 目标，不依赖 Swift、Apple SDK 或任何 GPU API，也不能用 GCD。Metal 代码只能在 `PointloomMetal`，Swift 互操作标注只能在 `PointloomMacBridge`。依赖方向只能是这两者依赖核心，反过来不行。纯度检查脚本必须一直通过。
+- `PointLoomCore` 是纯 C++ 目标，不依赖 Swift、Apple SDK 或任何 GPU API，也不能用 GCD。Metal 代码只能在 `PointLoomMetal`，Swift 互操作标注只能在 `PointLoomMacBridge`。依赖方向只能是这两者依赖核心，反过来不行。纯度检查脚本必须一直通过。
 - 领域状态、业务规则、相机数学、加载调度、输入语义、定时行为的逻辑放核心；平台生命周期、原生输入采集、焦点管理、平台定时器、窗口和系统服务、界面排版和文字格式化放适配层（`SPEC.md` 3.2）。核心给界面的是结构化数据，不是拼好的句子。
 - App 只通过 `Facade.hpp` 和桥接层调用 C++，遵守 `SPEC.md` 7.1：只在主线程调用；边界函数内部捕获所有异常并转成错误结果；类型简单（不用 `std::optional`、`std::pair`、C 数组等）；点数据绝不跨越边界；文件用 `FileId` 标识（0 表示无）。
 - 核心状态只在主线程修改（ADR-013）。后台线程和 Metal 的完成回调只往事件队列里放结果。所有异步结果（加载、拾取）在发布前都必须校验 `workspaceEpoch`、`sourceRevision` 和 `viewRequestId`。
@@ -98,11 +98,11 @@ xcodebuild test -project Pointloom.xcodeproj -scheme Pointloom -destination 'pla
 ## 项目记录
 
 - Swift 导入 `Engine` 的方式：Swift 直接调用 C++（objcxx 互操作）。Swift 只持有桥接层的 `pointloom::mac::EngineHost`（`SWIFT_SHARED_REFERENCE`），它把 Facade 的方法逐个转发给核心的 `Engine`，持有 Metal 资源，按 7.1 的顺序销毁，最后一次 release 不在主线程时把析构挪到主线程。Facade 新增方法时要在 `EngineHost` 上加同名转发。用 apinotes 直接导入核心 `Engine` 的方案在 Xcode 26.6（Swift 6.3）上不可用（ADR-019）。
-- App 链接核心、Metal 后端和桥接层的方式：`project.yml` 的聚合目标 `PointloomNative` 调用 `scripts/xcode_build_native.sh`，用 CMake 编出三个静态库到 `$(OBJROOT)/PointloomNative/$(CONFIGURATION)`，App 和测试用 `-l` 链接；着色器在 CMake 构建时编译并嵌进 `PointloomMetal`；只支持 arm64（ADR-020）。
+- App 链接核心、Metal 后端和桥接层的方式：`project.yml` 的聚合目标 `PointLoomNative` 调用 `scripts/xcode_build_native.sh`，用 CMake 编出三个静态库到 `$(OBJROOT)/PointLoomNative/$(CONFIGURATION)`，App 和测试用 `-l` 链接；着色器在 CMake 构建时编译并嵌进 `PointLoomMetal`；只支持 arm64（ADR-020）。
 - `third_party/` 中 fast_float、Catch2、liblzf、metal-cpp 的版本：fast_float v8.3.3、Catch2 v3.16.1（amalgamated）、liblzf 3.6、metal-cpp `release/metal-cpp_macOS26.4_iOS26.4`（详见 `Core/third_party/README.md`、`Metal/third_party/README.md`）。
 - 打开文件对话框由谁发起：App 直接弹出 `NSOpenPanel`。菜单、Open Recent、拖放和 Dock 都由 App 拿到路径后调用 `openFolder` / `openFile`；核心返回 `OpenResult`，打开成功（Opened）后 App 才加入 Open Recent。Browse Enclosing Folder 和 Reload Folder 是核心的 Action（ADR-022）。
 - 实测性能数据记录在 `docs/perf.md`。
-- 视口显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，由 `PointloomMetalView` 自己的 display link（`NSView.displayLink(target:selector:)`）在有重绘请求或核心要求连续绘制时调用 `draw()`。不要改回 `MTKView` 自带的调度：从 Finder 或 `open` 带着文件夹冷启动时它不再触发，视口一直空白（M3 验收，SPEC 9.3）。例外：文件切换（快照里的 `hud.displayed` 变了）的第一帧由 `EngineModel.afterEngineCall()` 在调用返回前直接画（`drawPendingFrameNow()`），不等 display link，因为 display link 的帧要排在 SwiftUI 刷新之后（ADR-023）；主线程上的 `NeedsRedraw` 回调同步标记重绘，不要改回 `main.async`。
+- 视口显式绘制：`MTKView` 设为 `isPaused = true`、`enableSetNeedsDisplay = false`，由 `PointLoomMetalView` 自己的 display link（`NSView.displayLink(target:selector:)`）在有重绘请求或核心要求连续绘制时调用 `draw()`。不要改回 `MTKView` 自带的调度：从 Finder 或 `open` 带着文件夹冷启动时它不再触发，视口一直空白（M3 验收，SPEC 9.3）。例外：文件切换（快照里的 `hud.displayed` 变了）的第一帧由 `EngineModel.afterEngineCall()` 在调用返回前直接画（`drawPendingFrameNow()`），不等 display link，因为 display link 的帧要排在 SwiftUI 刷新之后（ADR-023）；主线程上的 `NeedsRedraw` 回调同步标记重绘，不要改回 `main.async`。
 - SwiftUI 视图的存储属性里不要放核心的 C++ 结构体（`UiSnapshot`、`LegendInfo` 等含 `std::string` / `std::vector` 的类型）：SwiftUI 比较视图输入时会遍历它们的内存布局，M3 时 Xcode 预览因此崩溃。视图里存 `EngineModel` 引用（在 `body` 里读 `model.snapshot`），或者先转换成 Swift 值（比如 `LegendView.Data`、`ColorModeControl.State`）。
 - 多云模式（M5，`Core/src/facade/EngineOverlay.cpp`）：活动点云是 `displayed_`（就绪后），其余已就绪的可见点云在 `overlayClouds_`；可见点云不进缓存。非活动可见点云的加载任务角色是 `LoadJob::Role::Visible`，占用预读的解码位置，一次一个；`schedulePrefetch()` 在多云模式下改为调度它们。"最近的可见点云"按 `rowOrder()`（Pinned 行在前）的行距离算。
 - 侧边栏多云模式的显示开关是自己绘制的 AppKit 复选框（`VisibilityToggle.CheckboxButton`，`NSViewRepresentable`），颜色取 `FileRow.color`（By Cloud 颜色），这样点击不会选中这一行，`ReselectMonitor` 也会忽略它。测试窗口不是 key window 时，按钮不会响应用 `NSApp.sendEvent` 发送的点击，不托管的测试改用 `performClick`，真实鼠标点击由托管测试 `OverlayFlowTests` 覆盖。

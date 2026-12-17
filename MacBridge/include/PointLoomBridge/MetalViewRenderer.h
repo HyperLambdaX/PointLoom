@@ -6,7 +6,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-#include "PointloomBridge/EngineHost.hpp"
+#include "PointLoomBridge/EngineHost.hpp"
 
 namespace pointloom::mac {
 
@@ -22,7 +22,7 @@ struct MetalViewRenderer {
   /// `pass`, presents `drawable` and commits. Returns false when nothing was
   /// drawn (no Metal, no drawable or an internal error).
   static bool draw(EngineHost& host, id<CAMetalDrawable> _Nullable drawable,
-                   MTLRenderPassDescriptor* _Nullable pass) noexcept;
+                   MTLRenderPassDescriptor* _Nullable pass, uint32_t leftPx, uint32_t topPx) noexcept;
 };
 
 }  // namespace pointloom::mac

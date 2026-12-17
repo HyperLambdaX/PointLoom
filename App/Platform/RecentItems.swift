@@ -15,12 +15,14 @@ final class RecentItems {
     }
 
     static let limit = 10
+    static let defaultKey = "PointLoomRecentItems"
+    private static let legacyKey = "PointloomRecentItems"
 
     private(set) var items: [Item] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key: String
 
-    init(defaults: UserDefaults = .standard, key: String = "PointloomRecentItems") {
+    init(defaults: UserDefaults = .standard, key: String = RecentItems.defaultKey) {
         self.defaults = defaults
         self.key = key
         load()
@@ -69,11 +71,22 @@ final class RecentItems {
     }
 
     private func load() {
-        guard let stored = defaults.array(forKey: key) as? [[String: Any]] else { return }
+        let migrated: Bool
+        let stored: [[String: Any]]
+        if let current = defaults.array(forKey: key) as? [[String: Any]] {
+            stored = current
+            migrated = false
+        } else if key == Self.defaultKey, let legacy = defaults.array(forKey: Self.legacyKey) as? [[String: Any]] {
+            stored = legacy
+            migrated = true
+        } else {
+            return
+        }
         items = stored.compactMap { entry in
             guard let bookmark = entry["bookmark"] as? Data, let name = entry["name"] as? String else { return nil }
             return Item(bookmark: bookmark, displayName: name, isFolder: entry["folder"] as? Bool ?? false)
         }
+        if migrated { save() }
     }
 
     private func save() {

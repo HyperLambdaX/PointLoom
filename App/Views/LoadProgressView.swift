@@ -1,4 +1,4 @@
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 /// The progress ring with the decoded fraction from the snapshot.
@@ -29,7 +29,7 @@ struct LoadProgressView: View {
         .progressViewStyle(.circular)
         .controlSize(.small)
         .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .floatingGlass()
         .allowsHitTesting(false)
     }
 

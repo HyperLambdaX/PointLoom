@@ -6,7 +6,7 @@
 
 ## 背景
 
-SPEC 7.1 要求 `Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARED_REFERENCE` 标注），这些 Swift 专用的标注只能放在 `PointloomMacBridge` 里，`PointloomCore` 的头文件不依赖它们；遇到障碍可以退回到"不透明句柄 + C 函数"。选哪种记进 ADR。
+SPEC 7.1 要求 `Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARED_REFERENCE` 标注），这些 Swift 专用的标注只能放在 `PointLoomMacBridge` 里，`PointLoomCore` 的头文件不依赖它们；遇到障碍可以退回到"不透明句柄 + C 函数"。选哪种记进 ADR。
 
 另外有两条约束：`Engine` 只能在主线程上使用和销毁（ADR-013）；销毁顺序必须是"停止事件回调 → 取消后台任务 → 等待任务收尾和 GPU 资源释放 → 释放桥接对象"（7.1）。
 
@@ -19,7 +19,7 @@ SPEC 7.1 要求 `Engine` 作为引用类型导入 Swift（比如用 `SWIFT_SHARE
 3. **`EngineHost` 持有 Metal 设备、`MetalAllocator`、`MetalRenderer` 和 `Engine`**，析构函数按 7.1 的顺序执行：`setEventCallback(nullptr)` → `Engine::shutdown()`（取消并 join 后台线程，交还全部分配）→ `MetalAllocator::waitForAllFrames()`（等 GPU 用完所有帧，完成延迟释放）→ 依次释放 Engine、渲染器、分配器、设备。
 4. **销毁线程**：最后一次 release 如果发生在非主线程，`PLEngineHostRelease` 用 `dispatch_async` 把析构挪到主线程（GCD 只在桥接层使用，核心不用）。
 5. **事件回调的上下文**：App 传给 `setEventCallback` 的是一个单独的 `EngineEventRelay` 对象（`Unmanaged.passRetained`），它只弱引用 `EngineModel`。核心的 `Notifier` 在调用回调时持有互斥锁，`setEventCallback(nullptr)` 返回即表示旧回调不在执行、以后也不会再被调用；App 在这之后才释放 relay。
-6. Swift 导入的模块是 `PointloomBridge`（`MacBridge/include/module.modulemap`），包含 `EngineHost.hpp`、`MetalViewRenderer.h`，以及它们引入的 `Facade.hpp`。`MetalViewRenderer` 的接口直接接收 ObjC 的 `id<CAMetalDrawable>` 和 `MTLRenderPassDescriptor*`，在 `.mm` 里转换成 metal-cpp 类型；metal-cpp 不进入 Swift 导入的头文件。
+6. Swift 导入的模块是 `PointLoomBridge`（`MacBridge/include/module.modulemap`），包含 `EngineHost.hpp`、`MetalViewRenderer.h`，以及它们引入的 `Facade.hpp`。`MetalViewRenderer` 的接口直接接收 ObjC 的 `id<CAMetalDrawable>` 和 `MTLRenderPassDescriptor*`，在 `.mm` 里转换成 metal-cpp 类型；metal-cpp 不进入 Swift 导入的头文件。
 
 ## 理由
 

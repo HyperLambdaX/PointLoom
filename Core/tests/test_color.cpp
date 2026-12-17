@@ -312,3 +312,41 @@ TEST_CASE("point size: 1-8 pt, round once larger than 3 px", "[color][engine]") 
   f.engine->setPointSize(0.0f);
   CHECK(f.snap().pointSizePt == 1.0f);
 }
+
+TEST_CASE("light canvas theme inverts intensity, darkens palettes and updates rows", "[color][engine]") {
+  const color::Theme& dark = color::theme(CanvasTheme::Dark);
+  const color::Theme& light = color::theme(CanvasTheme::Light);
+  // Light background is a studio-grey gradient, brighter at the top.
+  CHECK(light.background.top.r > 200);
+  CHECK(light.background.top.r > light.background.bottom.r);
+  // Intensity reverses on light canvas: high intensity is darkest.
+  CHECK(dark.intensityRamp.front().r < dark.intensityRamp.back().r);
+  CHECK(light.intensityRamp.front().r > light.intensityRamp.back().r);
+  // Categorical / By Cloud colours are darker for legibility on light grey.
+  for (size_t i = 0; i < color::kCategoricalSize; ++i) {
+    const int darkSum = dark.categorical[i].r + dark.categorical[i].g + dark.categorical[i].b;
+    const int lightSum = light.categorical[i].r + light.categorical[i].g + light.categorical[i].b;
+    CHECK(lightSum < darkSum);
+  }
+
+  ViewFixture f;
+  std::vector<TestPoint> points = gridCloud({0.0, 0.0, 0.0}, 4, 4, 1.0);
+  for (size_t i = 0; i < points.size(); ++i) points[i].intensity = static_cast<float>(i);
+  writeTestCloud(f.file("a.pcd"), points, {true, false, false});
+  f.openFolder();
+  const uint64_t darkRowsRev = f.snap().rowsRevision;
+  const Color8 darkRowColor = f.engine->fileRows().front().color;
+
+  f.engine->setCanvasTheme(CanvasTheme::Light);
+  CHECK(f.snap().rowsRevision != darkRowsRev);
+  const Color8 lightRowColor = f.engine->fileRows().front().color;
+  CHECK(same(lightRowColor, color::cloudColor(f.engine->fileRows().front().id, CanvasTheme::Light)));
+  CHECK_FALSE(same(darkRowColor, lightRowColor));
+  CHECK(buildRenderSnapshot(*f.engine).theme == CanvasTheme::Light);
+
+  CHECK(f.key(Key::Digit2));  // Intensity
+  const UiSnapshot s = f.snap();
+  REQUIRE(s.legend.mode == ColorMode::Intensity);
+  REQUIRE(s.legend.ramp.size() >= 2);
+  CHECK(s.legend.ramp.front().r > s.legend.ramp.back().r);
+}

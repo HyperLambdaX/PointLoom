@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PointloomBridge
+import PointLoomBridge
 import XCTest
 
 /// App-side M2 checks: opening a folder through the bridge, keys and focus,
@@ -132,7 +132,7 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testRecentItemsKeepBookmarksNotPaths() throws {
-        let suite = "PointloomTests.\(UUID().uuidString)"
+        let suite = "PointLoomTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = try makeFolder(files: ["a.pcd": 1])
@@ -148,7 +148,7 @@ final class WorkspaceTests: XCTestCase {
         // Stored as bookmarks; reloaded from the defaults.
         let reloaded = RecentItems(defaults: defaults)
         XCTAssertEqual(reloaded.items.count, 2)
-        let stored = try XCTUnwrap(defaults.array(forKey: "PointloomRecentItems") as? [[String: Any]])
+        let stored = try XCTUnwrap(defaults.array(forKey: "PointLoomRecentItems") as? [[String: Any]])
         XCTAssertNotNil(stored.first?["bookmark"] as? Data)
         XCTAssertNil(stored.first?["path"])
 

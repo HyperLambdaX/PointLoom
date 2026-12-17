@@ -1,4 +1,4 @@
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 
 /// The performance panel (SPEC 9.4, ⌥⌘P), over the top-right of the viewport:
@@ -20,7 +20,7 @@ struct PerfOverlay: View {
             .font(.caption.monospacedDigit())
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(HudStyle.background, in: RoundedRectangle(cornerRadius: 8))
+            .floatingGlass()
         }
         .allowsHitTesting(false)
     }

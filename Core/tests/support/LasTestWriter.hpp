@@ -60,7 +60,7 @@ struct LasSpec {
   int64_t headerSizeOverride = -1;
   int64_t offsetToPointDataOverride = -1;
   int64_t recordLengthOverride = -1;
-  std::string systemIdentifier = "Pointloom tests";
+  std::string systemIdentifier = "PointLoom tests";
   std::string generatingSoftware = "LasTestWriter";
 
   uint16_t standardRecordLength() const noexcept;

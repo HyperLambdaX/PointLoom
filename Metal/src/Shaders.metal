@@ -48,9 +48,9 @@ struct BackgroundUniforms {
   float4 top;
   float4 bottom;
   float heightPx;
-  float pad0;
-  float pad1;
-  float pad2;
+  float widthPx;
+  float radialStrength;
+  float pad;
 };
 
 // Palette buffer layout (ShaderTypes.hpp): height ramp, intensity ramp,
@@ -180,7 +180,14 @@ vertex BackgroundOut backgroundVertex(uint vid [[vertex_id]]) {
 
 fragment float4 backgroundFragment(BackgroundOut in [[stage_in]], constant BackgroundUniforms& bg [[buffer(0)]]) {
   const float t = saturate(in.position.y / max(bg.heightPx, 1.0f));  // pixels from the top
-  return mix(bg.top, bg.bottom, t);
+  float4 color = mix(bg.top, bg.bottom, t);
+  if (bg.radialStrength > 0.0f) {
+    const float2 uv = float2(in.position.x / max(bg.widthPx, 1.0f), t) - 0.5f;
+    const float r2 = dot(uv, uv) * 4.0f;  // 0 at centre, 1 at edge midpoints, 2 at corners
+    const float shade = 1.0f + bg.radialStrength * (0.45f - r2 * 0.55f);
+    color.rgb = saturate(color.rgb * shade);
+  }
+  return color;
 }
 
 // ---- Overlay lines: pivot marker and axis gizmo, in screen space ------------------------
@@ -188,7 +195,8 @@ fragment float4 backgroundFragment(BackgroundOut in [[stage_in]], constant Backg
 struct OverlayOut {
   float4 position [[position]];
   float4 color;
-  float across;     // signed distance from the centre line, pixels
+  float2 local;     // distance along and across the segment, pixels
+  float lengthPx;
   float halfWidth;
 };
 
@@ -206,17 +214,19 @@ vertex OverlayOut overlayVertex(uint vid [[vertex_id]], uint iid [[instance_id]]
   const uint corners[6] = {0u, 1u, 2u, 0u, 2u, 3u};
   const uint c = corners[vid];
   const float side = (c == 1u || c == 2u) ? 1.0f : -1.0f;
-  const float2 end = (c >= 2u) ? line.p1 + along * halfWidth : line.p0 - along * halfWidth;
-  const float2 p = end + normal * side * extent;
   OverlayOut out;
+  out.local = float2(c >= 2u ? len + extent : -extent, side * extent);
+  out.lengthPx = len;
+  const float2 p = line.p0 + along * out.local.x + normal * out.local.y;
   out.position = float4(p.x / frame.viewportSizePx.x * 2.0f - 1.0f, 1.0f - p.y / frame.viewportSizePx.y * 2.0f, 0.0f, 1.0f);
   out.color = line.color;
-  out.across = side * extent;
   out.halfWidth = halfWidth;
   return out;
 }
 
 fragment float4 overlayFragment(OverlayOut in [[stage_in]]) {
-  const float coverage = saturate(in.halfWidth + 0.5f - abs(in.across));
+  // Round caps also turn zero-length segments into anti-aliased dots.
+  const float2 nearest = float2(clamp(in.local.x, 0.0f, in.lengthPx), 0.0f);
+  const float coverage = saturate(in.halfWidth + 0.5f - distance(in.local, nearest));
   return float4(in.color.rgb, in.color.a * coverage);
 }

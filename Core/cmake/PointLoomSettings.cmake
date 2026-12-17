@@ -1,4 +1,4 @@
-# Shared compiler settings for every Pointloom CMake target.
+# Shared compiler settings for every PointLoom CMake target.
 # Included by the top-level CMakeLists.txt and by Core/CMakeLists.txt when the
 # core is configured on its own. Must be included BEFORE project() so the
 # architecture and deployment target are applied to compiler detection.
@@ -19,7 +19,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(POINTLOOM_ASAN "Build with AddressSanitizer" OFF)
-option(POINTLOOM_WERROR "Treat compiler warnings in Pointloom code as errors" OFF)
+option(POINTLOOM_WERROR "Treat compiler warnings in PointLoom code as errors" OFF)
 option(POINTLOOM_BUILD_TESTS "Build unit tests" ON)
 option(POINTLOOM_BUILD_TOOLS "Build command-line tools" ON)
 

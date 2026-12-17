@@ -6,7 +6,7 @@
 #include <mutex>
 
 #include "FrameTimes.hpp"
-#include "PointloomBridge/EngineHost.hpp"
+#include "PointLoomBridge/EngineHost.hpp"
 #include "pointloom/backend/EngineBackend.hpp"
 #include "pointloom/metal/MetalAllocator.hpp"
 #include "pointloom/metal/MetalContext.hpp"

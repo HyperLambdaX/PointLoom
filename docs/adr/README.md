@@ -1,6 +1,6 @@
 # 架构决策记录（ADR）
 
-本目录记录 Pointloom 的架构决策。ADR-001 至 ADR-018 按 `SPEC.md` 第 6 节整理；ADR-019、ADR-020 是 M0 中确定的，ADR-021 是 M1 中确定的，ADR-022 是 M2 中确定的，ADR-023 是 M4 补充修正中确定的，内容以 SPEC v0.5 为准；`SPEC.md` 是需求和架构的唯一依据，两者不一致时以 SPEC 为准。
+本目录记录 PointLoom 的架构决策。ADR-001 至 ADR-018 按 `SPEC.md` 第 6 节整理；ADR-019、ADR-020 是 M0 中确定的，ADR-021 是 M1 中确定的，ADR-022 是 M2 中确定的，ADR-023 是 M4 补充修正中确定的，内容以 SPEC v0.5 为准；`SPEC.md` 是需求和架构的唯一依据，两者不一致时以 SPEC 为准。
 
 日期取该 ADR 在 `SPEC.md` 第 14 节变更记录中首次出现的日期；之后的修订写在各 ADR 的"备注"里，并以第 14 节为准。
 
@@ -8,7 +8,7 @@
 
 | 编号 | 标题 | 状态 | 链接 |
 |---|---|---|---|
-| ADR-001 | App 用 SwiftUI，渲染用 Metal（metal-cpp，独立的 PointloomMetal） | 已接受 | [ADR-001](ADR-001-swiftui-metal-cpp.md) |
+| ADR-001 | App 用 SwiftUI，渲染用 Metal（metal-cpp，独立的 PointLoomMetal） | 已接受 | [ADR-001](ADR-001-swiftui-metal-cpp.md) |
 | ADR-002 | 坐标链：double 世界坐标 + 每个点云一个原点 + float 局部坐标 + 相对相机渲染 | 已接受 | [ADR-002](ADR-002-coordinate-chain.md) |
 | ADR-003 | 活动点云和可见点云分开 | 已接受 | [ADR-003](ADR-003-active-vs-visible-clouds.md) |
 | ADR-004 | 选中立即响应，加载异步完成 | 已接受 | [ADR-004](ADR-004-async-loading-view-request-id.md) |

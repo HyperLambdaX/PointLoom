@@ -187,7 +187,7 @@ PCD 读取器，单线程，解码到普通内存（`cloudinfo`）。所有数�
 
 ## M4（2026-11-29，MBP-M2Max）
 
-加载和交互的数据在 App 里测量：Release 构建（原生库 `-O3`；Debug 构建的原生库是 `-O0`，测加载会严重偏慢），打开测量用的启动参数 `-PointloomBench`（见 `CLAUDE.md`），外接 5K 屏（60 Hz），窗口内容 1147 × 933 pt（2×），Height，2 pt（4 px 圆点）。系统文件缓存都已命中；冷缓存需要 `sudo purge`，这里没有测，放进了手动验证清单。
+加载和交互的数据在 App 里测量：Release 构建（原生库 `-O3`；Debug 构建的原生库是 `-O0`，测加载会严重偏慢），打开测量用的启动参数 `-PointLoomBench`（见 `CLAUDE.md`），外接 5K 屏（60 Hz），窗口内容 1147 × 933 pt（2×），Height，2 pt（4 px 圆点）。系统文件缓存都已命中；冷缓存需要 `sudo purge`，这里没有测，放进了手动验证清单。
 
 "切换到第一帧"从核心收到切换（按键或单击）算起，到画有新点云的第一帧在 drawable 的 presented 回调里报告为止（`PerfInfo.lastSwitchToFrameMs`）。
 
@@ -288,7 +288,7 @@ PCD 读取器，单线程，解码到普通内存（`cloudinfo`）。所有数�
 
 按维护者的决定改了 SPEC 9.3 的绘制调度：文件切换（`HudInfo::displayed` 变化）后的第一帧在这次调用返回前、SwiftUI 刷新之前就画出来，不再等排在 SwiftUI 刷新后面的重绘请求和 display link。
 
-**条件**：MBP-M2Max，Release 测量构建，外接 5K 屏（Studio Display XDR，5120 × 2880 Retina），窗口置顶，Debug ▸ Measure File Switching（`-PointloomBench switching`）。测量时机器上还开着 Chrome 等程序（WindowServer 约 40% CPU），绝对数值会随系统负载变化，所以修改前后的构建**交替运行**，在同样的条件下比较。数据：
+**条件**：MBP-M2Max，Release 测量构建，外接 5K 屏（Studio Display XDR，5120 × 2880 Retina），窗口置顶，Debug ▸ Measure File Switching（`-PointLoomBench switching`）。测量时机器上还开着 Chrome 等程序（WindowServer 约 40% CPU），绝对数值会随系统负载变化，所以修改前后的构建**交替运行**，在同样的条件下比较。数据：
 
 - 558 个文件的列表：本机测试目录，用 `pcdgen <文件> 37000 binary xyzi` 生成 558 个 3.7 万点的文件，行数和点数与样例数据相同（最初测量时拿不到 `CLOUD_SAMPLE_DIR`，样例数据随后补测）。
 - 7 个 850 万点文件：`pcdgen <文件> 8500000 binary xyzi`，每个 130 MB。
@@ -335,7 +335,7 @@ PCD 读取器，单线程，解码到普通内存（`cloudinfo`）。所有数�
 
 ## M5（2026-12-06，MBP-M2Max）
 
-**条件**：Release 测量构建，外接 5K 屏，窗口 1147 × 933 pt（2×），窗口置顶，Debug ▸ Measure Overlay（`-PointloomBench overlay -PointloomBenchClouds N`）。数据：7 个 850 万点文件（binary xyzi，坐标相同，完全重叠）。测量先关掉缓存，单云模式预读过的文件不算数，打开显示开关的点云都要真正加载；然后按住 → 6 秒，再用 ↓ / ↑ 在已就绪的可见点云之间切换活动点云。
+**条件**：Release 测量构建，外接 5K 屏，窗口 1147 × 933 pt（2×），窗口置顶，Debug ▸ Measure Overlay（`-PointLoomBench overlay -PointLoomBenchClouds N`）。数据：7 个 850 万点文件（binary xyzi，坐标相同，完全重叠）。测量先关掉缓存，单云模式预读过的文件不算数，打开显示开关的点云都要真正加载；然后按住 → 6 秒，再用 ↓ / ↑ 在已就绪的可见点云之间切换活动点云。
 
 | 可见点云 | 全部显示出来 | 已用内存 | 按住 → 时 | 每帧点数 | 切换活动点云到第一帧上屏 |
 |---|---|---|---|---|---|
@@ -350,7 +350,7 @@ PCD 读取器，单线程，解码到普通内存（`cloudinfo`）。所有数�
 
 ## M6（2026-12-13，MBP-M2Max）
 
-**条件**：MacBook Pro M2 Max（32 GB）。解码数据用 `cloudinfo --repeat 5`（RelWithDebInfo，取 5 次中最快的一次）；App 数据用 Release 测量构建，外接 5K 屏，窗口置顶，Debug ▸ Measure File Switching（`-PointloomBench switching`），系统文件缓存都已命中，每轮 6 次切换。测试文件都用 `pcdgen` 生成（合成走廊场景，UTM 量级坐标），放在 `/tmp`，不提交：
+**条件**：MacBook Pro M2 Max（32 GB）。解码数据用 `cloudinfo --repeat 5`（RelWithDebInfo，取 5 次中最快的一次）；App 数据用 Release 测量构建，外接 5K 屏，窗口置顶，Debug ▸ Measure File Switching（`-PointLoomBench switching`），系统文件缓存都已命中，每轮 6 次切换。测试文件都用 `pcdgen` 生成（合成走廊场景，UTM 量级坐标），放在 `/tmp`，不提交：
 
 - LAS：`pcdgen <文件> 8500000 las --pf 1|3|7`（点格式 1：28 字节 / 点，238 MB；点格式 3：34 字节，289 MB；点格式 7：36 字节，306 MB），scale 0.001，带坐标系 VLR；点格式 3、7 有 16 位 RGB、强度和类别。
 - 对照的 PCD：`pcdgen <文件> 8500000 binary xyzi`（136 MB）和 `binary xyzirgbl`（x y z intensity rgb label，204 MB，和 LAS 点格式 3 的显示属性相同）。
@@ -407,14 +407,14 @@ LAS 比同样属性的 PCD 慢约 10%：记录更长（34 对 24 字节），每
 
 ### 固定间隔切换测量（`scripts/measure_cadence.sh`）
 
-Debug 测量入口 `-PointloomBench cadence`（`-PointloomBenchInterval <ms>`、`-PointloomBenchSamples <n>`、`-PointloomBenchWindow <宽>x<高>`，单位 pt）：
+Debug 测量入口 `-PointLoomBench cadence`（`-PointLoomBenchInterval <ms>`、`-PointLoomBenchSamples <n>`、`-PointLoomBenchWindow <宽>x<高>`，单位 pt）：
 
 - 打开缓存，设 RGB、点大小 2 pt，关掉 Inspector 和性能面板，按需调整窗口内容尺寸；选中第一个文件，等前两个文件都就绪。
 - 先切换 4 次预热，等预读的解码停下来，再在两个已就绪的文件之间往返，每次切换由严格定时器（零容差）在上一次切换后的固定间隔触发，直到有效样本（缓存命中且第一帧真的上屏）达到要求，最多 300 次。
 - 每次切换前直接从引擎读取上一帧画了多少点（等于已加载点数就是完整补绘，否则是点预算内的一帧）、GPU 上未完成的帧数、是否有解码在进行；切换后记录是否在调用返回前立即绘制（ADR-023）和第一帧上屏的耗时。
 - 预热、缓存未命中、没上屏、没有结果的切换分别计数。等待上一次结果时已错过本次定时器的截止时间，即使本次命中且上屏，也单列为 `missed-deadline`，从本次切换重新计时。每次切换都是 CSV 的一行。样本不足时摘要注明差多少。
 
-`scripts/measure_cadence.sh` 用测量构建对 LAS 和 PCD 各跑 110 / 165 / 320 ms 三组：数据不存在时用 `pcdgen` 生成 850 万点 LAS 1.2 点格式 3 和同属性的 binary PCD（xyzirgbl），各 7 个路径（硬链接，同 E1）；每组单独启动一个实例，退出后检查没有残留的 Pointloom 进程再开下一组；输出每组的日志、全部切换的 `cadence.csv`、`summary.md` 和测量条件 `conditions.txt`（机器、系统、供电、屏幕、commit）。开始前已有 Pointloom 在运行时拒绝执行。
+`scripts/measure_cadence.sh` 用测量构建对 LAS 和 PCD 各跑 110 / 165 / 320 ms 三组：数据不存在时用 `pcdgen` 生成 850 万点 LAS 1.2 点格式 3 和同属性的 binary PCD（xyzirgbl），各 7 个路径（硬链接，同 E1）；每组单独启动一个实例，退出后检查没有残留的 PointLoom 进程再开下一组；输出每组的日志、全部切换的 `cadence.csv`、`summary.md` 和测量条件 `conditions.txt`（机器、系统、供电、屏幕、commit）。开始前已有 PointLoom 在运行时拒绝执行。
 
 ### 本机结果（2026-12-16，`5ceacec` 的测量构建）
 

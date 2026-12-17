@@ -2,16 +2,16 @@
 # Fixed-interval switching (docs/perf.md, "Fixed-interval switching"): for
 # each format and interval, starts one measuring instance of a Release
 # measurement build (DEBUG compilation condition, see CLAUDE.md) with
-# `-PointloomBench cadence`, waits for it to quit and checks that no
-# Pointloom process is left before the next one. The instance switches back
+# `-PointLoomBench cadence`, waits for it to quit and checks that no
+# PointLoom process is left before the next one. The instance switches back
 # and forth between two ready 8.5M-point files at a strict interval and logs
 # every switch. Writes each instance's log, one CSV with every switch, and a
 # summary table.
 #
 # Usage: scripts/measure_cadence.sh [-a APP] [-g PCDGEN] [-d DATA_DIR] [-o OUT_DIR]
 #                                   [-f "las pcd"] [-i "110 165 320"] [-n SAMPLES] [-w WxH]
-#   -a  Pointloom.app of the measurement build
-#       (default: <repo>/build-xcode-release/Build/Products/Release/Pointloom.app)
+#   -a  PointLoom.app of the measurement build
+#       (default: <repo>/build-xcode-release/Build/Products/Release/PointLoom.app)
 #   -g  pcdgen, only needed when DATA_DIR has no files yet (default: <repo>/build/Core/pcdgen)
 #   -d  test data; use empty folders or complete sets (default: $TMPDIR/pointloom-cadence-data):
 #       las/1..7.las  LAS 1.2 point format 3, 8.5M points (RGB, intensity, classification)
@@ -29,7 +29,7 @@ set -f  # Split the format and interval lists without expanding globs.
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="${TMPDIR:-/tmp}"
-app="${repo}/build-xcode-release/Build/Products/Release/Pointloom.app"
+app="${repo}/build-xcode-release/Build/Products/Release/PointLoom.app"
 pcdgen="${repo}/build/Core/pcdgen"
 data="${tmp%/}/pointloom-cadence-data"
 out="${tmp%/}/pointloom-cadence-$(date +%Y%m%d-%H%M%S)"
@@ -52,15 +52,15 @@ while getopts "a:g:d:o:f:i:n:w:h" opt; do
   esac
 done
 
-running() { pgrep -x Pointloom > /dev/null 2>&1; }
+running() { pgrep -x PointLoom > /dev/null 2>&1; }
 
-if [[ ! -x "${app}/Contents/MacOS/Pointloom" ]]; then
+if [[ ! -x "${app}/Contents/MacOS/PointLoom" ]]; then
   echo "measure_cadence: no App at ${app} (build the measurement build first, see CLAUDE.md)" >&2
   exit 2
 fi
 if running; then
-  echo "measure_cadence: quit Pointloom first; running instances:" >&2
-  pgrep -lx Pointloom >&2
+  echo "measure_cadence: quit PointLoom first; running instances:" >&2
+  pgrep -lx PointLoom >&2
   exit 3
 fi
 
@@ -114,7 +114,7 @@ done
 {
   echo "date: $(date '+%Y-%m-%d %H:%M:%S %z')"
   echo "commit: $(git -C "${repo}" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "${repo}" diff --quiet HEAD 2>/dev/null || echo ' (uncommitted changes)')"
-  echo "app built: $(stat -f '%Sm' "${app}/Contents/MacOS/Pointloom")"
+  echo "app built: $(stat -f '%Sm' "${app}/Contents/MacOS/PointLoom")"
   echo "machine: $(sysctl -n hw.model) · $(sysctl -n machdep.cpu.brand_string) · $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
   echo "macOS: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
   echo "power: $(pmset -g batt | head -1 | sed "s/Now drawing from //; s/'//g")"
@@ -139,12 +139,12 @@ for fmt in ${formats}; do
     log="${out}/${fmt}-${ms}.txt"
     echo "$(date +%T) ${fmt} ${ms} ms"
     open -n -W -a "${app}" --stdout "${log}" --stderr "${out}/${fmt}-${ms}.stderr.txt" --args \
-      -PointloomOpen "${data}/${fmt}" -PointloomBench cadence -PointloomBenchInterval "${ms}" \
-      -PointloomBenchSamples "${samples}" -PointloomBenchWindow "${window}" -PointloomBenchQuit YES
+      -PointLoomOpen "${data}/${fmt}" -PointLoomBench cadence -PointLoomBenchInterval "${ms}" \
+      -PointLoomBenchSamples "${samples}" -PointLoomBenchWindow "${window}" -PointLoomBenchQuit YES
     for _ in 1 2 3 4 5 6 7 8 9 10; do running || break; sleep 1; done
     if running; then
-      echo "measure_cadence: a Pointloom instance is still running after ${fmt} ${ms} ms:" >&2
-      pgrep -lx Pointloom >&2
+      echo "measure_cadence: a PointLoom instance is still running after ${fmt} ${ms} ms:" >&2
+      pgrep -lx PointLoom >&2
       exit 3
     fi
     line="$(grep '^summary,' "${log}" || true)"

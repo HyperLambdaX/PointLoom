@@ -10,14 +10,14 @@ v1 只做 macOS，Mac 上的性能和原生体验是第一位的；同时要以�
 
 ## 决策
 
-- 构建目标（第 3.1 节）：`PointloomCore`（纯 C++20，不依赖 Swift、Apple SDK、任何 GPU API）、`PointloomMetal`（C++ + metal-cpp）、`PointloomMacBridge`（Objective-C++ / C++：Swift 互操作标注、`MetalViewRenderer`）、App（SwiftUI + 少量 AppKit）。依赖方向是单向的：Metal 后端和桥接依赖核心，反过来绝不允许。
+- 构建目标（第 3.1 节）：`PointLoomCore`（纯 C++20，不依赖 Swift、Apple SDK、任何 GPU API）、`PointLoomMetal`（C++ + metal-cpp）、`PointLoomMacBridge`（Objective-C++ / C++：Swift 互操作标注、`MetalViewRenderer`）、App（SwiftUI + 少量 AppKit）。依赖方向是单向的：Metal 后端和桥接依赖核心，反过来绝不允许。
 - **放核心**：领域状态（工作区、文件、活动 / 可见点云）、业务规则（导航、切换策略、多云规则）、相机数学、加载调度和缓存、"按键 / 指针事件 → 动作"的语义映射、渲染场景的描述、拾取请求的发起和结果的处理、所有定时行为的逻辑（ADR-018）。
 - **放适配层**（Metal 后端、桥接、App）：GPU 资源和绘制、平台生命周期、原生输入事件的采集和转换、焦点管理、平台定时器、窗口和系统服务（文件对话框、bookmark、内存压力通知、菜单）、界面排版和文字格式化。
 - 核心给界面的是结构化数据（点数、包围盒、状态码、枚举），不是拼好的句子。
 
 ## 理由
 
-- Mac 性能优先，同时保留迁移的可能（SPEC 第 14 节）：业务逻辑全部在纯 C++ 核心里，以后做其他平台只需新增 `PointloomVulkan` 和对应的外壳，核心不动。
+- Mac 性能优先，同时保留迁移的可能（SPEC 第 14 节）：业务逻辑全部在纯 C++ 核心里，以后做其他平台只需新增 `PointLoomVulkan` 和对应的外壳，核心不动。
 
 ## 影响
 

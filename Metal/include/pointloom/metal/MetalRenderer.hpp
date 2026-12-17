@@ -46,8 +46,10 @@ class MetalRenderer {
   /// Encodes one frame: background, points, overlays. The caller owns the pass
   /// attachments (colour + depth); this sets their load/store actions and
   /// clear values (reverse-Z clears depth to 0 and tests with "greater").
+  /// The snapshot uses local pixels. Only the display pass offsets it into the window.
   void encode(const RenderSceneSnapshot& snapshot, const MetalAllocator& allocator,
-              MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass) const;
+              MTL::CommandBuffer* commandBuffer, MTL::RenderPassDescriptor* pass,
+              uint32_t leftPx = 0, uint32_t topPx = 0) const;
 
   /// Encodes the snapshot's pick passes into `commandBuffer` (after the frame):
   /// the ids of the N x N window around each target, with the frame's
@@ -62,6 +64,13 @@ class MetalRenderer {
   MTL::PixelFormat colorFormat() const noexcept { return colorFormat_; }
   MTL::PixelFormat depthFormat() const noexcept { return depthFormat_; }
   Background background;
+  Background lightBackground{
+      {0xD9 / 255.0, 0xDC / 255.0, 0xE1 / 255.0},
+      {0xCC / 255.0, 0xD0 / 255.0, 0xD7 / 255.0},
+  };
+  const Background& backgroundFor(CanvasTheme theme) const noexcept {
+    return theme == CanvasTheme::Light ? lightBackground : background;
+  }
 
  private:
   bool ensurePickTargets(uint32_t width, uint32_t height);
@@ -75,9 +84,11 @@ class MetalRenderer {
   NS::SharedPtr<MTL::RenderPipelineState> pickRound_;
   NS::SharedPtr<MTL::RenderPipelineState> backgroundPipeline_;
   NS::SharedPtr<MTL::RenderPipelineState> overlayPipeline_;
-  NS::SharedPtr<MTL::DepthStencilState> depthTest_;    // greater, writes (reverse-Z)
+  NS::SharedPtr<MTL::DepthStencilState> depthTest_;         // greater, writes (reverse-Z, single/first cloud)
+  NS::SharedPtr<MTL::DepthStencilState> depthTestOverlay_;  // greater-equal, writes (later overlay clouds)
   NS::SharedPtr<MTL::DepthStencilState> depthIgnore_;  // always, no writes
-  NS::SharedPtr<MTL::Buffer> palette_;  // ramps and palettes from the core (ColorTables)
+  NS::SharedPtr<MTL::Buffer> palette_;       // dark ramps and palettes (ColorTables)
+  NS::SharedPtr<MTL::Buffer> paletteLight_;  // light ramps and palettes (ColorTables)
   NS::SharedPtr<MTL::Buffer> empty_;    // bound in place of attributes a cloud lacks
   NS::SharedPtr<MTL::Texture> pickIds_;
   NS::SharedPtr<MTL::Texture> pickDepth_;

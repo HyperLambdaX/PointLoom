@@ -9,7 +9,7 @@ enum OpenTarget: Equatable {
 }
 
 enum OpenTargets {
-    /// Files Pointloom displays: .pcd and .las (the Open File panel, the Dock).
+    /// Files PointLoom displays: .pcd and .las (the Open File panel, the Dock).
     static func isDisplayable(_ url: URL) -> Bool {
         ["pcd", "las"].contains(url.pathExtension.lowercased())
     }

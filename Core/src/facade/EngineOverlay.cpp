@@ -389,7 +389,7 @@ void Engine::Impl::fillCloudLegend(LegendInfo& legend) const {
     if (!e) continue;
     FileError error = FileError::None;
     rowState(*e, error);
-    legend.clouds.push_back(LegendCloud{file, e->name, color::cloudColor(file), file == selected_, error});
+    legend.clouds.push_back(LegendCloud{file, e->name, color::cloudColor(file, canvasTheme_), file == selected_, error});
   }
 }
 

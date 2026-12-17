@@ -1,6 +1,6 @@
 import AppKit
 import MetalKit
-import PointloomBridge
+import PointLoomBridge
 import SwiftUI
 import XCTest
 
@@ -29,7 +29,7 @@ final class ViewportTests: XCTestCase {
         defer { model.shutdown() }
         guard model.hasMetal else { throw XCTSkip("no Metal device") }
         let window = show(ViewportView(model: model, pickingPivot: true))
-        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first })
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
         // No _srgb format: the shader writes sRGB values and the layer says so (SPEC 7.4).
         XCTAssertEqual(view.colorPixelFormat, .bgra8Unorm)
         XCTAssertEqual(view.depthStencilPixelFormat, .depth32Float)
@@ -48,7 +48,7 @@ final class ViewportTests: XCTestCase {
         defer { model.shutdown() }
         guard model.hasMetal else { throw XCTSkip("no Metal device") }
         let window = show(ViewportView(model: model))
-        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first })
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
         XCTAssertTrue(view.isPaused)
         XCTAssertFalse(view.enableSetNeedsDisplay)
         XCTAssertTrue(spin { view.framesDrawn >= 1 }, "the first frame in the window")
@@ -99,7 +99,7 @@ final class ViewportTests: XCTestCase {
         defer { model.shutdown() }
         guard model.hasMetal else { throw XCTSkip("no Metal device") }
         let window = show(ViewportView(model: model))
-        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointloomMetalView }.first })
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
         XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
         XCTAssertTrue(spin { model.rows.count == 3 && model.snapshot.hasData && model.snapshot.hud.status == .Idle })
         let a = model.rows[0].id, b = model.rows[1].id
@@ -132,7 +132,7 @@ final class ViewportTests: XCTestCase {
         XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
         XCTAssertTrue(spin { model.snapshot.hasData && model.snapshot.hud.status == .Idle })
         let window = show(ColorModeHost(model: model))
-        let control = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? NSSegmentedControl }.first })
+        let control = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? CapsuleSegmentedView }.first })
 
         // x y z intensity: Height, Intensity and By Cloud work; RGB and Label are greyed out.
         XCTAssertEqual(control.segmentCount, 5)
@@ -143,8 +143,7 @@ final class ViewportTests: XCTestCase {
         XCTAssertTrue(control.isEnabled(forSegment: 4))
         XCTAssertEqual(control.selectedSegment, 0, "no colours: Height (SPEC 8.6)")
 
-        control.selectedSegment = 1
-        _ = control.sendAction(control.action, to: control.target)
+        control.triggerSegment(1)
         XCTAssertEqual(model.snapshot.colorMode, .Intensity)
         XCTAssertTrue(spin { control.selectedSegment == 1 })
         model.perform(.ColorByCloud)  // the key 5
@@ -187,7 +186,7 @@ final class ViewportTests: XCTestCase {
     }
 
     /// Waits until the view has drawn nothing for a while.
-    private func settle(_ view: PointloomMetalView, timeout: TimeInterval = 10) -> Bool {
+    private func settle(_ view: PointLoomMetalView, timeout: TimeInterval = 10) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         var last = view.framesDrawn
         var quietSince = Date()
