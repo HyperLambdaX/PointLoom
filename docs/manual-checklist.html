@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17（M7 第 4 阶段，分支 <code>m7-4-release</code>）。PR：#6 审阅修正 → #7 第 1 阶段 → #8 第 2 阶段 → #9 第 3 阶段 → #10 第 4 阶段，依次叠在前一个上，按顺序合并。</p>
+<p class="meta">最后更新：2026-12-17。M7 四个阶段和审阅修正（PR #6–#10）都已合进 <code>main</code>。</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -116,8 +116,8 @@
 <h2>三、决定</h2>
 
 <div class="item" data-id="decide-branches">
-  <input type="checkbox"><span class="title">清理已合并的分支</span><span class="tag decide">待决定</span>
-  <div class="body">都已合进 <code>main</code>：本地 <code>m0</code>–<code>m6</code>、<code>m6-wrapup</code>、<code>fix/hud-layout</code>；远程 <code>devin/1797477138-inspector-layout</code>、<code>devin/1797499047-floating-viewport</code>、<code>fix/hud-layout</code>。删除前需要你确认。</div>
+  <input type="checkbox"><span class="title">合并 PR #6–#10 并清理分支</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 要求：PR #6–#10 按顺序合进 <code>main</code>，已合并的分支（本地和远程）全部删除，只留 <code>main</code>。#7–#10 合并时 CI 因为账单没有运行，合并依据是本机的完整检查。</div>
 </div>
 
 <div class="item" data-id="decide-ci-billing">
@@ -126,13 +126,13 @@
 </div>
 
 <div class="item" data-id="decide-copyright">
-  <input type="checkbox"><span class="title">LICENSE 的版权人写法</span><span class="tag decide">待决定</span>
-  <div class="body">现在写的是 "Copyright (c) 2026 HyperLambdaX and the PointLoom contributors"（GitHub 组织名，不写个人姓名）。想改成你的名字或别的写法，告诉我。</div>
+  <input type="checkbox"><span class="title">LICENSE 的版权人：HyperLambdaX</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 决定写 "Copyright (c) 2026 HyperLambdaX"，已改。</div>
 </div>
 
 <div class="item" data-id="decide-release">
-  <input type="checkbox"><span class="title">发布 0.1.0</span><span class="tag decide">待决定</span>
-  <div class="body">打包脚本已经可用（<code>scripts/package_release.sh</code> 生成 <code>dist/PointLoom-0.1.0-macOS-arm64.zip</code>）。是否、何时在 GitHub Releases 发布由你决定；发布前建议先补 README 的截图（见第四节第 4 阶段）。我没有创建 tag 或 release。</div>
+  <input type="checkbox"><span class="title">发布 0.1.0：先不发布</span><span class="tag done">已决定</span>
+  <div class="body">维护者 2026-12-17 决定：还有细节要打磨，先不发布。打包脚本已经可用（<code>scripts/package_release.sh</code> 生成 <code>dist/PointLoom-0.1.0-macOS-arm64.zip</code>），发布前补 README 的截图（见第四节第 4 阶段）。没有创建 tag 或 release。</div>
 </div>
 
 <div class="item" data-id="decide-redraw">
@@ -277,7 +277,7 @@
 
 <div class="item" data-id="m7-4-readme">
   <input type="checkbox"><span class="title">README 截图和内容</span><span class="tag todo">待测</span>
-  <div class="body">README 里留了截图的位置（深色和浅色画布各一张，放在 <code>docs/images/</code>）。我没法在你不在时截取窗口（需要屏幕录制权限），截图请你来截，或者告诉我用哪份数据、我在你在的时候截。也请通读一遍 README 的功能介绍和快捷键表。</div>
+  <div class="body">README 里留了截图的位置（深色和浅色画布各一张，放在 <code>docs/images/</code>），先空着，维护者之后截图给我再补（2026-12-17）。也请通读一遍 README 的功能介绍和快捷键表。</div>
 </div>
 
 </main>
