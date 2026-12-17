@@ -57,6 +57,10 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   void setLabelPalette(pointloom::LabelPalette palette) noexcept;
   void setCanvasTheme(pointloom::CanvasTheme theme) noexcept;
   void setEyeDomeLighting(bool enabled) noexcept;
+  void setSettings(const pointloom::ViewerSettings& settings) noexcept;
+  pointloom::ViewerSettings settings() const noexcept;
+  pointloom::ViewerSettings defaultSettings() const noexcept;
+  void notifyFolderChanged() noexcept;
   void debugLoadSyntheticCloud(uint32_t pointCount) noexcept;
   void debugSetCacheEnabled(bool enabled) noexcept;
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale) noexcept;

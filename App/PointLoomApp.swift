@@ -12,6 +12,7 @@ struct PointLoomApp: App {
     @State private var reselect: ReselectMonitor
     @State private var searchFocus = SearchFocus()
     @State private var bench: DebugBench
+    @State private var folderWatcher: FolderWatcher
 
     init() {
         let model = EngineModel()
@@ -35,6 +36,7 @@ struct PointLoomApp: App {
         _reselect = State(initialValue: reselect)
         let bench = DebugBench(model: model)
         _bench = State(initialValue: bench)
+        _folderWatcher = State(initialValue: FolderWatcher(model: model))
         AppDelegate.model = model
         AppDelegate.opener = opener
         #if DEBUG
@@ -96,6 +98,9 @@ struct PointLoomApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             AppCommands(model: model, opener: opener, recents: recents, searchFocus: searchFocus, bench: bench)
+        }
+        Settings {
+            SettingsView(model: model)
         }
     }
 }

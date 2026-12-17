@@ -96,6 +96,30 @@ void Engine::setEyeDomeLighting(bool enabled) noexcept {
   guardedVoid(*impl_, [&] { impl_->setEyeDomeLighting(enabled); });
 }
 
+void Engine::setSettings(const ViewerSettings& settings) noexcept {
+  guardedVoid(*impl_, [&] { impl_->setSettings(settings); });
+}
+
+ViewerSettings Engine::settings() const noexcept {
+  try {
+    return impl_->settings();
+  } catch (...) {
+    return ViewerSettings{};
+  }
+}
+
+ViewerSettings Engine::defaultSettings() const noexcept {
+  try {
+    return impl_->defaultSettings();
+  } catch (...) {
+    return ViewerSettings{};
+  }
+}
+
+void Engine::notifyFolderChanged() noexcept {
+  guardedVoid(*impl_, [&] { impl_->notifyFolderChanged(); });
+}
+
 void Engine::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   guardedVoid(*impl_, [&] { impl_->debugLoadSyntheticCloud(pointCount); });
 }

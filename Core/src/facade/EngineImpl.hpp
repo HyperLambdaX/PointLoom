@@ -40,6 +40,10 @@ inline constexpr double kInteractionSettleSeconds = 0.150;
 inline constexpr double kLoadProgressDelaySeconds = 0.300;
 /// How often the progress shown is refreshed meanwhile.
 inline constexpr double kLoadProgressRefreshSeconds = 0.100;
+/// The watched folder must be quiet this long before it is refreshed (M7).
+inline constexpr double kFolderRefreshSettleSeconds = 0.300;
+/// The smallest memory budget the Settings window can set.
+inline constexpr uint64_t kMinMemoryBudget = 256ull << 20;
 
 /// What the camera does when a switched-to cloud appears (SPEC 8.7).
 enum class SwitchCamera : uint8_t {
@@ -220,6 +224,10 @@ struct Engine::Impl final : BackendEventSink {
   void setLabelPalette(LabelPalette palette);
   void setCanvasTheme(CanvasTheme theme);
   void setEyeDomeLighting(bool enabled);
+  void setSettings(const ViewerSettings& settings);
+  ViewerSettings settings() const;
+  ViewerSettings defaultSettings() const;
+  void notifyFolderChanged();
   void debugLoadSyntheticCloud(uint32_t pointCount);
   void debugSetCacheEnabled(bool enabled);
   void setViewport(uint32_t widthPx, uint32_t heightPx, float backingScale);
@@ -630,6 +638,10 @@ struct Engine::Impl final : BackendEventSink {
   bool markerFading_ = false;
   SwitchPolicy switchPolicy_ = SwitchPolicy::Smart;
   double smartThreshold_ = camera::kDefaultSmartThreshold;
+  double arrowStepRadians_ = degToRad(5.0);  // SPEC 8.5: a press turns 5 degrees (Settings)
+  bool pivotMarkerAlways_ = false;
+  bool autoPickOffscreen_ = true;
+  uint64_t physicalMemoryBytes_ = 0;
 
   // Picking
   bool pickingPivot_ = false;

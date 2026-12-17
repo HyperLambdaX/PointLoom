@@ -15,7 +15,7 @@ final class RecentItems {
     }
 
     static let limit = 10
-    static let defaultKey = "PointLoomRecentItems"
+    nonisolated static let defaultKey = "PointLoomRecentItems"
     private static let legacyKey = "PointloomRecentItems"
 
     private(set) var items: [Item] = []

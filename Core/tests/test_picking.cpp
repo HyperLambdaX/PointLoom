@@ -386,3 +386,22 @@ TEST_CASE("no point at the screen centre: the fallback distance (SPEC 8.7 levels
     CHECK(length(f.cam().pivotWorld - f.cam().eyeWorld) == Approx(oldDistance));
   }
 }
+
+TEST_CASE("with automatic picking off, a rotation turns around the off-screen pivot", "[pick][engine][auto][settings]") {
+  // SPEC 8.7: "设置里可以关掉这个行为" (M7 Settings window).
+  PickFixture f;
+  ViewerSettings settings = f.engine->settings();
+  settings.autoPickOffscreen = false;
+  f.engine->setSettings(settings);
+  CHECK_FALSE(f.engine->settings().autoPickOffscreen);
+  CameraState& cam = f.impl().mutableCamera();
+  cam.pivotWorld = cam.eyeWorld - camera::forward(cam) * 30.0;
+  const Vec3d pivot = f.cam().pivotWorld;
+  const CameraState before = f.cam();
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  CHECK_FALSE(f.impl().awaitingAutoPick());
+  f.pointer(PointerKind::LeftDrag, 840, 500, 40.0f, 0.0f);
+  CHECK(f.cam().yaw != before.yaw);  // applied at once
+  requireNear(f.cam().pivotWorld, pivot, 1e-9);
+  f.pointer(PointerKind::LeftUp, 840, 500);
+}

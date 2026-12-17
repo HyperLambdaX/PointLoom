@@ -116,6 +116,14 @@ void EngineHost::setCanvasTheme(CanvasTheme theme) noexcept { impl_->engine->set
 
 void EngineHost::setEyeDomeLighting(bool enabled) noexcept { impl_->engine->setEyeDomeLighting(enabled); }
 
+void EngineHost::setSettings(const ViewerSettings& settings) noexcept { impl_->engine->setSettings(settings); }
+
+ViewerSettings EngineHost::settings() const noexcept { return impl_->engine->settings(); }
+
+ViewerSettings EngineHost::defaultSettings() const noexcept { return impl_->engine->defaultSettings(); }
+
+void EngineHost::notifyFolderChanged() noexcept { impl_->engine->notifyFolderChanged(); }
+
 void EngineHost::debugLoadSyntheticCloud(uint32_t pointCount) noexcept {
   impl_->engine->debugLoadSyntheticCloud(pointCount);
 }
