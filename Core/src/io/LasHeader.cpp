@@ -143,6 +143,15 @@ bool describeExtraBytes(const std::vector<uint8_t>& vlr, uint32_t extraBytes, st
       f.typeChar = kTypes[base - 1];
       f.size = kSizes[base - 1];
       f.count = type <= 10 ? 1 : type <= 20 ? 2 : 3;
+      const bool hasScale = (options & 0x08u) != 0;
+      const bool hasOffset = (options & 0x10u) != 0;
+      if (hasScale || hasOffset) {
+        f.scaled = true;
+        for (uint32_t c = 0; c < f.count && c < 3; ++c) {
+          if (hasScale) std::memcpy(&f.scale[c], d + 112 + c * 8, 8);
+          if (hasOffset) std::memcpy(&f.offset[c], d + 136 + c * 8, 8);
+        }
+      }
     } else {
       return false;
     }
@@ -388,6 +397,7 @@ LasParseResult parseLasHeader(const uint8_t* d, size_t length, uint64_t fileSize
   }
   addStandardFields(info.pointFormat, info.fields);
   const auto extra = static_cast<uint32_t>(info.recordLength - info.standardRecordLength);
+  info.extraBytesFirstField = static_cast<uint32_t>(info.fields.size());
   if (extra > 0) {
     if (!describeExtraBytes(extraBytesVlr, extra, info.fields)) {
       if (!extraBytesVlr.empty()) warn(h, HeaderWarningCode::ExtraBytesMismatch, {});

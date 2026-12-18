@@ -501,6 +501,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   }
   s.legend.mode = s.colorMode;
   if (overlay() && s.colorMode == ColorMode::ByCloud) fillCloudLegend(s.legend);
+  s.pickedPoint = pickedPoint_;
   fillInspector(s.inspector);
   s.perf.memoryInUseBytes = ledger_.usedBytes();
   s.perf.memoryReservedBytes = ledger_.reservedBytes();

@@ -31,7 +31,8 @@ struct DisplayCloud {
   /// while the allocation lives (shared memory, MemoryModel::Unified).
   const PackedPosition* positionData = nullptr;
   uint64_t pointCount = 0;
-  bool subset = false;  // only part of the blocks was loaded (SPEC 8.1)
+  bool subset = false;
+  bool wideColor = false;  // only part of the blocks was loaded (SPEC 8.1)
   CloudStats stats;
   IndexMap indexMap;
   io::FileRevision revision;  // of the file when it was decoded
