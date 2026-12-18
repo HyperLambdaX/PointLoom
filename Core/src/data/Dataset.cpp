@@ -112,10 +112,10 @@ void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, Fie
     out.label = io::loadAsLabel(fieldPtr(layout.label), f.type) & header.labelMask;
   }
 
-  if (header.isLas() && rawRecord != nullptr && header.las.recordLength > header.las.standardRecordLength) {
-    uint64_t extraOff = header.las.standardRecordLength;
-    for (size_t fi = header.las.extraBytesFirstField; fi < header.las.fields.size(); ++fi) {
-      const io::FieldDescription& f = header.las.fields[fi];
+  if (header.las != nullptr && rawRecord != nullptr && header.las->recordLength > header.las->standardRecordLength) {
+    uint64_t extraOff = header.las->standardRecordLength;
+    for (size_t fi = header.las->extraBytesFirstField; fi < header.las->fields.size(); ++fi) {
+      const io::FieldDescription& f = header.las->fields[fi];
       const uint64_t fieldBytes = uint64_t{f.size} * uint64_t{f.count};
       if (f.size == 0 || f.count == 0 || extraOff > rawRecordBytes || fieldBytes > rawRecordBytes - extraOff) break;
       SourcePointField spf;
