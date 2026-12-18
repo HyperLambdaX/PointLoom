@@ -926,13 +926,19 @@ void Engine::Impl::startStatCheck(FileId file, bool fromReload) {
   const std::filesystem::path path = entry ? workspace_.absolutePath(*entry) : workspace_.root() / singleFileName_;
   const uint64_t epoch = workspaceEpoch_;
   const uint64_t checkId = ++nextStatCheck_;
-  const bool submitted = io_->submit([this, epoch, file, fromReload, path, checkId] {
+  const bool addedFile = entry && entry->groupId == 0;
+  const bool submitted = io_->submit([this, epoch, file, fromReload, path, checkId, addedFile] {
     StatChecked ev;
     ev.epoch = epoch;
     ev.checkId = checkId;
     ev.file = file;
     ev.fromReload = fromReload;
     ev.revision = io::statRevision(path, ev.error);
+    if (addedFile && ev.error.ok()) {
+      std::error_code ec;
+      const auto target = std::filesystem::canonical(path, ec);
+      if (!ec) ev.canonicalPath = target.string();
+    }
     events_.push(std::move(ev));
     notifier_.signalPendingWork();
   });
@@ -984,7 +990,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     return;
   }
   if (e.fromReload || entry->groupId == 0) {
-    if (e.error.ok()) refreshFile(*entry, e.revision);
+    if (e.error.ok()) refreshFile(*entry, e.revision, e.canonicalPath);
     return;
   }
   if (e.error.ok() && e.file != selected_) {

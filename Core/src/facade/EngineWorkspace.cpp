@@ -87,8 +87,16 @@ OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
   if (workspace_.kind() == WorkspaceKind::None) return openFile(utf8Path);
 
   const fs::path path = pathFromUtf8(utf8Path);
+  // A replaced or broken symlink can no longer be found by its previous target.
+  FileId dropped = 0;
+  for (const auto& entry : workspace_.files()) {
+    if (entry.groupId == 0 && entry.fullPath == path) {
+      dropped = entry.id;
+      break;
+    }
+  }
   const auto missing = [&] {
-    const auto* entry = workspace_.find(workspace_.idForCanonicalPath(path));
+    const auto* entry = workspace_.find(dropped ? dropped : workspace_.idForCanonicalPath(path));
     if (entry && entry->groupId == 0) removeFile(entry->id, /*userExcluded=*/false);
     return OpenResult::NotFound;
   };
@@ -113,11 +121,13 @@ OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
   listed.mtimeNs = static_cast<int64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
 
-  bool existed = false;
-  const FileId id = workspace_.addExternalFile(listed, path, &existed);
+  bool existed = dropped != 0;
+  FileId id = existed ? dropped : workspace_.addExternalFile(listed, path, &existed);
   if (existed) {
     pendingStats_.erase(id);  // the drop observed a newer state than an outstanding stat
-    refreshFile(*workspace_.find(id), {listed.size, listed.mtimeNs});
+    const auto target = fs::canonical(path, ec);
+    if (ec) return ec == std::errc::no_such_file_or_directory ? missing() : openError(ec);
+    id = refreshFile(*workspace_.find(id), {listed.size, listed.mtimeNs}, target.string());
   } else {
     scheduleHeaderReads({id});
   }
@@ -473,8 +483,19 @@ void Engine::Impl::invalidateFile(FileId id) {
   }
 }
 
-void Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision revision) {
-  if (!entry.updateRevision(revision)) {
+FileId Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision revision, const std::string& target) {
+  const FileId id = entry.id;
+  const bool targetChanged = entry.groupId == 0 && !target.empty() && target != entry.canonicalPath;
+  if (targetChanged) {
+    const FileId owner = workspace_.retargetAddedFile(entry, target);
+    if (owner != id) {
+      removeFile(id, /*userExcluded=*/false);
+      return owner;
+    }
+    // Different targets can have identical sizes and modification times.
+    if (auto* job = liveJobFor(id)) cancelJob(*job);
+  }
+  if (!entry.updateRevision(revision) && !targetChanged) {
     if (entry.id == selected_ && cancelledStatus_ && requested_ == 0) {
       // The listing may already describe the replacement while the last
       // displayed revision still predates the cancelled reload.
@@ -484,13 +505,14 @@ void Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision rev
         navigate(entry.id, SwitchCamera::Policy, /*debounce=*/false);
       }
     }
-    return;
+    return id;
   }
-  invalidateFile(entry.id);
+  invalidateFile(id);
   entry.meta = workspace::MetaState::Pending;
   entry.header.reset();
-  scheduleHeaderReads({entry.id});
-  reloadChangedFiles({entry.id});
+  scheduleHeaderReads({id});
+  reloadChangedFiles({id});
+  return id;
 }
 
 void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId) {

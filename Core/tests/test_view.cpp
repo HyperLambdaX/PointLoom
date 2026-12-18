@@ -756,11 +756,56 @@ TEST_CASE("Added Files watch both a dropped symlink and its target", "[workspace
   CHECK(std::find(watched.begin(), watched.end(), links.path().string()) != watched.end());
   const auto targetParent = std::filesystem::canonical(outputs.path()).string();
   REQUIRE(std::find(watched.begin(), watched.end(), targetParent) != watched.end());
-  writeTestCloud(target, gridCloud(kHere, 5, 5, 1.0));
-  f.engine->notifyFolderChanged();
-  f.clock.advance(0.31);
-  f.engine->processPendingEvents();
-  f.pump();
+  auto refresh = [&] {
+    f.engine->notifyFolderChanged();
+    f.clock.advance(0.31);
+    f.engine->processPendingEvents();
+    f.pump();
+  };
+  TempDir other;
+  auto output = target;
+  SECTION("in-place update") {
+    CHECK(f.impl().workspace().idForCanonicalPath(link) == added);
+  }
+  SECTION("link replaced with a link to another directory") {
+    output = other.file("next.pcd");
+    writeTestCloud(output, gridCloud(kHere, 4, 4, 1.0));
+    std::filesystem::remove(link);
+    std::filesystem::create_symlink(output, link);
+    SECTION("watch event") {
+      refresh();
+      CHECK(f.impl().workspace().idForCanonicalPath(link) == added);
+    }
+    SECTION("repeated drop before the watch event") {
+      REQUIRE(f.engine->addFile(link.string().c_str(), true) == OpenResult::Opened);
+      f.pump();
+      CHECK(f.impl().workspace().fileCount() == 2);
+    }
+    const auto updated = f.snap().watchedFolders;
+    const auto newParent = std::filesystem::canonical(other.path()).string();
+    CHECK(std::find(updated.begin(), updated.end(), newParent) != updated.end());
+    CHECK(std::find(updated.begin(), updated.end(), targetParent) == updated.end());
+    CHECK(f.impl().workspace().idForCanonicalPath(target) == 0);
+    CHECK(f.impl().workspace().idForCanonicalPath(output) == added);
+    REQUIRE(f.impl().overlayClouds().at(added).pointCount == 16);
+  }
+  SECTION("link now references an existing layer") {
+    output = other.file("existing.pcd");
+    writeTestCloud(output, gridCloud(kHere, 4, 4, 1.0));
+    REQUIRE(f.engine->addFile(output.string().c_str(), true) == OpenResult::Opened);
+    f.pump();
+    const auto owner = f.impl().workspace().idForCanonicalPath(output);
+    std::filesystem::remove(link);
+    std::filesystem::create_symlink(output, link);
+    refresh();
+    CHECK(f.impl().workspace().fileCount() == 2);
+    CHECK(f.impl().workspace().idForCanonicalPath(link) == owner);
+    CHECK(f.impl().overlayClouds().count(added) == 0);
+    CHECK(f.impl().overlayClouds().at(owner).pointCount == 16);
+    return;
+  }
+  writeTestCloud(output, gridCloud(kHere, 5, 5, 1.0));
+  refresh();
   CHECK(f.impl().overlayClouds().at(added).pointCount == 25);
 }
 

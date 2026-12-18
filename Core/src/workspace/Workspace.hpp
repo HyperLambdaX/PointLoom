@@ -78,6 +78,8 @@ class Workspace {
   FileId addExternalFile(const ListedFile& listed, std::filesystem::path fullPath, bool* existedOut = nullptr);
   /// Canonical path lookup across all groups.
   FileId idForCanonicalPath(const std::filesystem::path& fullPath) const;
+  /// Returns the existing owner if another row already references the new target.
+  FileId retargetAddedFile(FileEntry& entry, const std::string& target);
 
   /// Adds listed files that are not known yet (keeps the natural order).
   /// Returns the new entries' ids.

@@ -98,6 +98,16 @@ FileId Workspace::idForCanonicalPath(const std::filesystem::path& fullPath) cons
   return indexById_.count(it->second) != 0 ? it->second : 0;
 }
 
+FileId Workspace::retargetAddedFile(FileEntry& entry, const std::string& target) {
+  const auto owner = idByCanonicalPath_.find(target);
+  if (owner != idByCanonicalPath_.end() && find(owner->second)) return owner->second;
+  idByCanonicalPath_.erase(entry.canonicalPath);
+  entry.canonicalPath = target;
+  idByCanonicalPath_[target] = entry.id;
+  updateAddedFileParents();
+  return entry.id;
+}
+
 FileEntry Workspace::makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath) {
   FileEntry e;
   e.groupId = groupId;
