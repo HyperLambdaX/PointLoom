@@ -296,16 +296,18 @@ struct InspectorView: View {
             if s.pickedPoint.valid {
                 let p = s.pickedPoint
                 let coord = p.sourceLoaded ? p.sourceWorld : p.displayWorld
-                let digits = p.geographic ? 7 : Formatting.coordinateDigits(sourceQuantizationMetres: p.sourceQuantization)
+                let isDegrees = p.horizontalUnit.kind == .Degree
+                let isAngular = isDegrees || p.horizontalUnit.kind == .Grad
+                let digits = isAngular ? 7 : Formatting.coordinateDigits(sourceQuantizationMetres: p.sourceQuantization)
                 let fmt = "%.\(digits)f"
                 let xs = String(format: fmt, Formatting.unsignedZero(coord.x, digits: digits))
                 let ys = String(format: fmt, Formatting.unsignedZero(coord.y, digits: digits))
-                let zDigits = p.geographic ? 4 : digits
+                let zDigits = isAngular ? 4 : digits
                 let zs = String(format: "%.\(zDigits)f", Formatting.unsignedZero(coord.z, digits: zDigits))
                 let hUnit = Formatting.unitSymbol(p.horizontalUnit)
                 let vUnit = Formatting.unitSymbol(p.verticalUnit)
-                let xDisp = p.geographic ? "\(xs)°" : (hUnit == "m" ? xs : "\(xs) \(hUnit)")
-                let yDisp = p.geographic ? "\(ys)°" : (hUnit == "m" ? ys : "\(ys) \(hUnit)")
+                let xDisp = isDegrees ? "\(xs)°" : (hUnit == "m" ? xs : "\(xs) \(hUnit)")
+                let yDisp = isDegrees ? "\(ys)°" : (hUnit == "m" ? ys : "\(ys) \(hUnit)")
                 let zDisp = vUnit == "m" ? zs : "\(zs) \(vUnit)"
                 let note: String? = p.sourceLoading
                     ? "Reading source record…"
