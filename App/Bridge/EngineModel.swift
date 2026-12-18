@@ -23,6 +23,7 @@ struct FileItem: Identifiable, Equatable {
     let id: UInt64
     var groupId: UInt32 = 1
     var groupName: String = ""
+    var fullPath = ""
     let name: String
     let subfolder: String
     let pointCount: UInt64
@@ -651,6 +652,7 @@ final class EngineModel {
                     id: row.id,
                     groupId: row.groupId,
                     groupName: String(row.groupName),
+                    fullPath: String(row.fullPath),
                     name: String(row.name),
                     subfolder: String(row.subfolder),
                     pointCount: row.pointCount,

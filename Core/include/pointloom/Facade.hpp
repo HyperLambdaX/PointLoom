@@ -201,6 +201,7 @@ enum class ToastKind : uint8_t {
   NotEnoughMemory,      // overlay mode: a display toggle was refused; hide other clouds first (SPEC 8.8)
   CloudsHidden,         // entering overlay mode: some clouds did not fit and were left hidden
   AddedOutsideView,     // a cloud added via viewport drop lies outside the current view
+  PivotReset,           // restored the active cloud's robust center without framing
 };
 
 /// A short-lived notice. `serial` changes every time a toast is raised, so the
@@ -235,6 +236,7 @@ struct FileRow {
   uint32_t groupId = 0;
   std::string groupName;
   std::string name;
+  std::string fullPath;
   std::string subfolder;
   uint64_t pointCount = 0;
   uint64_t fileBytes = 0;
@@ -266,6 +268,7 @@ struct HudInfo {
   bool displayedRemoved = false;  // dimmed fallback after its row disappeared
   int32_t index = 0;
   int32_t total = 0;
+  uint32_t visibleCount = 0;  // checked clouds in Overlay, including pending loads
   uint64_t sourcePointCount = 0;
   uint64_t loadedPointCount = 0;
   Vec3d extent;                     // robust bounding box size, in the cloud's units

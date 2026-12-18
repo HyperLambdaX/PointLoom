@@ -43,6 +43,7 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertEqual(model.selectedFile, a)
         XCTAssertEqual(table.selectedRow, 0)
         XCTAssertTrue(model.snapshot.hud.alignmentNotVerified)
+        XCTAssertEqual(model.snapshot.hud.visibleCount, 2)
         XCTAssertTrue(Formatting.hudLines(model.snapshot, compact: true).first?.hasPrefix("Active file 1 of 3 · ") == true)
 
         // The active row's checkbox hides it: b, the nearest visible one, becomes active.
@@ -56,6 +57,7 @@ final class OverlayUiTests: XCTestCase {
         XCTAssertTrue(spin { model.selectedFile == 0 })
         XCTAssertEqual(model.snapshot.hud.status, .NoVisibleClouds)
         XCTAssertEqual(Formatting.hudLines(model.snapshot), ["No visible clouds"])
+        XCTAssertEqual(model.snapshot.hud.visibleCount, 0)
 
         // Turned on with nothing visible, a cloud becomes the active one.
         click(try checkbox(row: 2, in: table))

@@ -96,18 +96,18 @@ struct InspectorView: View {
                         row("Y", picked.y)
                         row("Z", picked.z)
                         HStack {
-                            if let note = picked.precisionNote {
-                                Text(note)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(picked.precisionNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Spacer(minLength: 6)
                             Button {
+                                guard let text = picked.copyText else { return }
                                 NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(picked.copyText, forType: .string)
+                                NSPasteboard.general.setString(text, forType: .string)
                             } label: {
                                 Label("Copy XYZ", systemImage: "doc.on.doc")
                             }
+                            .disabled(picked.copyText == nil)
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
                         }
@@ -261,8 +261,8 @@ struct InspectorView: View {
             let x: String
             let y: String
             let z: String
-            let copyText: String
-            let precisionNote: String?
+            let copyText: String?
+            let precisionNote: String
             let intensity: String?
             let rgb: PickedRgb?
             let label: String?
@@ -309,9 +309,9 @@ struct InspectorView: View {
                 let xDisp = isDegrees ? "\(xs)°" : (hUnit == "m" ? xs : "\(xs) \(hUnit)")
                 let yDisp = isDegrees ? "\(ys)°" : (hUnit == "m" ? ys : "\(ys) \(hUnit)")
                 let zDisp = vUnit == "m" ? zs : "\(zs) \(vUnit)"
-                let note: String? = p.sourceLoading
+                let note = p.sourceLoading
                     ? "Reading source record…"
-                    : (p.sourceLoaded ? "Source precision" : "Display precision (float32)")
+                    : (p.sourceLoaded ? "Source precision" : "Display precision only (float32)")
                 let idxLabel = p.hasSourceIndex ? "Source Index" : "Display Index"
                 let idxVal = "#\((p.hasSourceIndex ? p.sourceIndex : p.displayIndex).formatted(.number))"
                 let intensityStr: String? = p.hasIntensity
@@ -346,7 +346,7 @@ struct InspectorView: View {
                     indexLabel: idxLabel,
                     indexValue: idxVal,
                     x: xDisp, y: yDisp, z: zDisp,
-                    copyText: "\(xs), \(ys), \(zs)",
+                    copyText: p.sourceLoading ? nil : "\(xs), \(ys), \(zs)",
                     precisionNote: note,
                     intensity: intensityStr,
                     rgb: rgbVal,

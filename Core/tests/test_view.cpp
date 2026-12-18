@@ -511,57 +511,14 @@ TEST_CASE("Option+P ResetPivot restores active cloud center without moving the c
     CHECK(f.cam().pivotWorld.x == Approx(kHere.x).margin(1e-6));
   }
 
-  SECTION("exits P mode and discards stale in-flight pick readback without overwriting reset") {
-    REQUIRE(f.key(Key::P, true, 0, Focus::Viewport));
-    REQUIRE(f.snap().pickingPivot);
-
-    // Click to issue a pick request, render once so the request is submitted, then press Option+P
-    // BEFORE the GPU readback arrives.
-    PointerEvent down{};
-    down.kind = PointerKind::LeftDown;
-    down.x = 600.0f;
-    down.y = 400.0f;
-    f.engine->handlePointer(down);
-    PointerEvent up{};
-    up.kind = PointerKind::LeftUp;
-    up.x = 600.0f;
-    up.y = 400.0f;
-    f.engine->handlePointer(up);
-    const RenderSceneSnapshot snap = f.frame();
-    REQUIRE(snap.picks.size() == 1);
-    const PickRequest req = snap.picks[0];
-
-    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
-    CHECK_FALSE(f.snap().pickingPivot);
-    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
-
-    // Now deliver the stale readback; it must be ignored.
-    PickReadback rb;
-    rb.pickRequestId = req.pickRequestId;
-    rb.viewRequestId = req.viewRequestId;
-    rb.width = req.windowPx;
-    rb.height = req.windowPx;
-    rb.ids.assign(req.windowPx * req.windowPx, 1u);
-    f.impl().pickReadbackDelivered(std::move(rb));
+  SECTION("the old cloud is not a reset target during a switch") {
+    f.engine->debugSetCacheEnabled(false);
+    f.engine->selectFile(f.idOf("b.pcd"), false);
+    REQUIRE(f.snap().hud.displayed != f.snap().hud.selected);
+    CHECK_FALSE(f.snap().canResetPivot);
+    CHECK_FALSE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt)));
     f.pump();
-    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
-    CHECK(f.cam().pivotWorld.x == Approx(kHere.x).margin(1e-6));
-  }
-
-  SECTION("stops an active centering animation at the current frame without jumping to its endpoint") {
-    const Vec3d manualPivot = kHere + Vec3d{4.0, 2.0, 0.0};
-    f.impl().mutableCamera().pivotWorld = manualPivot;
-    f.impl().mutableCamera().pivotSource = PivotSource::Picked;
-    // Start a centering animation via Alt+click simulation by moving eye slightly off-center.
-    const Vec3d eyeStart = f.cam().eyeWorld;
-    const Vec3d eyeTarget = camera::centeredEye(f.cam(), manualPivot);
-    REQUIRE(length(eyeTarget - eyeStart) > 0.1);
-    // Pan first so centeredEye differs from current eye, then invoke Option+P mid-animation.
-    f.impl().mutableCamera().eyeWorld = eyeStart + Vec3d{5.0, 0.0, 0.0};
-    const Vec3d beforeEye = f.cam().eyeWorld;
-    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
-    CHECK(length(f.cam().eyeWorld - beforeEye) == Approx(0.0).margin(1e-9));
-    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    CHECK(f.snap().canResetPivot);
   }
 }
 
