@@ -1,45 +1,148 @@
 #include "workspace/Workspace.hpp"
 
 #include <algorithm>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 
 #include "workspace/NaturalSort.hpp"
 
 namespace pointloom::workspace {
+namespace {
+
+std::string canonicalKey(const std::filesystem::path& p) {
+  std::error_code ec;
+  const auto canon = std::filesystem::weakly_canonical(p, ec);
+  return (ec ? p.lexically_normal() : canon).string();
+}
+
+std::string folderDisplayName(const std::filesystem::path& root) {
+  std::string n = root.filename().string();
+  if (n.empty()) n = root.parent_path().filename().string();
+  if (n.empty()) n = root.string();
+  return n;
+}
+
+}  // namespace
 
 void Workspace::reset(WorkspaceKind kind, std::filesystem::path root) {
   kind_ = kind;
   root_ = std::move(root);
+  groups_.clear();
+  nextGroupId_ = 1;
+  if (kind != WorkspaceKind::None && !root_.empty()) {
+    WorkspaceGroup g;
+    g.id = nextGroupId_++;
+    g.name = folderDisplayName(root_);
+    g.root = root_;
+    g.canonicalRoot = canonicalKey(root_);
+    g.isAddedFiles = false;
+    groups_.push_back(std::move(g));
+  }
   files_.clear();
   indexById_.clear();
   idByPath_.clear();
+  idByCanonicalPath_.clear();
+  excludedCanonicalPaths_.clear();
   query_ = {};
   navigation_.clear();
   navigationIndex_.clear();
   touch();
 }
 
-FileEntry Workspace::makeEntry(const ListedFile& listed) {
+const WorkspaceGroup* Workspace::findGroup(uint32_t groupId) const noexcept {
+  for (const auto& g : groups_) {
+    if (g.id == groupId) return &g;
+  }
+  return nullptr;
+}
+
+uint32_t Workspace::groupOrder(uint32_t groupId) const noexcept {
+  if (groupId == 0) return 0xFFFFFFFFu;  // Added Files always last
+  for (uint32_t i = 0; i < groups_.size(); ++i) {
+    if (groups_[i].id == groupId) return i;
+  }
+  return 0xFFFFFFFEu;
+}
+
+uint32_t Workspace::addFolderGroup(std::filesystem::path root) {
+  const std::string key = canonicalKey(root);
+  for (const auto& g : groups_) {
+    if (!g.isAddedFiles && g.canonicalRoot == key) return g.id;
+  }
+  WorkspaceGroup g;
+  g.id = nextGroupId_++;
+  g.name = folderDisplayName(root);
+  g.root = std::move(root);
+  g.canonicalRoot = key;
+  g.isAddedFiles = false;
+  auto addedIt = std::find_if(groups_.begin(), groups_.end(), [](const WorkspaceGroup& x) { return x.isAddedFiles; });
+  groups_.insert(addedIt, std::move(g));
+  if (kind_ == WorkspaceKind::SingleFile) kind_ = WorkspaceKind::Folder;
+  touch();
+  return nextGroupId_ - 1;
+}
+
+FileId Workspace::idForCanonicalPath(const std::filesystem::path& fullPath) const {
+  const auto it = idByCanonicalPath_.find(canonicalKey(fullPath));
+  if (it == idByCanonicalPath_.end()) return 0;
+  return indexById_.count(it->second) != 0 ? it->second : 0;
+}
+
+FileEntry Workspace::makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath) {
   FileEntry e;
+  e.groupId = groupId;
+  if (const WorkspaceGroup* g = findGroup(groupId)) {
+    e.groupName = g->name;
+  } else if (groupId == 0) {
+    e.groupName = "Added Files";
+  }
+  e.fullPath = fullPath;
+  e.canonicalPath = canonicalKey(fullPath);
   e.relativePath = listed.relativePath;
   const size_t slash = e.relativePath.rfind('/');
   e.name = slash == std::string::npos ? e.relativePath : e.relativePath.substr(slash + 1);
   e.subfolder = slash == std::string::npos ? std::string() : e.relativePath.substr(0, slash);
   e.fileBytes = listed.size;
   e.listedMtimeNs = listed.mtimeNs;
-  // The same relative path keeps its FileId for the life of the workspace.
-  auto [it, inserted] = idByPath_.try_emplace(e.relativePath, nextId_);
+
+  auto [it, inserted] = idByCanonicalPath_.try_emplace(e.canonicalPath, nextId_);
   if (inserted) ++nextId_;
   e.id = it->second;
+  if (groupId == 1) idByPath_[e.relativePath] = e.id;
   return e;
 }
 
-std::vector<FileId> Workspace::addListed(const std::vector<ListedFile>& files) {
+FileId Workspace::addExternalFile(const ListedFile& listed, std::filesystem::path fullPath, bool* existedOut) {
+  excludedCanonicalPaths_.erase(canonicalKey(fullPath));
+  if (const FileId existing = idForCanonicalPath(fullPath); existing != 0 && indexById_.count(existing) != 0) {
+    if (existedOut) *existedOut = true;
+    return existing;
+  }
+  if (existedOut) *existedOut = false;
+  if (findGroup(0) == nullptr) {
+    WorkspaceGroup g;
+    g.id = 0;
+    g.name = "Added Files";
+    g.isAddedFiles = true;
+    groups_.push_back(std::move(g));
+  }
+  files_.push_back(makeEntry(listed, 0, fullPath));
+  const FileId id = files_.back().id;
+  indexById_[id] = files_.size() - 1;
+  rebuild();
+  return id;
+}
+
+std::vector<FileId> Workspace::addListed(const std::vector<ListedFile>& files, uint32_t groupId) {
+  const WorkspaceGroup* g = findGroup(groupId);
+  const std::filesystem::path base = g != nullptr ? g->root : root_;
   std::vector<FileId> added;
   for (const ListedFile& f : files) {
-    if (const FileId known = idForRelativePath(f.relativePath); known != 0 && indexById_.count(known) != 0) continue;
-    files_.push_back(makeEntry(f));
+    const std::filesystem::path full = base / std::filesystem::path(f.relativePath);
+    if (excludedCanonicalPaths_.count(canonicalKey(full)) != 0) continue;
+    if (const FileId existing = idForCanonicalPath(full); existing != 0 && indexById_.count(existing) != 0) continue;
+    files_.push_back(makeEntry(f, groupId, full));
     indexById_[files_.back().id] = files_.size() - 1;
     added.push_back(files_.back().id);
   }
@@ -47,8 +150,11 @@ std::vector<FileId> Workspace::addListed(const std::vector<ListedFile>& files) {
   return added;
 }
 
-Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& complete) {
+Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& complete, uint32_t groupId) {
   MergeResult r;
+  const WorkspaceGroup* g = findGroup(groupId);
+  const std::filesystem::path base = g != nullptr ? g->root : root_;
+
   std::unordered_set<std::string> present;
   present.reserve(complete.size());
   for (const ListedFile& f : complete) present.insert(f.relativePath);
@@ -56,7 +162,7 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
   std::vector<FileEntry> kept;
   kept.reserve(files_.size());
   for (FileEntry& e : files_) {
-    if (present.count(e.relativePath) == 0) {
+    if (e.groupId == groupId && present.count(e.relativePath) == 0) {
       r.removed.push_back(e.id);
     } else {
       kept.push_back(std::move(e));
@@ -67,7 +173,9 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
   for (size_t i = 0; i < files_.size(); ++i) indexById_[files_[i].id] = i;
 
   for (const ListedFile& f : complete) {
-    const FileId known = idForRelativePath(f.relativePath);
+    const std::filesystem::path full = base / std::filesystem::path(f.relativePath);
+    if (excludedCanonicalPaths_.count(canonicalKey(full)) != 0) continue;
+    const FileId known = idForCanonicalPath(full);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
       const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
@@ -78,7 +186,7 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
       }
       continue;
     }
-    files_.push_back(makeEntry(f));
+    files_.push_back(makeEntry(f, groupId, full));
     indexById_[files_.back().id] = files_.size() - 1;
     r.added.push_back(files_.back().id);
   }
@@ -86,10 +194,22 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
   return r;
 }
 
-void Workspace::remove(FileId id) {
+void Workspace::pruneEmptyAddedGroup() {
+  const bool hasAdded = std::any_of(files_.begin(), files_.end(), [](const FileEntry& e) { return e.groupId == 0; });
+  if (!hasAdded) {
+    groups_.erase(std::remove_if(groups_.begin(), groups_.end(), [](const WorkspaceGroup& g) { return g.isAddedFiles; }),
+                  groups_.end());
+  }
+}
+
+void Workspace::remove(FileId id, bool userExcluded) {
   auto it = indexById_.find(id);
   if (it == indexById_.end()) return;
+  if (userExcluded && !files_[it->second].canonicalPath.empty()) {
+    excludedCanonicalPaths_.insert(files_[it->second].canonicalPath);
+  }
   files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(it->second));
+  pruneEmptyAddedGroup();
   rebuild();
 }
 
@@ -109,6 +229,7 @@ FileId Workspace::idForRelativePath(std::string_view relativePath) const noexcep
 }
 
 std::filesystem::path Workspace::absolutePath(const FileEntry& entry) const {
+  if (!entry.fullPath.empty()) return entry.fullPath;
   return root_ / std::filesystem::path(entry.relativePath);
 }
 
@@ -145,25 +266,27 @@ FileId Workspace::replacementFor(FileId removed, const std::vector<FileId>& oldN
     --it;
     if (present(*it)) return *it;
   }
-  // All the old neighbours disappeared (for example a folder-wide rename).
   return stillPresent.empty() ? 0 : stillPresent.front();
 }
 
 void Workspace::rebuild() {
-  std::sort(files_.begin(), files_.end(),
-            [](const FileEntry& a, const FileEntry& b) { return naturalLess(a.relativePath, b.relativePath); });
+  std::sort(files_.begin(), files_.end(), [this](const FileEntry& a, const FileEntry& b) {
+    const uint32_t ga = groupOrder(a.groupId);
+    const uint32_t gb = groupOrder(b.groupId);
+    if (ga != gb) return ga < gb;
+    return naturalLess(a.relativePath, b.relativePath);
+  });
   indexById_.clear();
   navigation_.clear();
   navigationIndex_.clear();
   for (size_t i = 0; i < files_.size(); ++i) {
     FileEntry& e = files_[i];
     indexById_[e.id] = i;
+    e.matches.clear();
     if (matchesAll(query_, e.relativePath)) {
       e.matches = nameMatches(query_, e.name);
-      navigationIndex_[e.id] = static_cast<int>(navigation_.size());
+      navigationIndex_[e.id] = navigation_.size();
       navigation_.push_back(e.id);
-    } else {
-      e.matches.clear();
     }
   }
   touch();

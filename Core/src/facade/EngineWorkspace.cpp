@@ -82,6 +82,126 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
   return OpenResult::Opened;
 }
 
+OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
+  if (shutDown_ || utf8Path == nullptr || *utf8Path == '\0') return OpenResult::Failed;
+  if (workspace_.kind() == WorkspaceKind::None) return openFile(utf8Path);
+
+  const fs::path path = pathFromUtf8(utf8Path);
+  std::error_code ec;
+  const fs::file_status status = fs::status(path, ec);
+  if (status.type() == fs::file_type::not_found) return OpenResult::NotFound;
+  if (ec) return openError(ec);
+  if (!fs::is_regular_file(status)) return OpenResult::NotAFile;
+  {
+    io::ReadOnlyFile probe;
+    const io::ReadError e = probe.open(path);
+    if (e.code == io::ReadErrorCode::NotFound) return OpenResult::NotFound;
+    if (!e.ok()) return e.sysErrno == EACCES || e.sysErrno == EPERM ? OpenResult::AccessDenied : OpenResult::Failed;
+  }
+
+  workspace::ListedFile listed;
+  listed.relativePath = path.filename().string();
+  listed.size = fs::file_size(path, ec);
+  const auto mtime = fs::last_write_time(path, ec);
+  if (!ec) {
+    listed.mtimeNs = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
+  }
+
+  bool existed = false;
+  const FileId id = workspace_.addExternalFile(listed, path, &existed);
+  if (!existed) scheduleHeaderReads({id});
+
+  if (overlayInViewport) {
+    if (!overlay()) enterOverlayMode();
+    if (displayed_ && id != selected_) pendingOutsideViewCheck_.insert(id);
+    if (id != selected_) {
+      setVisible(id, true);
+      if (auto it = overlayClouds_.find(id); it != overlayClouds_.end()) {
+        if (pendingOutsideViewCheck_.erase(id) > 0 && viewport_.valid() &&
+            !boundsVisibleInFrustum(it->second.stats.robustBounds)) {
+          raiseToast(ToastKind::AddedOutsideView);
+        }
+      }
+    }
+  } else if (existed) {
+    selectFile(id, false);
+  }
+  markUiChanged();
+  return OpenResult::Opened;
+}
+
+OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport) {
+  if (shutDown_ || utf8Path == nullptr || *utf8Path == '\0') return OpenResult::Failed;
+  if (workspace_.kind() == WorkspaceKind::None) return openFolder(utf8Path);
+
+  const fs::path path = pathFromUtf8(utf8Path);
+  std::error_code ec;
+  const fs::file_status status = fs::status(path, ec);
+  if (status.type() == fs::file_type::not_found) return OpenResult::NotFound;
+  if (ec) return openError(ec);
+  if (!fs::is_directory(status)) return OpenResult::NotAFolder;
+  { fs::directory_iterator probe(path, ec); }
+  if (ec) return openError(ec);
+
+  const uint32_t groupId = workspace_.addFolderGroup(path);
+  if (overlayInViewport && !overlay()) enterOverlayMode();
+  if (walking_) {
+    pendingWalkGroups_.push_back(PendingWalk{groupId, false, overlayInViewport});
+  } else {
+    startWalk(false, groupId, overlayInViewport);
+  }
+  markUiChanged();
+  return OpenResult::Opened;
+}
+
+void Engine::Impl::removeFile(FileId id) {
+  if (shutDown_ || id == 0 || workspace_.find(id) == nullptr) return;
+  const std::vector<FileId> oldNavigation = workspace_.navigation();
+  const std::vector<FileId> oldRows = rowOrder();
+
+  pendingStats_.erase(id);
+  pendingOutsideViewCheck_.erase(id);
+  evictCached(id);
+  releaseOverlayCloud(id, false);
+  if (LoadJob* job = liveJobFor(id); job != nullptr) cancelJob(*job);
+  visible_.erase(id);
+  overlayVisible_.erase(id);
+  retryVisible_.erase(id);
+  sweepJobs();
+
+  workspace_.remove(id, /*userExcluded=*/true);
+
+  if (selected_ == id) {
+    const FileId replacement = overlay() ? nearestVisible(oldRows, id)
+                                         : workspace_.replacementFor(id, oldNavigation, workspace_.navigation());
+    if (replacement != 0) {
+      navigate(replacement, SwitchCamera::Policy, /*debounce=*/false);
+    } else {
+      dropLoadRequests();
+      selected_ = 0;
+      requested_ = 0;
+    }
+  }
+  if (displayed_ && displayed_->file == id && selected_ == 0) {
+    releaseCloud(*displayed_);
+    displayed_.reset();
+  }
+  if (workspace_.fileCount() == 0 && workspace_.groups().empty()) {
+    beginWorkspace(WorkspaceKind::None, {});
+    return;
+  }
+  workspace_.touch();
+  markUiChanged();
+  requestRedraw();
+  jobEnded();
+}
+
+void Engine::Impl::clearWorkspace() {
+  if (shutDown_) return;
+  beginWorkspace(WorkspaceKind::None, {});
+}
+
 void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool keepDisplayed) {
   ++workspaceEpoch_;
   timers_.cancel(TimerKind::FolderRefresh);  // a change in the old folder
@@ -122,6 +242,8 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   walking_ = false;
   autoSelectAfterWalk_ = false;
   refreshListing_.clear();
+  pendingWalkGroups_.clear();
+  pendingOutsideViewCheck_.clear();
   pendingHeaderReads_ = 0;
   selected_ = 0;
   requested_ = 0;
@@ -139,22 +261,25 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
 
 // ---- Scanning -------------------------------------------------------------------
 
-void Engine::Impl::startWalk(bool refresh) {
+void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan) {
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   auto cancel = std::make_shared<std::atomic<bool>>(false);
   scanCancel_ = cancel;
   const uint64_t scanId = ++scanId_;
   const uint64_t epoch = workspaceEpoch_;
-  const fs::path root = workspace_.root();
+  const workspace::WorkspaceGroup* grp = workspace_.findGroup(groupId);
+  const fs::path root = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
   walking_ = true;
   refreshListing_.clear();
-  const bool submitted = io_->submit([this, root, epoch, scanId, refresh, cancel] {
+  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, overlayOnScan, cancel] {
     workspace::walkFolder(root, *cancel, kListingBatch,
                           [&](std::vector<workspace::ListedFile>&& batch, bool done, bool complete) {
                             ScanListed ev;
                             ev.epoch = epoch;
                             ev.scanId = scanId;
+                            ev.groupId = groupId;
                             ev.refresh = refresh;
+                            ev.overlayOnScan = overlayOnScan;
                             ev.done = done;
                             ev.complete = complete;
                             ev.files = std::move(batch);
@@ -178,17 +303,21 @@ void Engine::Impl::schedulePendingHeaders() {
 
 void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
   for (size_t begin = 0; begin < ids.size(); begin += kHeaderBatch) {
+    const uint64_t batchId = ++headerBatchId_;
     std::vector<std::pair<FileId, fs::path>> batch;
     for (size_t k = begin; k < std::min(ids.size(), begin + kHeaderBatch); ++k) {
-      if (const workspace::FileEntry* e = workspace_.find(ids[k])) batch.emplace_back(e->id, workspace_.absolutePath(*e));
+      if (workspace::FileEntry* e = workspace_.find(ids[k])) {
+        e->headerBatchId = batchId;
+        batch.emplace_back(e->id, workspace_.absolutePath(*e));
+      }
     }
     if (batch.empty()) continue;
     const uint64_t epoch = workspaceEpoch_;
     const std::shared_ptr<std::atomic<bool>> cancel = scanCancel_;
-    const bool submitted = io_->submit([this, epoch, scanId = scanId_, cancel, batch = std::move(batch)] {
+    const bool submitted = io_->submit([this, epoch, batchId, cancel, batch = std::move(batch)] {
       HeadersRead ev;
       ev.epoch = epoch;
-      ev.scanId = scanId;
+      ev.scanId = batchId;
       for (const auto& [id, path] : batch) {
         if (cancel && cancel->load(std::memory_order_relaxed)) break;
         ev.results.push_back(workspace::readHeaderFor(id, path));
@@ -210,14 +339,32 @@ void Engine::Impl::handleEvent(ScanListed& e) {
     std::vector<workspace::ListedFile> listing = std::move(refreshListing_);
     refreshListing_.clear();
     if (e.complete) {
-      applyRefresh(listing);
+      applyRefresh(listing, e.groupId);
     } else {
-      workspace_.addListed(listing);  // partial walk: add, never remove
+      workspace_.addListed(listing, e.groupId);  // partial walk: add, never remove
       schedulePendingHeaders();
     }
   } else {
-    const std::vector<FileId> added = workspace_.addListed(e.files);
+    const std::vector<FileId> added = workspace_.addListed(e.files, e.groupId);
     scheduleHeaderReads(added);
+    if (e.overlayOnScan && !e.files.empty()) {
+      if (!overlay()) enterOverlayMode();
+      const workspace::WorkspaceGroup* grp = workspace_.findGroup(e.groupId);
+      const fs::path base = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
+      for (const auto& f : e.files) {
+        const FileId id = workspace_.idForCanonicalPath(base / fs::path(f.relativePath));
+        if (id == 0 || workspace_.find(id) == nullptr) continue;
+        if (id != selected_) {
+          if (displayed_) pendingOutsideViewCheck_.insert(id);
+          setVisible(id, true);
+          if (auto ov = overlayClouds_.find(id); ov != overlayClouds_.end() &&
+              pendingOutsideViewCheck_.erase(id) > 0 && viewport_.valid()) {
+            const Bounds3d b = ov->second.stats.robustBounds;
+            if (!boundsVisibleInFrustum(b)) raiseToast(ToastKind::AddedOutsideView);
+          }
+        }
+      }
+    }
   }
 
   // A refresh can supersede the initial listing, including a Browse Enclosing Folder.
@@ -229,7 +376,11 @@ void Engine::Impl::handleEvent(ScanListed& e) {
       navigate(workspace_.navigation().front(), SwitchCamera::Policy, /*debounce=*/false);
     }
     autoSelectAfterWalk_ = false;
-    if (folderDirtyDuringWalk_) {
+    if (!pendingWalkGroups_.empty()) {
+      const PendingWalk next = pendingWalkGroups_.front();
+      pendingWalkGroups_.erase(pendingWalkGroups_.begin());
+      startWalk(next.refresh, next.groupId, next.overlayOnScan);
+    } else if (folderDirtyDuringWalk_) {
       folderDirtyDuringWalk_ = false;
       if (workspace_.kind() != WorkspaceKind::None) {
         const double t = now();
@@ -244,13 +395,9 @@ void Engine::Impl::handleEvent(ScanListed& e) {
 void Engine::Impl::handleEvent(HeadersRead& e) {
   if (e.epoch != workspaceEpoch_) return;
   if (pendingHeaderReads_ > 0) --pendingHeaderReads_;
-  if (e.scanId != scanId_) {
-    markUiChanged();
-    return;
-  }
   for (workspace::HeaderReadResult& r : e.results) {
     workspace::FileEntry* entry = workspace_.find(r.id);
-    if (entry == nullptr || entry->meta != workspace::MetaState::Pending) continue;
+    if (entry == nullptr || entry->meta != workspace::MetaState::Pending || entry->headerBatchId != e.scanId) continue;
     entry->metaRevision = r.revision;
     if (entry->loadFailed && r.revision != entry->loadFailedRevision) entry->loadFailed = false;
     if (r.error.ok()) {
@@ -276,9 +423,20 @@ void Engine::Impl::reloadFolder() {
   folderDirtySince_.reset();
   folderDirtyDuringWalk_ = false;
   switch (workspace_.kind()) {
-    case WorkspaceKind::Folder:
-      startWalk(true);
+    case WorkspaceKind::Folder: {
+      pendingWalkGroups_.clear();
+      uint32_t firstGroup = 0;
+      for (const auto& g : workspace_.groups()) {
+        if (g.isAddedFiles) continue;
+        if (firstGroup == 0) {
+          firstGroup = g.id;
+        } else {
+          pendingWalkGroups_.push_back(PendingWalk{g.id, true});
+        }
+      }
+      if (firstGroup != 0) startWalk(true, firstGroup);
       break;
+    }
     case WorkspaceKind::SingleFile:
       startStatCheck(workspace_.idForRelativePath(singleFileName_), true);
       break;
@@ -287,10 +445,10 @@ void Engine::Impl::reloadFolder() {
   }
 }
 
-void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing) {
+void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId) {
   const std::vector<FileId> oldNavigation = workspace_.navigation();
   const std::vector<FileId> oldRows = rowOrder();
-  const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing);
+  const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing, groupId);
 
   // Removed and changed files: their cached clouds and loads are out of date.
   for (const std::vector<FileId>* ids : {&r.removed, &r.changed}) {
@@ -533,6 +691,43 @@ void Engine::Impl::navigate(FileId target, SwitchCamera camera, bool debounce) {
   }
 }
 
+bool Engine::Impl::boundsVisibleInFrustum(const Bounds3d& b) const noexcept {
+  if (b.empty() || !viewport_.valid()) return true;
+  if (camera_.eyeWorld.x >= b.min.x && camera_.eyeWorld.x <= b.max.x &&
+      camera_.eyeWorld.y >= b.min.y && camera_.eyeWorld.y <= b.max.y &&
+      camera_.eyeWorld.z >= b.min.z && camera_.eyeWorld.z <= b.max.z) {
+    return true;
+  }
+  const double xs[2] = {b.min.x, b.max.x};
+  const double ys[2] = {b.min.y, b.max.y};
+  const double zs[2] = {b.min.z, b.max.z};
+  bool anyInFront = false;
+  double minX = std::numeric_limits<double>::infinity();
+  double maxX = -std::numeric_limits<double>::infinity();
+  double minY = std::numeric_limits<double>::infinity();
+  double maxY = -std::numeric_limits<double>::infinity();
+  const auto consider = [&](Vec3d p) {
+    const ScreenPoint s = camera::project(camera_, viewport_, p);
+    if (!s.inFront) return;
+    anyInFront = true;
+    minX = std::min(minX, s.x);
+    maxX = std::max(maxX, s.x);
+    minY = std::min(minY, s.y);
+    maxY = std::max(maxY, s.y);
+  };
+  consider(b.center());
+  for (int ix = 0; ix < 2; ++ix) {
+    for (int iy = 0; iy < 2; ++iy) {
+      for (int iz = 0; iz < 2; ++iz) {
+        consider(Vec3d{xs[ix], ys[iy], zs[iz]});
+      }
+    }
+  }
+  if (!anyInFront) return false;
+  return maxX >= 0.0 && minX <= static_cast<double>(viewport_.widthPx) &&
+         maxY >= 0.0 && minY <= static_cast<double>(viewport_.heightPx);
+}
+
 // ---- Rows ---------------------------------------------------------------------------
 
 std::vector<FileRow> Engine::Impl::fileRows() const {
@@ -544,6 +739,8 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     if (e == nullptr) continue;
     FileRow row;
     row.id = id;
+    row.groupId = e->groupId;
+    row.groupName = e->groupName;
     row.name = e->name;
     row.subfolder = e->subfolder;
     row.pointCount = e->header ? e->header->pointCount() : 0;

@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "io/CloudHeader.hpp"
@@ -21,8 +22,20 @@ namespace pointloom::workspace {
 
 enum class MetaState : uint8_t { Pending, Ready, Failed };
 
+struct WorkspaceGroup {
+  uint32_t id = 0;            // 0 = Added Files, >= 1 = folder group
+  std::string name;           // folder basename or "Added Files"
+  std::filesystem::path root; // empty for Added Files
+  std::string canonicalRoot;
+  bool isAddedFiles = false;
+};
+
 struct FileEntry {
   FileId id = 0;
+  uint32_t groupId = 1;
+  std::string groupName;
+  std::filesystem::path fullPath;
+  std::string canonicalPath;
   std::string relativePath;  // UTF-8, '/'-separated
   std::string name;          // last path component
   std::string subfolder;     // relative directory; empty at the top level
@@ -30,6 +43,7 @@ struct FileEntry {
   int64_t listedMtimeNs = 0;
 
   MetaState meta = MetaState::Pending;
+  uint64_t headerBatchId = 0;
   std::shared_ptr<const io::CloudHeader> header;  // when meta == Ready
   io::ReadError metaError;                      // when meta == Failed
   io::FileRevision metaRevision;                // revision of the last header read
@@ -54,21 +68,30 @@ class Workspace {
   /// Every file, matching the search or not, in natural order.
   const std::vector<FileEntry>& files() const noexcept { return files_; }
 
+  const std::vector<WorkspaceGroup>& groups() const noexcept { return groups_; }
+  const WorkspaceGroup* findGroup(uint32_t groupId) const noexcept;
+  /// Adds a folder group (or returns the existing group id for the same canonical path).
+  uint32_t addFolderGroup(std::filesystem::path root);
+  /// Adds one external file into the "Added Files" group (or returns its existing FileId).
+  FileId addExternalFile(const ListedFile& listed, std::filesystem::path fullPath, bool* existedOut = nullptr);
+  /// Canonical path lookup across all groups.
+  FileId idForCanonicalPath(const std::filesystem::path& fullPath) const;
+
   /// Adds listed files that are not known yet (keeps the natural order).
   /// Returns the new entries' ids.
-  std::vector<FileId> addListed(const std::vector<ListedFile>& files);
+  std::vector<FileId> addListed(const std::vector<ListedFile>& files, uint32_t groupId = 1);
 
   struct MergeResult {
     std::vector<FileId> added;
     std::vector<FileId> changed;  // size or modification time differs from the last listing
     std::vector<FileId> removed;
   };
-  /// Reconciles with a complete new listing (Reload Folder): files keep their
-  /// FileId by relative path, new files are added, missing ones removed.
-  MergeResult mergeListing(const std::vector<ListedFile>& complete);
+  /// Reconciles one folder group with a complete new listing (Reload Folder):
+  /// files keep their FileId, other groups and Added Files are untouched.
+  MergeResult mergeListing(const std::vector<ListedFile>& complete, uint32_t groupId = 1);
 
   /// Removes one file (single-file mode, the file disappeared).
-  void remove(FileId id);
+  void remove(FileId id, bool userExcluded = false);
 
   FileEntry* find(FileId id) noexcept;
   const FileEntry* find(FileId id) const noexcept;
@@ -102,13 +125,19 @@ class Workspace {
 
  private:
   void rebuild();  // sort, index and filter after any change to files_ or the query
-  FileEntry makeEntry(const ListedFile& listed);
+  FileEntry makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath);
+  uint32_t groupOrder(uint32_t groupId) const noexcept;
+  void pruneEmptyAddedGroup();
 
   WorkspaceKind kind_ = WorkspaceKind::None;
   std::filesystem::path root_;
-  std::vector<FileEntry> files_;  // natural order of relativePath
+  std::vector<WorkspaceGroup> groups_;
+  uint32_t nextGroupId_ = 1;
+  std::vector<FileEntry> files_;  // grouped, then natural order of relativePath
   std::unordered_map<FileId, size_t> indexById_;
   std::unordered_map<std::string, FileId> idByPath_;
+  std::unordered_map<std::string, FileId> idByCanonicalPath_;
+  std::unordered_set<std::string> excludedCanonicalPaths_;
   SearchQuery query_;
   std::vector<FileId> navigation_;
   std::unordered_map<FileId, int> navigationIndex_;

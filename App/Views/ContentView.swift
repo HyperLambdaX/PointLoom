@@ -22,7 +22,7 @@ struct ContentView: View {
         GeometryReader { geometry in
             let titleHeight: CGFloat = 52
             let width = geometry.size.width - max(leading, 140) - trailing
-            Canvas(model: model, reselect: reselect, searchFocus: searchFocus,
+            Canvas(model: model, opener: opener, reselect: reselect, searchFocus: searchFocus,
                    dropTargeted: dropTargeted, sidebarWidth: $sidebarWidth, titleHeight: titleHeight,
                    interfaceScheme: colorScheme, canvasScheme: canvasScheme,
                    sidebarProgress: sidebar.progress, inspectorProgress: shown ? 1 : 0)
@@ -97,8 +97,9 @@ struct ContentView: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, opener.canOpen(url) else { return false }
-            return opener.open(url)
+            guard urls.contains(where: { opener.canOpen($0) }) else { return false }
+            let zone: WorkspaceOpener.DropZone = model.contentState.hasWorkspace ? .viewport : .emptyHome
+            return opener.handleDrop(urls, zone: zone)
         } isTargeted: { dropTargeted = $0 }
     }
 
@@ -168,6 +169,7 @@ private extension View {
 /// Interpolate panel positions, HUD insets and Metal scissor together.
 private struct Canvas: View, Animatable {
     let model: EngineModel
+    let opener: WorkspaceOpener
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
     let dropTargeted: Bool
@@ -226,7 +228,10 @@ private struct Canvas: View, Animatable {
             }
             .overlay(alignment: .leading) {
                 if sidebarVisible {
-                    SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
+                    SidebarView(model: model, reselect: reselect, searchFocus: searchFocus, onDropUrls: { urls in
+                        guard urls.contains(where: { opener.canOpen($0) }) else { return false }
+                        return opener.handleDrop(urls, zone: .sidebar)
+                    })
                         .listStyle(.sidebar)
                         .scrollContentBackground(.hidden)
                         .floatingPanel(width: sidebarWidth, top: titleHeight - Panel.margin, scheme: interfaceScheme)

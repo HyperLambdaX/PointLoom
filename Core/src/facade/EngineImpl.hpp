@@ -142,7 +142,9 @@ struct AllocationReleasedEvent {
 struct ScanListed {
   uint64_t epoch = 0;
   uint64_t scanId = 0;
+  uint32_t groupId = 1;
   bool refresh = false;
+  bool overlayOnScan = false;
   bool done = false;
   bool complete = true;
   std::vector<workspace::ListedFile> files;
@@ -225,6 +227,10 @@ struct Engine::Impl final : BackendEventSink {
   // Facade operations (main thread). These may throw; Engine wraps them.
   OpenResult openFolder(const char* utf8Path);
   OpenResult openFile(const char* utf8Path);
+  OpenResult addFile(const char* utf8Path, bool overlayInViewport);
+  OpenResult addFolder(const char* utf8Path, bool overlayInViewport);
+  void removeFile(FileId id);
+  void clearWorkspace();
   void setQuery(const char* utf8);
   void selectFile(FileId id, bool fitActive);
   void setVisible(FileId id, bool visible);
@@ -374,10 +380,11 @@ struct Engine::Impl final : BackendEventSink {
   /// Replaces the workspace (SPEC 8.3). `keepDisplayed` keeps the cloud on
   /// screen (dimmed) until its replacement is ready (debug synthetic clouds).
   void beginWorkspace(WorkspaceKind kind, const std::filesystem::path& root, bool keepDisplayed = false);
-  void startWalk(bool refresh);
+  void startWalk(bool refresh, uint32_t groupId = 1, bool overlayOnScan = false);
   void scheduleHeaderReads(const std::vector<FileId>& ids);
   void schedulePendingHeaders();
-  void applyRefresh(const std::vector<workspace::ListedFile>& listing);
+  void applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId = 1);
+  bool boundsVisibleInFrustum(const Bounds3d& bounds) const noexcept;
   void adoptCarry();
   void finishCarry();
   void browseEnclosingFolder();
@@ -584,8 +591,16 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t nextStatCheck_ = 0;
   std::unordered_map<FileId, uint64_t> pendingStats_;
   uint64_t scanId_ = 0;
+  uint64_t headerBatchId_ = 0;
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;
+  struct PendingWalk {
+    uint32_t groupId = 1;
+    bool refresh = false;
+    bool overlayOnScan = false;
+  };
+  std::vector<PendingWalk> pendingWalkGroups_;
+  std::unordered_set<FileId> pendingOutsideViewCheck_;
   bool autoSelectAfterWalk_ = false;
   std::optional<double> folderDirtySince_;
   bool folderDirtyDuringWalk_ = false;

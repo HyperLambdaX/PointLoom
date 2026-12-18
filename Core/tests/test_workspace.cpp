@@ -187,3 +187,48 @@ TEST_CASE("Workspace: stable FileIds, refresh merge, navigation and search", "[w
   REQUIRE(other.size() == 1);
   CHECK(other[0] != t2);
 }
+
+TEST_CASE("Workspace supports multiple folder groups and Added Files without losing external refs", "[workspace]") {
+  Workspace w;
+  w.reset(WorkspaceKind::Folder, "/tmp/Raw");
+  const auto rawIds = w.addListed({{"001.pcd", 100, 1}, {"002.pcd", 200, 1}});
+  REQUIRE(rawIds.size() == 2);
+  CHECK(w.find(rawIds[0])->groupId == 1);
+  CHECK(w.find(rawIds[0])->groupName == "Raw");
+
+  // External file goes into "Added Files" group and is deduplicated by canonical path.
+  bool existed = true;
+  const FileId ext1 = w.addExternalFile({"001_wire.pcd", 50, 2}, "/tmp/Results/001_wire.pcd", &existed);
+  CHECK_FALSE(existed);
+  REQUIRE(w.find(ext1) != nullptr);
+  CHECK(w.find(ext1)->groupName == "Added Files");
+
+  const FileId dup = w.addExternalFile({"001_wire.pcd", 50, 2}, "/tmp/Results/001_wire.pcd", &existed);
+  CHECK(existed);
+  CHECK(dup == ext1);
+  CHECK(w.fileCount() == 3);
+
+  // Adding a second folder group creates a distinct group and keeps all existing entries.
+  const uint32_t g2 = w.addFolderGroup("/tmp/Results2");
+  CHECK(g2 != 1);
+  const auto g2Ids = w.addListed({{"003.pcd", 300, 3}}, g2);
+  REQUIRE(g2Ids.size() == 1);
+  CHECK(w.find(g2Ids[0])->groupId == g2);
+  CHECK(w.find(g2Ids[0])->groupName == "Results2");
+
+  // Refreshing group 1 removes missing files in group 1 ONLY, never touching group 2 or Added Files.
+  const auto merged = w.mergeListing({{"001.pcd", 100, 1}}, 1);
+  CHECK(merged.removed == std::vector<FileId>{rawIds[1]});
+  CHECK(w.find(ext1) != nullptr);
+  CHECK(w.find(g2Ids[0]) != nullptr);
+  CHECK(w.fileCount() == 3);
+
+  // Removing the external file prunes the now-empty Added Files group.
+  w.remove(ext1);
+  CHECK(w.find(ext1) == nullptr);
+  bool hasAddedGroup = false;
+  for (const auto& g : w.groups()) {
+    if (g.isAddedFiles) hasAddedGroup = true;
+  }
+  CHECK_FALSE(hasAddedGroup);
+}

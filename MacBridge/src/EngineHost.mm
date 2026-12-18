@@ -95,6 +95,14 @@ bool EngineHost::hasMetal() const noexcept { return impl_ != nullptr && impl_->r
 OpenResult EngineHost::openFolder(const char* utf8Path) noexcept { return impl_->engine->openFolder(utf8Path); }
 
 OpenResult EngineHost::openFile(const char* utf8Path) noexcept { return impl_->engine->openFile(utf8Path); }
+OpenResult EngineHost::addFile(const char* utf8Path, bool overlayInViewport) noexcept {
+  return impl_->engine->addFile(utf8Path, overlayInViewport);
+}
+OpenResult EngineHost::addFolder(const char* utf8Path, bool overlayInViewport) noexcept {
+  return impl_->engine->addFolder(utf8Path, overlayInViewport);
+}
+void EngineHost::removeFile(FileId id) noexcept { impl_->engine->removeFile(id); }
+void EngineHost::clearWorkspace() noexcept { impl_->engine->clearWorkspace(); }
 
 void EngineHost::setQuery(const char* utf8) noexcept { impl_->engine->setQuery(utf8); }
 
