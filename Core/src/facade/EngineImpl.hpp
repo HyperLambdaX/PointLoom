@@ -174,6 +174,7 @@ struct StatChecked {
   uint64_t checkId = 0;
   FileId file = 0;
   bool fromReload = false;
+  std::string canonicalPath;
   io::FileRevision revision;
   io::ReadError error;
 };
@@ -393,7 +394,7 @@ struct Engine::Impl final : BackendEventSink {
   void scheduleHeaderReads(const std::vector<FileId>& ids);
   void schedulePendingHeaders();
   void applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId = 1);
-  void refreshFile(workspace::FileEntry& entry, io::FileRevision revision);
+  FileId refreshFile(workspace::FileEntry& entry, io::FileRevision revision, const std::string& target);
   void invalidateFile(FileId id);
   void reloadChangedFiles(const std::vector<FileId>& changed);
   bool boundsVisibleInFrustum(const Bounds3d& bounds) const noexcept;
