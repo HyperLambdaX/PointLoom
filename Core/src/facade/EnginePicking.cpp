@@ -216,6 +216,18 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
     return;
   }
 
+  const uint64_t headroom = ledger_.committedBytes() < ledger_.budget()
+                                ? ledger_.budget() - ledger_.committedBytes()
+                                : 0;
+  if (entry->header->layout.format == io::PcdDataFormat::BinaryCompressed) {
+    const uint64_t need = entry->header->layout.compressedBytes + entry->header->layout.uncompressedBytes;
+    if (need > headroom) {
+      info.sourceUnavailable = true;
+      pickedPoint_ = std::move(info);
+      return;
+    }
+  }
+
   info.sourceLoading = true;
   pickedPoint_ = std::move(info);
 
@@ -226,12 +238,14 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
   const double quantization = cloud.stats.sourceQuantization;
   const uint64_t sourceIndex = pickedPoint_.sourceIndex;
   const bool submitted = io_->submit([this, epoch, inspectId, path, header = std::move(header), quantization,
-                                      sourceIndex]() mutable {
+                                      sourceIndex, headroom]() mutable {
     Dataset ds(std::move(path), std::move(header), quantization);
     PointRecordReadEvent ev;
     ev.epoch = epoch;
     ev.inspectId = inspectId;
-    ev.error = ds.readPointRecord(sourceIndex, ev.record);
+    io::ReadControl control;
+    control.maxTemporaryBytes = headroom;
+    ev.error = ds.readPointRecord(sourceIndex, ev.record, control);
     events_.push(std::move(ev));
     notifier_.signalPendingWork();
   });
