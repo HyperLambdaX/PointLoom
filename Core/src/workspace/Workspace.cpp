@@ -202,10 +202,10 @@ void Workspace::pruneEmptyAddedGroup() {
   }
 }
 
-void Workspace::remove(FileId id) {
+void Workspace::remove(FileId id, bool userExcluded) {
   auto it = indexById_.find(id);
   if (it == indexById_.end()) return;
-  if (!files_[it->second].canonicalPath.empty()) {
+  if (userExcluded && !files_[it->second].canonicalPath.empty()) {
     excludedCanonicalPaths_.insert(files_[it->second].canonicalPath);
   }
   files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(it->second));

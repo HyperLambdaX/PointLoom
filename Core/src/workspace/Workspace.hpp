@@ -90,7 +90,7 @@ class Workspace {
   MergeResult mergeListing(const std::vector<ListedFile>& complete, uint32_t groupId = 1);
 
   /// Removes one file (single-file mode, the file disappeared).
-  void remove(FileId id);
+  void remove(FileId id, bool userExcluded = false);
 
   FileEntry* find(FileId id) noexcept;
   const FileEntry* find(FileId id) const noexcept;

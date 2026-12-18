@@ -170,7 +170,7 @@ void Engine::Impl::removeFile(FileId id) {
   retryVisible_.erase(id);
   sweepJobs();
 
-  workspace_.remove(id);
+  workspace_.remove(id, /*userExcluded=*/true);
 
   if (selected_ == id) {
     const FileId replacement = overlay() ? nearestVisible(oldRows, id)
