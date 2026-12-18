@@ -491,6 +491,7 @@ void Engine::Impl::handleEvent(LoadFinished& e) {
   cloud.positionData = job->buffers.positionsPtr;
   cloud.pointCount = r.stats.loadedPointCount;
   cloud.subset = r.plan.subset;
+  cloud.wideColor = r.wideColor;
   cloud.stats = r.stats;
   cloud.indexMap = std::move(r.indexMap);
   cloud.revision = job->header ? job->header->revision() : io::FileRevision{};

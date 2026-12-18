@@ -68,8 +68,9 @@ class Dataset {
   /// Full-precision coordinates and attributes of a single source record.
   /// Uncompressed binary LAS and PCD read only that record via pread();
   /// ASCII and binary_compressed PCD fall back to sequential RecordReader.
+  /// `lasRgbShift`: -1 = per-point auto-detect, 0 = 8-bit low byte, 8 = 16-bit high byte.
   io::ReadError readPointRecord(uint64_t recordIndex, SourcePointRecord& out,
-                                const io::ReadControl& control = {}) const;
+                                const io::ReadControl& control = {}, int lasRgbShift = -1) const;
 
  private:
   std::filesystem::path path_;
