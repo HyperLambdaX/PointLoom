@@ -352,6 +352,14 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
     } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
       navigate(selected_, SwitchCamera::Policy, /*debounce=*/false);
     }
+  } else if (selected_ != 0 && requested_ == selected_ && contains(r.changed, selected_)) {
+    if (const workspace::FileEntry* e = workspace_.find(selected_)) {
+      const LoadJob* job = liveJobFor(selected_);
+      const bool alreadyAtListed = job != nullptr && job->header &&
+                                   job->header->revision().size == e->fileBytes &&
+                                   job->header->revision().mtimeNs == e->listedMtimeNs;
+      if (!alreadyAtListed) requestLoad(selected_, SwitchCamera::Policy, true);
+    }
   }
   workspace_.touch();
   markUiChanged();
