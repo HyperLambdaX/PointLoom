@@ -388,6 +388,7 @@ LasParseResult parseLasHeader(const uint8_t* d, size_t length, uint64_t fileSize
   }
   addStandardFields(info.pointFormat, info.fields);
   const auto extra = static_cast<uint32_t>(info.recordLength - info.standardRecordLength);
+  info.extraBytesFirstField = static_cast<uint32_t>(info.fields.size());
   if (extra > 0) {
     if (!describeExtraBytes(extraBytesVlr, extra, info.fields)) {
       if (!extraBytesVlr.empty()) warn(h, HeaderWarningCode::ExtraBytesMismatch, {});
