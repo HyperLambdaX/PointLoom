@@ -151,3 +151,83 @@ TEST_CASE("folder watcher: no workspace, or a new one, drops a pending refresh",
   f.settleTimers();
   CHECK(f.engine->nextDeadline() < 0.0);
 }
+
+TEST_CASE("folder watcher: continuous changes still refresh at the 2 s ceiling", "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.engine->fileRows().size() == 1);
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  // Events every 0.2 s would starve a pure 0.3 s debounce forever; the 2.0 s
+  // max-wait ceiling forces a refresh even while events keep arriving.
+  for (int i = 0; i < 9; ++i) {
+    f.engine->notifyFolderChanged();
+    f.clock.advance(0.2);
+    f.engine->processPendingEvents();
+    f.pump();
+    CHECK(f.engine->fileRows().size() == 1);
+  }
+  // At t = 1.8 s the next change clamps the deadline to t = 2.0 s (0.2 s away).
+  f.engine->notifyFolderChanged();
+  CHECK(f.engine->nextDeadline() == Approx(0.2));
+  f.clock.advance(0.2);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 2);
+}
+
+TEST_CASE("folder watcher: changes during a walk do not cancel it and schedule one follow-up",
+          "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.engine->fileRows().size() == 1);
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.31);
+  // Fires FolderRefresh and submits the walk to the manual IO executor without running it yet.
+  f.engine->processPendingEvents();
+  REQUIRE(f.io.pending() > 0);
+
+  // Another file appears and fires a watcher event while the walk is still in flight.
+  writeTestCloud(f.file("c.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.engine->notifyFolderChanged();
+  CHECK(f.engine->nextDeadline() < 0.0);  // deferred until the running walk finishes
+
+  // Complete the in-flight walk without it having been cancelled.
+  f.pump();
+  CHECK(f.engine->fileRows().size() >= 2);
+  // A single follow-up refresh was scheduled when the walk completed.
+  CHECK(f.engine->nextDeadline() == Approx(0.3));
+  writeTestCloud(f.file("d.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.clock.advance(0.31);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 4);
+}
+
+TEST_CASE("folder watcher: a refresh seeing a newer revision restarts an obsolete in-flight reload",
+          "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.snap().hud.sourcePointCount == 231);
+
+  // Overwrite a.pcd with a larger cloud (rev 2) and trigger an auto-refresh.
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 5, 5, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.31);
+  f.engine->processPendingEvents();
+  // Run only the directory walk so applyRefresh starts a reload of rev 2.
+  REQUIRE(f.io.runNext());
+  f.engine->processPendingEvents();
+  // Run the header read of rev 2 so the decode job for rev 2 is queued.
+  REQUIRE(f.io.runNext());
+  f.engine->processPendingEvents();
+
+  // Overwrite a.pcd again (rev 3) while rev 2 is still queued, and run a refresh
+  // that observes rev 3 before the obsolete rev 2 job finishes.
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 6, 6, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.31);
+  f.engine->processPendingEvents();
+  f.pump();
+
+  CHECK(f.snap().hasData);
+  CHECK(f.snap().hud.sourcePointCount == 36);
+  CHECK(f.snap().hud.failure == FileError::None);
+}

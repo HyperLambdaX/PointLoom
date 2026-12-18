@@ -85,6 +85,8 @@ OpenResult Engine::Impl::openFile(const char* utf8Path) {
 void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool keepDisplayed) {
   ++workspaceEpoch_;
   timers_.cancel(TimerKind::FolderRefresh);  // a change in the old folder
+  folderDirtySince_.reset();
+  folderDirtyDuringWalk_ = false;
   ++viewRequestId_;
   abandonPick();
   pickingPivot_ = false;
@@ -225,6 +227,14 @@ void Engine::Impl::handleEvent(ScanListed& e) {
       navigate(workspace_.navigation().front(), SwitchCamera::Policy, /*debounce=*/false);
     }
     autoSelectAfterWalk_ = false;
+    if (folderDirtyDuringWalk_) {
+      folderDirtyDuringWalk_ = false;
+      if (workspace_.kind() != WorkspaceKind::None) {
+        const double t = now();
+        folderDirtySince_ = t;
+        timers_.schedule(TimerKind::FolderRefresh, t + kFolderRefreshSettleSeconds);
+      }
+    }
   }
   markUiChanged();
 }
@@ -260,6 +270,9 @@ void Engine::Impl::handleEvent(HeadersRead& e) {
 // ---- Reload Folder and Browse Enclosing Folder ---------------------------------------
 
 void Engine::Impl::reloadFolder() {
+  timers_.cancel(TimerKind::FolderRefresh);
+  folderDirtySince_.reset();
+  folderDirtyDuringWalk_ = false;
   switch (workspace_.kind()) {
     case WorkspaceKind::Folder:
       startWalk(true);
@@ -338,6 +351,14 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
       requestLoad(selected_, SwitchCamera::Policy, true);
     } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
       navigate(selected_, SwitchCamera::Policy, /*debounce=*/false);
+    }
+  } else if (selected_ != 0 && requested_ == selected_ && contains(r.changed, selected_)) {
+    if (const workspace::FileEntry* e = workspace_.find(selected_)) {
+      const LoadJob* job = liveJobFor(selected_);
+      const bool alreadyAtListed = job != nullptr && job->header &&
+                                   job->header->revision().size == e->fileBytes &&
+                                   job->header->revision().mtimeNs == e->listedMtimeNs;
+      if (!alreadyAtListed) requestLoad(selected_, job != nullptr ? job->camera : SwitchCamera::Policy, true);
     }
   }
   workspace_.touch();
