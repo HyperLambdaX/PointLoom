@@ -229,7 +229,7 @@ struct Engine::Impl final : BackendEventSink {
   OpenResult openFile(const char* utf8Path);
   OpenResult addFile(const char* utf8Path, bool overlayInViewport);
   OpenResult addFolder(const char* utf8Path, bool overlayInViewport);
-  void removeFile(FileId id);
+  void removeFile(FileId id, bool userExcluded = true);
   void clearWorkspace();
   void setQuery(const char* utf8);
   void selectFile(FileId id, bool fitActive);
@@ -393,6 +393,9 @@ struct Engine::Impl final : BackendEventSink {
   void scheduleHeaderReads(const std::vector<FileId>& ids);
   void schedulePendingHeaders();
   void applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId = 1);
+  void refreshFile(workspace::FileEntry& entry, io::FileRevision revision);
+  void invalidateFile(FileId id);
+  void reloadChangedFiles(const std::vector<FileId>& changed);
   bool boundsVisibleInFrustum(const Bounds3d& bounds) const noexcept;
   void adoptCarry();
   void finishCarry();
@@ -572,6 +575,7 @@ struct Engine::Impl final : BackendEventSink {
   void handleEvent(PointRecordReadEvent& event);
   /// Drops the pending pick; an auto-pick falls back to a point on the view line.
   void abandonPick() noexcept;
+  void discardPendingPick() noexcept;
   void finishPick(const PendingPick& pick, const Vec3d* point, const DisplayCloud* hitCloud, uint64_t displayIndex);
   void startPointRecordRead(const DisplayCloud& cloud, uint64_t displayIndex, const Vec3d& displayWorld);
   void resolveAutoPick(const Vec3d* point);

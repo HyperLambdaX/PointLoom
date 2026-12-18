@@ -946,42 +946,45 @@ void Engine::Impl::handleEvent(StatChecked& e) {
   pendingStats_.erase(pending);
   workspace::FileEntry* entry = workspace_.find(e.file);
   if (!entry) {
-    if (e.fromReload && e.error.ok() && workspace_.kind() == WorkspaceKind::SingleFile) {
-      workspace_.addListed({{singleFileName_, e.revision.size, e.revision.mtimeNs}});
-      navigate(e.file, SwitchCamera::Policy, /*debounce=*/false);
+    if (e.fromReload && e.error.ok() && !singleFileName_.empty() &&
+        e.file == workspace_.idForRelativePath(singleFileName_)) {
+      const auto added = workspace_.addListed({{singleFileName_, e.revision.size, e.revision.mtimeNs}});
+      if (added.empty()) return;
+      if (selected_ == 0) {
+        navigate(added.front(), SwitchCamera::Policy, /*debounce=*/false);
+      } else {
+        scheduleHeaderReads(added);
+        markUiChanged();
+      }
     }
     return;
   }
   if (e.error.code == io::ReadErrorCode::NotFound) {
+    if (e.fromReload || entry->groupId == 0) {
+      removeFile(e.file, /*userExcluded=*/false);
+      return;
+    }
     evictCached(e.file);
     releaseOverlayCloud(e.file, false);
     if (displayed_ && displayed_->file == e.file) {
       releaseCloud(*displayed_);
       displayed_.reset();
     }
-    if (e.fromReload && workspace_.kind() == WorkspaceKind::SingleFile) {
-      // Reload Folder in single-file mode: the file is gone.
-      workspace_.remove(e.file);
-      visible_.erase(e.file);
-      if (selected_ == e.file) {
-        dropLoadRequests();
-        selected_ = 0;
-        requested_ = 0;
-      }
-    } else {
-      // Do not leave a missing cached layer in a comparison. Keep its
-      // checked row and error until the next refresh or explicit retry.
-      entry->meta = workspace::MetaState::Failed;
-      entry->metaError = e.error;
-      entry->header.reset();
-      if (selected_ == e.file) {
-        failedFile_ = e.file;
-        failure_ = FileError::NotFound;
-      }
+    // A cache check keeps the failed row until a refresh or explicit retry.
+    entry->meta = workspace::MetaState::Failed;
+    entry->metaError = e.error;
+    entry->header.reset();
+    if (selected_ == e.file) {
+      failedFile_ = e.file;
+      failure_ = FileError::NotFound;
     }
     workspace_.touch();
     markUiChanged();
     requestRedraw();
+    return;
+  }
+  if (e.fromReload || entry->groupId == 0) {
+    if (e.error.ok()) refreshFile(*entry, e.revision);
     return;
   }
   if (e.error.ok() && e.file != selected_) {
@@ -1011,8 +1014,6 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     workspace_.touch();
     markUiChanged();
     requestRedraw();
-  } else if (e.fromReload && failedFile_ == e.file) {
-    navigate(e.file, SwitchCamera::Policy, /*debounce=*/false);  // retried if it changed since it failed
   }
 }
 

@@ -25,10 +25,19 @@ std::string folderDisplayName(const std::filesystem::path& root) {
 
 }  // namespace
 
+bool FileEntry::updateRevision(io::FileRevision revision) {
+  const bool reappeared = meta == MetaState::Failed && metaError.code == io::ReadErrorCode::NotFound;
+  if (!reappeared && revision == io::FileRevision{fileBytes, listedMtimeNs}) return false;
+  fileBytes = revision.size;
+  listedMtimeNs = revision.mtimeNs;
+  return true;
+}
+
 void Workspace::reset(WorkspaceKind kind, std::filesystem::path root) {
   kind_ = kind;
   root_ = std::move(root);
   groups_.clear();
+  addedFileParents_.clear();
   nextGroupId_ = 1;
   if (kind != WorkspaceKind::None && !root_.empty()) {
     WorkspaceGroup g;
@@ -67,6 +76,7 @@ uint32_t Workspace::groupOrder(uint32_t groupId) const noexcept {
 
 uint32_t Workspace::addFolderGroup(std::filesystem::path root) {
   const std::string key = canonicalKey(root);
+  if (kind_ == WorkspaceKind::SingleFile) kind_ = WorkspaceKind::Folder;
   for (const auto& g : groups_) {
     if (!g.isAddedFiles && g.canonicalRoot == key) return g.id;
   }
@@ -78,7 +88,6 @@ uint32_t Workspace::addFolderGroup(std::filesystem::path root) {
   g.isAddedFiles = false;
   auto addedIt = std::find_if(groups_.begin(), groups_.end(), [](const WorkspaceGroup& x) { return x.isAddedFiles; });
   groups_.insert(addedIt, std::move(g));
-  if (kind_ == WorkspaceKind::SingleFile) kind_ = WorkspaceKind::Folder;
   touch();
   return nextGroupId_ - 1;
 }
@@ -178,12 +187,7 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
     const FileId known = idForCanonicalPath(full);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
-      const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
-      if (reappeared || e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
-        e.fileBytes = f.size;
-        e.listedMtimeNs = f.mtimeNs;
-        r.changed.push_back(e.id);
-      }
+      if (e.updateRevision({f.size, f.mtimeNs})) r.changed.push_back(e.id);
       continue;
     }
     files_.push_back(makeEntry(f, groupId, full));
@@ -279,8 +283,14 @@ void Workspace::rebuild() {
   indexById_.clear();
   navigation_.clear();
   navigationIndex_.clear();
+  addedFileParents_.clear();
+  std::unordered_set<std::string> parents;
   for (size_t i = 0; i < files_.size(); ++i) {
     FileEntry& e = files_[i];
+    if (e.groupId == 0) {
+      const std::string parent = e.fullPath.parent_path().string();
+      if (!parent.empty() && parents.insert(parent).second) addedFileParents_.push_back(parent);
+    }
     indexById_[e.id] = i;
     e.matches.clear();
     if (matchesAll(query_, e.relativePath)) {

@@ -87,30 +87,40 @@ OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
   if (workspace_.kind() == WorkspaceKind::None) return openFile(utf8Path);
 
   const fs::path path = pathFromUtf8(utf8Path);
+  const auto missing = [&] {
+    const auto* entry = workspace_.find(workspace_.idForCanonicalPath(path));
+    if (entry && entry->groupId == 0) removeFile(entry->id, /*userExcluded=*/false);
+    return OpenResult::NotFound;
+  };
   std::error_code ec;
   const fs::file_status status = fs::status(path, ec);
-  if (status.type() == fs::file_type::not_found) return OpenResult::NotFound;
+  if (status.type() == fs::file_type::not_found) return missing();
   if (ec) return openError(ec);
   if (!fs::is_regular_file(status)) return OpenResult::NotAFile;
   {
     io::ReadOnlyFile probe;
     const io::ReadError e = probe.open(path);
-    if (e.code == io::ReadErrorCode::NotFound) return OpenResult::NotFound;
+    if (e.code == io::ReadErrorCode::NotFound) return missing();
     if (!e.ok()) return e.sysErrno == EACCES || e.sysErrno == EPERM ? OpenResult::AccessDenied : OpenResult::Failed;
   }
 
   workspace::ListedFile listed;
   listed.relativePath = path.filename().string();
   listed.size = fs::file_size(path, ec);
+  if (ec) return ec == std::errc::no_such_file_or_directory ? missing() : openError(ec);
   const auto mtime = fs::last_write_time(path, ec);
-  if (!ec) {
-    listed.mtimeNs = static_cast<int64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
-  }
+  if (ec) return ec == std::errc::no_such_file_or_directory ? missing() : openError(ec);
+  listed.mtimeNs = static_cast<int64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
 
   bool existed = false;
   const FileId id = workspace_.addExternalFile(listed, path, &existed);
-  if (!existed) scheduleHeaderReads({id});
+  if (existed) {
+    pendingStats_.erase(id);  // the drop observed a newer state than an outstanding stat
+    refreshFile(*workspace_.find(id), {listed.size, listed.mtimeNs});
+  } else {
+    scheduleHeaderReads({id});
+  }
 
   if (overlayInViewport) {
     if (!overlay()) enterOverlayMode();
@@ -124,8 +134,6 @@ OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
         }
       }
     }
-  } else if (existed) {
-    selectFile(id, false);
   }
   markUiChanged();
   return OpenResult::Opened;
@@ -145,6 +153,7 @@ OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport)
   if (ec) return openError(ec);
 
   const uint32_t groupId = workspace_.addFolderGroup(path);
+  if (groupId == 1) singleFileName_.clear();  // explicitly adding the enclosing folder expands it
   if (overlayInViewport && !overlay()) enterOverlayMode();
   if (walking_) {
     pendingWalkGroups_.push_back(PendingWalk{groupId, false, overlayInViewport});
@@ -155,22 +164,20 @@ OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport)
   return OpenResult::Opened;
 }
 
-void Engine::Impl::removeFile(FileId id) {
+void Engine::Impl::removeFile(FileId id, bool userExcluded) {
   if (shutDown_ || id == 0 || workspace_.find(id) == nullptr) return;
   const std::vector<FileId> oldNavigation = workspace_.navigation();
   const std::vector<FileId> oldRows = rowOrder();
 
-  pendingStats_.erase(id);
+  invalidateFile(id);
+  if (LoadJob* job = liveJobFor(id)) cancelJob(*job);
   pendingOutsideViewCheck_.erase(id);
-  evictCached(id);
-  releaseOverlayCloud(id, false);
-  if (LoadJob* job = liveJobFor(id); job != nullptr) cancelJob(*job);
   visible_.erase(id);
   overlayVisible_.erase(id);
   retryVisible_.erase(id);
   sweepJobs();
 
-  workspace_.remove(id, /*userExcluded=*/true);
+  workspace_.remove(id, userExcluded);
 
   if (selected_ == id) {
     const FileId replacement = overlay() ? nearestVisible(oldRows, id)
@@ -183,7 +190,7 @@ void Engine::Impl::removeFile(FileId id) {
       requested_ = 0;
     }
   }
-  if (displayed_ && displayed_->file == id && selected_ == 0) {
+  if (displayed_ && displayed_->file == id && (selected_ == 0 || overlay())) {
     releaseCloud(*displayed_);
     displayed_.reset();
   }
@@ -263,7 +270,8 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
 // ---- Scanning -------------------------------------------------------------------
 
 void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan) {
-  if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
+  // A completed group's pending header reads still belong to the workspace.
+  if (walking_ && scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   auto cancel = std::make_shared<std::atomic<bool>>(false);
   scanCancel_ = cancel;
   const uint64_t scanId = ++scanId_;
@@ -348,8 +356,8 @@ void Engine::Impl::handleEvent(ScanListed& e) {
   } else {
     const std::vector<FileId> added = workspace_.addListed(e.files, e.groupId);
     scheduleHeaderReads(added);
-    if (e.overlayOnScan && !e.files.empty()) {
-      if (!overlay()) enterOverlayMode();
+    // addFolder already switched modes at drop time. A later choice wins.
+    if (e.overlayOnScan && overlay() && !e.files.empty()) {
       const workspace::WorkspaceGroup* grp = workspace_.findGroup(e.groupId);
       const fs::path base = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
       for (const auto& f : e.files) {
@@ -423,27 +431,60 @@ void Engine::Impl::reloadFolder() {
   timers_.cancel(TimerKind::FolderRefresh);
   folderDirtySince_.reset();
   folderDirtyDuringWalk_ = false;
-  switch (workspace_.kind()) {
-    case WorkspaceKind::Folder: {
-      pendingWalkGroups_.clear();
-      uint32_t firstGroup = 0;
-      for (const auto& g : workspace_.groups()) {
-        if (g.isAddedFiles) continue;
-        if (firstGroup == 0) {
-          firstGroup = g.id;
-        } else {
-          pendingWalkGroups_.push_back(PendingWalk{g.id, true});
-        }
-      }
-      if (firstGroup != 0) startWalk(true, firstGroup);
-      break;
+  // A watch root is not necessarily a directory the user asked us to enumerate.
+  if (!singleFileName_.empty()) startStatCheck(workspace_.idForRelativePath(singleFileName_), true);
+  if (workspace_.findGroup(0)) {
+    for (const auto& entry : workspace_.files()) {
+      if (entry.groupId == 0) startStatCheck(entry.id, true);
     }
-    case WorkspaceKind::SingleFile:
-      startStatCheck(workspace_.idForRelativePath(singleFileName_), true);
-      break;
-    case WorkspaceKind::None:
-      break;
   }
+  pendingWalkGroups_.clear();
+  uint32_t firstGroup = 0;
+  for (const auto& g : workspace_.groups()) {
+    if (g.isAddedFiles || (g.id == 1 && !singleFileName_.empty())) continue;
+    if (firstGroup == 0) {
+      firstGroup = g.id;
+    } else {
+      pendingWalkGroups_.push_back(PendingWalk{g.id, true});
+    }
+  }
+  if (firstGroup != 0) startWalk(true, firstGroup);
+}
+
+void Engine::Impl::invalidateFile(FileId id) {
+  pendingStats_.erase(id);
+  evictCached(id);
+  releaseOverlayCloud(id, false);
+  // Let reloadChangedFiles decide whether a requested job already has the new revision.
+  if (LoadJob* job = liveJobFor(id); job && id != requested_) cancelJob(*job);
+  prefetchSkipped_.erase(id);
+  // An external layer may otherwise be parked back in the cache if the
+  // user cancels or switches away before its replacement finishes.
+  const auto* entry = workspace_.find(id);
+  if (entry && entry->groupId == 0 && displayed_ && displayed_->file == id) {
+    discardPendingPick();
+    releaseCloud(*displayed_);
+    displayed_.reset();
+  }
+  if (pickedPoint_.valid && pickedPoint_.file == id) {
+    pickedPoint_ = {};
+    activePickInspectId_ = 0;
+    pivotInspectId_ = 0;
+  }
+}
+
+void Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision revision) {
+  if (!entry.updateRevision(revision)) {
+    if (entry.id == selected_ && cancelledStatus_ && !readyOnScreen(entry.id) && requested_ == 0) {
+      navigate(entry.id, SwitchCamera::Policy, /*debounce=*/false);
+    }
+    return;
+  }
+  invalidateFile(entry.id);
+  entry.meta = workspace::MetaState::Pending;
+  entry.header.reset();
+  scheduleHeaderReads({entry.id});
+  reloadChangedFiles({entry.id});
 }
 
 void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId) {
@@ -452,16 +493,11 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
   const workspace::Workspace::MergeResult r = workspace_.mergeListing(listing, groupId);
 
   // Removed and changed files: their cached clouds and loads are out of date.
-  for (const std::vector<FileId>* ids : {&r.removed, &r.changed}) {
-    for (FileId id : *ids) {
-      pendingStats_.erase(id);
-      evictCached(id);
-      releaseOverlayCloud(id, false);  // a changed visible cloud loads again
-      if (LoadJob* job = liveJobFor(id); job != nullptr && id != requested_) cancelJob(*job);
-    }
-  }
+  for (FileId id : r.changed) invalidateFile(id);
   // Removed visible clouds leave the visible set (SPEC 8.3).
   for (FileId id : r.removed) {
+    invalidateFile(id);
+    pendingOutsideViewCheck_.erase(id);
     visible_.erase(id);
     overlayVisible_.erase(id);
     retryVisible_.erase(id);
@@ -497,23 +533,27 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
     }
   }
   schedulePendingHeaders();
+  reloadChangedFiles(r.changed);
+}
 
+void Engine::Impl::reloadChangedFiles(const std::vector<FileId>& changed) {
   // The file on screen changed on disk: reload it. A file that failed is
   // retried if it changed.
   if (selected_ != 0 && requested_ == 0) {
     const workspace::FileEntry* e = workspace_.find(selected_);
     const bool shown = displayed_ && displayed_->file == selected_;
-    if (e != nullptr && shown &&
-        (e->fileBytes != displayed_->revision.size || e->listedMtimeNs != displayed_->revision.mtimeNs)) {
+    const bool needsReload = shown && e && displayed_->revision != io::FileRevision{e->fileBytes, e->listedMtimeNs};
+    if (needsReload || (e && e->groupId == 0 && contains(changed, selected_))) {
       requested_ = selected_;
+      cancelledStatus_ = false;
       switchedAt_ = now();
       timers_.schedule(TimerKind::LoadProgress, switchedAt_ + kLoadProgressDelaySeconds);
       raiseToast(ToastKind::FileReloaded);
       requestLoad(selected_, SwitchCamera::Policy, true);
-    } else if (e != nullptr && failedFile_ == selected_ && contains(r.changed, selected_)) {
+    } else if (e != nullptr && failedFile_ == selected_ && contains(changed, selected_)) {
       navigate(selected_, SwitchCamera::Policy, /*debounce=*/false);
     }
-  } else if (selected_ != 0 && requested_ == selected_ && contains(r.changed, selected_)) {
+  } else if (selected_ != 0 && requested_ == selected_ && contains(changed, selected_)) {
     if (const workspace::FileEntry* e = workspace_.find(selected_)) {
       const LoadJob* job = liveJobFor(selected_);
       const bool alreadyAtListed = job != nullptr && job->header &&
