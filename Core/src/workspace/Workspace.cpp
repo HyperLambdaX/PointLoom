@@ -43,6 +43,7 @@ void Workspace::reset(WorkspaceKind kind, std::filesystem::path root) {
   indexById_.clear();
   idByPath_.clear();
   idByCanonicalPath_.clear();
+  excludedCanonicalPaths_.clear();
   query_ = {};
   navigation_.clear();
   navigationIndex_.clear();
@@ -113,7 +114,8 @@ FileEntry Workspace::makeEntry(const ListedFile& listed, uint32_t groupId, const
 }
 
 FileId Workspace::addExternalFile(const ListedFile& listed, std::filesystem::path fullPath, bool* existedOut) {
-  if (const FileId existing = idForCanonicalPath(fullPath); existing != 0) {
+  excludedCanonicalPaths_.erase(canonicalKey(fullPath));
+  if (const FileId existing = idForCanonicalPath(fullPath); existing != 0 && indexById_.count(existing) != 0) {
     if (existedOut) *existedOut = true;
     return existing;
   }
@@ -138,7 +140,8 @@ std::vector<FileId> Workspace::addListed(const std::vector<ListedFile>& files, u
   std::vector<FileId> added;
   for (const ListedFile& f : files) {
     const std::filesystem::path full = base / std::filesystem::path(f.relativePath);
-    if (idForCanonicalPath(full) != 0) continue;
+    if (excludedCanonicalPaths_.count(canonicalKey(full)) != 0) continue;
+    if (const FileId existing = idForCanonicalPath(full); existing != 0 && indexById_.count(existing) != 0) continue;
     files_.push_back(makeEntry(f, groupId, full));
     indexById_[files_.back().id] = files_.size() - 1;
     added.push_back(files_.back().id);
@@ -171,6 +174,7 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
 
   for (const ListedFile& f : complete) {
     const std::filesystem::path full = base / std::filesystem::path(f.relativePath);
+    if (excludedCanonicalPaths_.count(canonicalKey(full)) != 0) continue;
     const FileId known = idForCanonicalPath(full);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
@@ -203,6 +207,9 @@ void Workspace::pruneEmptyAddedGroup() {
 void Workspace::remove(FileId id) {
   auto it = indexById_.find(id);
   if (it == indexById_.end()) return;
+  if (!files_[it->second].canonicalPath.empty()) {
+    excludedCanonicalPaths_.insert(files_[it->second].canonicalPath);
+  }
   files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(it->second));
   pruneEmptyAddedGroup();
   rebuild();

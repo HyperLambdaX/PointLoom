@@ -135,6 +135,7 @@ class Workspace {
   std::unordered_map<FileId, size_t> indexById_;
   std::unordered_map<std::string, FileId> idByPath_;
   std::unordered_map<std::string, FileId> idByCanonicalPath_;
+  std::unordered_set<std::string> excludedCanonicalPaths_;
   SearchQuery query_;
   std::vector<FileId> navigation_;
   std::unordered_map<FileId, int> navigationIndex_;
