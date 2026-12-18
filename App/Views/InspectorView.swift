@@ -320,16 +320,24 @@ struct InspectorView: View {
                 let rgbVal: PickedRgb? = p.hasColor ? PickedRgb(r: p.r, g: p.g, b: p.b) : nil
                 let labelStr: String? = p.hasLabel ? Info.formatPickedLabel(p.label, isLas: p.isLas) : nil
                 let extras: [Field] = p.fields.map { f in
-                    let val: String
+                    var val: String
+                    let shown: Int
                     switch f.kind {
                     case .Float:
+                        shown = f.floats.count
                         val = f.floats.map { $0.formatted(.number.precision(.fractionLength(0...6))) }.joined(separator: ", ")
                     case .Signed:
+                        shown = f.signedInts.count
                         val = f.signedInts.map { String($0) }.joined(separator: ", ")
                     case .Unsigned:
+                        shown = f.unsignedInts.count
                         val = f.unsignedInts.map { String($0) }.joined(separator: ", ")
                     @unknown default:
+                        shown = 0
                         val = "—"
+                    }
+                    if Int(f.count) > shown && !val.isEmpty {
+                        val += " … (\(f.count) total)"
                     }
                     return Field(name: String(f.name), detail: val.isEmpty ? "—" : val)
                 }
