@@ -4,6 +4,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -737,6 +738,30 @@ TEST_CASE("a pending viewport folder drop respects a later switch to Single", "[
   CHECK(f.snap().totalFiles == 2);
   CHECK(f.snap().hud.selected == active);
   CHECK(f.frame().clouds.size() == 1);
+}
+
+TEST_CASE("Added Files watch both a dropped symlink and its target", "[workspace][interaction-review]") {
+  ShownCloud f;
+  TempDir links;
+  TempDir outputs;
+  const auto target = outputs.file("wire.pcd");
+  const auto link = links.file("result.pcd");
+  writeTestCloud(target, gridCloud(kHere, 3, 3, 1.0));
+  std::filesystem::create_symlink(target, link);
+  REQUIRE(f.engine->addFile(link.string().c_str(), true) == OpenResult::Opened);
+  f.pump();
+  const auto added = f.impl().workspace().idForCanonicalPath(target);
+  REQUIRE(f.impl().overlayClouds().at(added).pointCount == 9);
+  const auto watched = f.snap().watchedFolders;
+  CHECK(std::find(watched.begin(), watched.end(), links.path().string()) != watched.end());
+  const auto targetParent = std::filesystem::canonical(outputs.path()).string();
+  REQUIRE(std::find(watched.begin(), watched.end(), targetParent) != watched.end());
+  writeTestCloud(target, gridCloud(kHere, 5, 5, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.31);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.impl().overlayClouds().at(added).pointCount == 25);
 }
 
 TEST_CASE("Reload retries a cancelled single-file replacement", "[workspace][interaction-review]") {

@@ -137,6 +137,7 @@ FileId Workspace::addExternalFile(const ListedFile& listed, std::filesystem::pat
     groups_.push_back(std::move(g));
   }
   files_.push_back(makeEntry(listed, 0, fullPath));
+  updateAddedFileParents();
   const FileId id = files_.back().id;
   indexById_[id] = files_.size() - 1;
   rebuild();
@@ -212,7 +213,9 @@ void Workspace::remove(FileId id, bool userExcluded) {
   if (userExcluded && !files_[it->second].canonicalPath.empty()) {
     excludedCanonicalPaths_.insert(files_[it->second].canonicalPath);
   }
+  const bool addedFile = files_[it->second].groupId == 0;
   files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(it->second));
+  if (addedFile) updateAddedFileParents();
   pruneEmptyAddedGroup();
   rebuild();
 }
@@ -273,6 +276,22 @@ FileId Workspace::replacementFor(FileId removed, const std::vector<FileId>& oldN
   return stillPresent.empty() ? 0 : stillPresent.front();
 }
 
+void Workspace::updateAddedFileParents() {
+  addedFileParents_.clear();
+  std::unordered_set<std::string> parents;
+  for (const auto& entry : files_) {
+    if (entry.groupId != 0) continue;
+    const auto parent = entry.fullPath.parent_path();
+    if (!parent.empty() && parents.insert(canonicalKey(parent)).second) {
+      addedFileParents_.push_back(parent.string());
+    }
+    // A symlink target may be written in a different directory. Compare
+    // canonical parents so aliases such as /var and /private/var count once.
+    const auto target = std::filesystem::path(entry.canonicalPath).parent_path().string();
+    if (!target.empty() && parents.insert(target).second) addedFileParents_.push_back(target);
+  }
+}
+
 void Workspace::rebuild() {
   std::sort(files_.begin(), files_.end(), [this](const FileEntry& a, const FileEntry& b) {
     const uint32_t ga = groupOrder(a.groupId);
@@ -283,14 +302,8 @@ void Workspace::rebuild() {
   indexById_.clear();
   navigation_.clear();
   navigationIndex_.clear();
-  addedFileParents_.clear();
-  std::unordered_set<std::string> parents;
   for (size_t i = 0; i < files_.size(); ++i) {
     FileEntry& e = files_[i];
-    if (e.groupId == 0) {
-      const std::string parent = e.fullPath.parent_path().string();
-      if (!parent.empty() && parents.insert(parent).second) addedFileParents_.push_back(parent);
-    }
     indexById_[e.id] = i;
     e.matches.clear();
     if (matchesAll(query_, e.relativePath)) {

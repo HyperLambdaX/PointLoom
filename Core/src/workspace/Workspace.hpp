@@ -130,6 +130,7 @@ class Workspace {
   FileEntry makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath);
   uint32_t groupOrder(uint32_t groupId) const noexcept;
   void pruneEmptyAddedGroup();
+  void updateAddedFileParents();
 
   WorkspaceKind kind_ = WorkspaceKind::None;
   std::filesystem::path root_;
