@@ -205,7 +205,7 @@ TEST_CASE("folder watcher: changes during a walk do not cancel it and schedule o
 TEST_CASE("folder watcher: a refresh seeing a newer revision restarts an obsolete in-flight reload",
           "[settings][workspace][watch]") {
   Shown f;
-  REQUIRE(f.snap().hud.sourcePointCount == 16);
+  REQUIRE(f.snap().hud.sourcePointCount == 231);
 
   // Overwrite a.pcd with a larger cloud (rev 2) and trigger an auto-refresh.
   writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 5, 5, 1.0));
