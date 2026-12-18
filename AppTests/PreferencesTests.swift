@@ -69,6 +69,8 @@ final class PreferencesTests: XCTestCase {
             $0.smartThreshold = 4.5
             $0.pivotMarkerAlways = true
             $0.autoPickOffscreen = false
+            $0.rotationMode = pointloom.RotationMode.Turntable.rawValue
+            $0.rotationSensitivity = 1.75
         }
         first.setSwitchPolicy(.KeepView)
         first.folderWatching = false
@@ -86,12 +88,18 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(second.settings.smartThreshold, 4.5)
         XCTAssertTrue(second.settings.pivotMarkerAlways)
         XCTAssertFalse(second.settings.autoPickOffscreen)
+        XCTAssertEqual(second.settings.rotationMode, pointloom.RotationMode.Turntable.rawValue)
+        XCTAssertEqual(second.settings.rotationSensitivity, 1.75, accuracy: 1e-6)
         XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.KeepView.rawValue)
         XCTAssertFalse(second.folderWatching)
         XCTAssertEqual(second.snapshot.perf.memoryBudgetBytes, 1 << 30)
 
         second.restoreDefaultSettings()
         XCTAssertEqual(second.settings, second.defaultSettings)
+        XCTAssertEqual(second.settings.rotationMode, pointloom.RotationMode.Trackball.rawValue)
+        XCTAssertEqual(second.settings.rotationSensitivity, 1.0, accuracy: 1e-6)
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationMode))
+        XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationSensitivity))
         XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.Smart.rawValue)
         XCTAssertTrue(second.folderWatching)
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationStep))

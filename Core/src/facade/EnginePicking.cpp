@@ -303,6 +303,10 @@ void Engine::Impl::resolveAutoPick(const Vec3d* point) {
     const DeferredMotion motion = *deferred_;
     deferred_.reset();
     if (motion.yaw != 0.0 || motion.pitch != 0.0) applyRotation(motion.yaw, motion.pitch);
+    if (motion.worldZYaw != 0.0) applyWorldZRotation(motion.worldZYaw);
+    for (const auto& step : motion.trackballSteps) {
+      applyTrackballRotation(step.prevX, step.prevY, step.currX, step.currY);
+    }
     if (motion.zoom != 1.0) applyZoom(motion.zoom);
   }
   if (hold_ && hold_->continuous) hold_->lastAdvanceAt = now();  // no catch-up jump

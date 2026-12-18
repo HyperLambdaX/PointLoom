@@ -18,6 +18,14 @@
 
 namespace pointloom {
 
+/// Unit quaternion (w, x, y, z) representing camera-to-world orientation.
+struct Quatd {
+  double w = 1.0;
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+};
+
 struct CameraState {
   Vec3d eyeWorld{0.0, -10.0, 5.0};
   double yaw = degToRad(90.0);
@@ -25,6 +33,8 @@ struct CameraState {
   double fovY = degToRad(45.0);
   Vec3d pivotWorld;
   PivotSource pivotSource = PivotSource::None;
+  bool freeOrientation = false;
+  Quatd orientation;
 };
 
 /// Viewport size in pixels (set through Engine::setViewport).
@@ -76,6 +86,21 @@ bool isInFrustum(const CameraState& cam, const Viewport& viewport, Vec3d world) 
 /// and only the allowed part of `dPitch` is applied. The pivot's screen
 /// position does not change.
 void rotate(CameraState& cam, double dYaw, double dPitch) noexcept;
+
+/// Orbits the camera pose around the world Z axis through the pivot,
+/// preserving free orientation (roll) if active. Used by ← / → keys.
+void rotateWorldZ(CameraState& cam, double dYaw) noexcept;
+
+/// Virtual trackball orbit around the pivot using independent
+/// hemisphere-hyperbolic projection (Shoemake/Holroyd) in camera space.
+/// Keeps the pivot at the same screen pixel and allows free 3D orientation.
+void rotateTrackball(CameraState& cam, const Viewport& viewport,
+                     double prevX, double prevY, double currX, double currY,
+                     double sensitivity = 1.0) noexcept;
+
+/// Levels roll when switching from Trackball to Turntable while preserving
+/// eye position, look direction (yaw/pitch), zoom distance and pivot.
+void syncToTurntable(CameraState& cam) noexcept;
 
 /// Moves only the camera within the screen plane so the pivot follows the
 /// cursor by (dxPx, dyPx). The pivot's world position does not change. When

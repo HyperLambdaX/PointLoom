@@ -231,3 +231,35 @@ TEST_CASE("folder watcher: a refresh seeing a newer revision restarts an obsolet
   CHECK(f.snap().hud.sourcePointCount == 36);
   CHECK(f.snap().hud.failure == FileError::None);
 }
+
+
+TEST_CASE("Rotation mode defaults to Trackball, clamps sensitivity, and preserves view on mode switch", "[settings][camera]") {
+  ManualClock clock;
+  EngineConfig cfg;
+  cfg.clock = &clock;
+  auto engine = makeEngine(cfg);
+  engine->setViewport(800, 600, 1.0f);
+  engine->debugLoadSyntheticCloud(1000);
+
+  const ViewerSettings def = engine->defaultSettings();
+  CHECK(def.rotationMode == RotationMode::Trackball);
+  CHECK(def.rotationSensitivity == Approx(1.0));
+  CHECK(engine->settings().rotationMode == RotationMode::Trackball);
+
+  ViewerSettings s = def;
+  s.rotationMode = RotationMode::Turntable;
+  s.rotationSensitivity = 99.0;  // clamped to 3.0
+  engine->setSettings(s);
+  CHECK(engine->settings().rotationMode == RotationMode::Turntable);
+  CHECK(engine->settings().rotationSensitivity == Approx(3.0));
+
+  s.rotationSensitivity = 0.01;  // clamped to 0.25
+  engine->setSettings(s);
+  CHECK(engine->settings().rotationSensitivity == Approx(0.25));
+
+  // Restore Defaults returns Trackball and 1.0.
+  engine->setSettings(engine->defaultSettings());
+  CHECK(engine->settings().rotationMode == RotationMode::Trackball);
+  CHECK(engine->settings().rotationSensitivity == Approx(1.0));
+}
+

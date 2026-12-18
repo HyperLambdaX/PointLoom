@@ -17,6 +17,14 @@ struct SettingsView: View {
                 Toggle("Refresh automatically when files change", isOn: folderWatching)
             }
             Section("Camera") {
+                Picker("Rotation mode", selection: setting(\.rotationMode)) {
+                    Text("Trackball").tag(pointloom.RotationMode.Trackball.rawValue)
+                    Text("Turntable").tag(pointloom.RotationMode.Turntable.rawValue)
+                }
+                Stepper(value: setting(\.rotationSensitivity), in: 0.25...3.0, step: 0.25) {
+                    LabeledContent("Rotation sensitivity",
+                                   value: "\(model.settings.rotationSensitivity.formatted(.number.precision(.fractionLength(2))))×")
+                }
                 Picker("Camera on switch", selection: switchPolicy) {
                     Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
                     Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)

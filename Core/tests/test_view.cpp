@@ -381,6 +381,9 @@ TEST_CASE("← / → are ignored in text fields and with modifiers; releaseAllIn
 
 TEST_CASE("a press that moves at most 3 px is a click, not a drag", "[engine][input]") {
   ShownCloud f;
+  ViewerSettings vs = f.engine->settings();
+  vs.rotationMode = RotationMode::Turntable;
+  f.engine->setSettings(vs);
   const CameraState before = f.cam();
   f.pointer(PointerKind::LeftDown, 800, 500);
   f.pointer(PointerKind::LeftDrag, 801, 501, 1.0f, 1.0f);
