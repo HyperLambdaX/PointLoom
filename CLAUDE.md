@@ -112,6 +112,6 @@ xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'pla
 - EDL（M7，SPEC 8.6）是同一个颜色目标上的第二个渲染 pass，读第一个 pass 保留下来的深度：视口的深度纹理必须能被着色器读取（`PointLoomMetalView` 设了 `depthStencilAttachmentTextureUsage = [.renderTarget, .shaderRead]` 和 `.private`，测试的 `OffscreenTarget` 同样），否则渲染器跳过 EDL。叠加层（转动中心标记、方向轴）在 EDL 之后画，用没有深度附件的管线。
 - 偏好（M7）：Canvas Background、点大小、EDL、Camera on Switch、自动刷新和设置窗口的值由 `EngineModel.restorePreferences(from:)` 在启动时读取并在变化时写回 `UserDefaults`（键名见 `EngineModel.PreferenceKey`）；托管 App 测试时（环境变量 `XCTestConfigurationFilePath`）不读不写，不托管的测试用临时 suite。设置窗口的值由核心钳制（`setSettings` 后读 `settings()`）。
 - 发布（M7，SPEC 13）：`scripts/package_release.sh [-o <目录>]` 构建标准 Release（检查没有 Debug 菜单、带许可证文件）、ad hoc 签名、打成 zip 和 `.sha256`，默认输出到 `dist/`（已忽略）；`scripts/third_party_notices.sh` 由 App 的构建阶段调用，生成 App 里的 `LICENSE.txt` 和 `ThirdPartyNotices.txt`，新增编进 App 的第三方库时要加到这个脚本里。
-- App 图标（M7）：`swift scripts/make_app_icon.swift App/Assets.xcassets/AppIcon.appiconset` 重新生成全部尺寸；只改脚本，不手改 PNG。
+- App 图标（M7）：`App/Assets.xcassets/AppIcon.appiconset`（Pivot-Edge 设计，矢量源文件在 `docs/assets/PointLoom-Pivot-Edge.svg`）。
 - 文件夹自动刷新（M7）：`App/Platform/FolderWatcher.swift` 用 FSEvents 监听 `UiSnapshot::workspaceFolder`，过滤后调用 `notifyFolderChanged()`，去抖和刷新规则在核心（`TimerKind::FolderRefresh`，0.3 s，然后 `reloadFolder()`）。新增给 `PointLoomTests` 用的 App 源文件要加进 `project.yml` 里这个目标的源文件列表。
 - 坐标系和单位只识别、不换算（SPEC 8.1）：`io/CoordinateSystem` 解析 GeoTIFF 键和 WKT 1 / 2；只有 EPSG 代码、没有单位键时不推断单位（laspy 写 LAS 1.2 / 1.3 时就是这样）。
