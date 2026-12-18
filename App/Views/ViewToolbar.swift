@@ -114,6 +114,7 @@ final class CapsuleSegmentedView: NSView {
 
     func update(items: [Item], selected: Int) {
         let labelsChanged = items.map(\.title) != self.items.map(\.title)
+        let selectionChanged = selected != self.selectedSegment
         self.items = items
         self.selectedSegment = selected
         if labelsChanged {
@@ -121,6 +122,9 @@ final class CapsuleSegmentedView: NSView {
             invalidateIntrinsicContentSize()
         }
         rebuildAccessibilitySegments()
+        if selectionChanged && window != nil {
+            NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+        }
         needsDisplay = true
     }
 
