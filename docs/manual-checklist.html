@@ -62,17 +62,17 @@
 </div>
 
 <div class="item" data-id="review-docs">
-  <input type="checkbox"><span class="title">SPEC 补记 PR #4 / #5</span><span class="tag done">已完成</span>
+  <input type="checkbox" checked><span class="title">SPEC 补记 PR #4 / #5</span><span class="tag done">已完成</span>
   <div class="body">8.6 深度规则（第一个点云 <code>greater</code>、之后 <code>greater-equal</code>）和画布主题，8.8 绘制顺序（点数多的先画），第 14 节三行变更记录。不需要 ADR（都是渲染细则，不改架构）。</div>
 </div>
 
 <div class="item" data-id="review-tests">
-  <input type="checkbox"><span class="title">补测试：绘制顺序、深度相同时后画的胜出</span><span class="tag done">已完成</span>
+  <input type="checkbox" checked><span class="title">补测试：绘制顺序、深度相同时后画的胜出</span><span class="tag done">已完成</span>
   <div class="body">核心 <code>test_overlay.cpp</code> 和 Metal <code>test_metal_color.cpp</code> 各一个，还原旧行为时都失败。更正上次的汇报：带偏移的子视口渲染其实已有测试（<code>render(..., 42, 20)</code>），是我搜漏了。</div>
 </div>
 
 <div class="item" data-id="review-background">
-  <input type="checkbox"><span class="title">删掉 <code>MetalRenderer.hpp</code> 里重复的浅色背景值</span><span class="tag done">已完成</span>
+  <input type="checkbox" checked><span class="title">删掉 <code>MetalRenderer.hpp</code> 里重复的浅色背景值</span><span class="tag done">已完成</span>
   <div class="body">背景色只在核心的 <code>ColorTables</code> 定义，渲染器启动时取两套。</div>
 </div>
 
@@ -94,7 +94,7 @@
 </div>
 
 <div class="item" data-id="m6-white-rgb">
-  <input type="checkbox"><span class="title">全白 RGB 的 LAS 保持现状</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">全白 RGB 的 LAS 保持现状</span><span class="tag done">已决定</span>
   <div class="body">维护者决定：按文件真实属性显示（整片白色），能直接暴露"导出时没着色"的问题，按 1 切到 Height。已写进 SPEC 8.6，从待办删除。M7 的 EDL 打开后单色点云也有立体感（见第四节）。</div>
 </div>
 
@@ -116,37 +116,37 @@
 <h2>三、决定</h2>
 
 <div class="item" data-id="decide-branches">
-  <input type="checkbox"><span class="title">合并 PR #6–#10 并清理分支</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">合并 PR #6–#10 并清理分支</span><span class="tag done">已决定</span>
   <div class="body">维护者 2026-12-17 要求：PR #6–#10 按顺序合进 <code>main</code>，已合并的分支（本地和远程）全部删除，只留 <code>main</code>。#7–#10 合并时 CI 因为账单没有运行，合并依据是本机的完整检查。</div>
 </div>
 
 <div class="item" data-id="decide-ci-billing">
-  <input type="checkbox"><span class="title">CI 免费额度：仓库已改为公开</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">CI 免费额度：仓库已改为公开</span><span class="tag done">已决定</span>
   <div class="body">私有仓库的免费额度（每月 2000 分钟，macOS 按 10 倍计）用完后，GitHub 不再启动任务。维护者 2026-12-17 决定把仓库改为公开：公开仓库使用 GitHub 托管的标准 runner（包括 <code>macos-26</code>）不收费。改为公开前检查了全部历史：没有密钥、凭据文件或大数据文件，只有几个旧版本的 SPEC / perf 里出现过 <code>~/Downloads/…</code> 这样的相对路径。改为公开后任务不再被拒绝，但当天 GitHub 的 macOS arm64 runner 容量不足，排队约 15 分钟后没分到机器（前一天也出现过），需要稍后重跑；PR #7–#10 合并时没有 CI 结果，第一次成功的 <code>main</code> 运行就是它们的验证。</div>
 </div>
 
 <div class="item" data-id="decide-copyright">
-  <input type="checkbox"><span class="title">LICENSE 的版权人：HyperLambdaX</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">LICENSE 的版权人：HyperLambdaX</span><span class="tag done">已决定</span>
   <div class="body">维护者 2026-12-17 决定写 "Copyright (c) 2026 HyperLambdaX"，已改。</div>
 </div>
 
 <div class="item" data-id="decide-release">
-  <input type="checkbox"><span class="title">发布 0.1.0：先不发布</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">发布 0.1.0：先不发布</span><span class="tag done">已决定</span>
   <div class="body">维护者 2026-12-17 决定：还有细节要打磨，先不发布。打包脚本已经可用（<code>scripts/package_release.sh</code> 生成 <code>dist/PointLoom-0.1.0-macOS-arm64.zip</code>），发布前补 README 的截图（见第四节第 4 阶段）。没有创建 tag 或 release。</div>
 </div>
 
 <div class="item" data-id="decide-redraw">
-  <input type="checkbox"><span class="title">补绘策略：v1 保留 150 ms 规则</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">补绘策略：v1 保留 150 ms 规则</span><span class="tag done">已决定</span>
   <div class="body">采用之前的建议。"分块完整补绘"已列入 SPEC 第 12 节 v1 之后的候选。</div>
 </div>
 
 <div class="item" data-id="decide-license">
-  <input type="checkbox"><span class="title">许可证：MIT</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">许可证：MIT</span><span class="tag done">已决定</span>
   <div class="body">M7 第 4 阶段加 <code>LICENSE</code>。SPEC 第 13 节已更新。</div>
 </div>
 
 <div class="item" data-id="decide-m7">
-  <input type="checkbox"><span class="title">M7 拆成 4 个 PR 依次推进</span><span class="tag done">已决定</span>
+  <input type="checkbox" checked><span class="title">M7 拆成 4 个 PR 依次推进</span><span class="tag done">已决定</span>
   <div class="body">
     <ol>
       <li>EDL + LAS 默认 ASPRS 调色板</li>
