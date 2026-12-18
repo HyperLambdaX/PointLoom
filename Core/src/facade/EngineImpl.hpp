@@ -591,6 +591,7 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t nextStatCheck_ = 0;
   std::unordered_map<FileId, uint64_t> pendingStats_;
   uint64_t scanId_ = 0;
+  uint64_t headerBatchId_ = 0;
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;
   struct PendingWalk {
