@@ -121,6 +121,8 @@ struct SettingsState: Equatable {
     var smartThreshold = 3.0
     var pivotMarkerAlways = false
     var autoPickOffscreen = true
+    var rotationMode: UInt8 = pointloom.RotationMode.Trackball.rawValue
+    var rotationSensitivity = 1.0
 
     init() {}
 
@@ -131,6 +133,8 @@ struct SettingsState: Equatable {
         smartThreshold = s.smartThreshold
         pivotMarkerAlways = s.pivotMarkerAlways
         autoPickOffscreen = s.autoPickOffscreen
+        rotationMode = s.rotationMode.rawValue
+        rotationSensitivity = s.rotationSensitivity
     }
 
     var viewer: pointloom.ViewerSettings {
@@ -141,6 +145,8 @@ struct SettingsState: Equatable {
         s.smartThreshold = smartThreshold
         s.pivotMarkerAlways = pivotMarkerAlways
         s.autoPickOffscreen = autoPickOffscreen
+        s.rotationMode = pointloom.RotationMode(rawValue: rotationMode) ?? .Trackball
+        s.rotationSensitivity = rotationSensitivity
         return s
     }
 }
@@ -356,6 +362,8 @@ final class EngineModel {
             preferences.set(settings.smartThreshold, forKey: PreferenceKey.smartThreshold)
             preferences.set(settings.pivotMarkerAlways, forKey: PreferenceKey.pivotMarkerAlways)
             preferences.set(settings.autoPickOffscreen, forKey: PreferenceKey.autoPickOffscreen)
+            preferences.set(Int(settings.rotationMode), forKey: PreferenceKey.rotationMode)
+            preferences.set(settings.rotationSensitivity, forKey: PreferenceKey.rotationSensitivity)
         }
     }
 
@@ -398,9 +406,11 @@ final class EngineModel {
         static let smartThreshold = "PointLoomSmartThreshold"
         static let pivotMarkerAlways = "PointLoomPivotMarkerAlways"
         static let autoPickOffscreen = "PointLoomAutoPickOffscreen"
+        static let rotationMode = "PointLoomRotationMode"
+        static let rotationSensitivity = "PointLoomRotationSensitivity"
         /// What Settings ▸ Restore Defaults clears.
         static let settings = [memoryBudget, pointBudget, rotationStep, smartThreshold, pivotMarkerAlways,
-                               autoPickOffscreen, switchPolicy, folderWatching]
+                               autoPickOffscreen, rotationMode, rotationSensitivity, switchPolicy, folderWatching]
     }
 
     /// Applies the saved choices and keeps saving them from now on: Canvas
@@ -425,6 +435,12 @@ final class EngineModel {
         }
         if defaults.object(forKey: PreferenceKey.autoPickOffscreen) != nil {
             restored.autoPickOffscreen = defaults.bool(forKey: PreferenceKey.autoPickOffscreen)
+        }
+        if defaults.object(forKey: PreferenceKey.rotationMode) != nil {
+            restored.rotationMode = UInt8(clamping: defaults.integer(forKey: PreferenceKey.rotationMode))
+        }
+        if defaults.object(forKey: PreferenceKey.rotationSensitivity) != nil {
+            restored.rotationSensitivity = defaults.double(forKey: PreferenceKey.rotationSensitivity)
         }
         applySettings(restored)
         if defaults.object(forKey: PreferenceKey.switchPolicy) != nil,

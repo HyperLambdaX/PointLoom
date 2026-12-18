@@ -394,6 +394,8 @@ ViewerSettings Engine::Impl::settings() const {
   s.smartThreshold = smartThreshold_;
   s.pivotMarkerAlways = pivotMarkerAlways_;
   s.autoPickOffscreen = autoPickOffscreen_;
+  s.rotationMode = rotationMode_;
+  s.rotationSensitivity = rotationSensitivity_;
   return s;
 }
 
@@ -409,6 +411,14 @@ void Engine::Impl::setSettings(const ViewerSettings& in) {
   smartThreshold_ = std::clamp(finite(in.smartThreshold, d.smartThreshold), 0.5, 20.0);
   pivotMarkerAlways_ = in.pivotMarkerAlways;
   autoPickOffscreen_ = in.autoPickOffscreen;
+  rotationSensitivity_ = std::clamp(finite(in.rotationSensitivity, 1.0), 0.25, 3.0);
+  if (in.rotationMode != rotationMode_) {
+    rotationMode_ = in.rotationMode;
+    if (rotationMode_ == RotationMode::Turntable) {
+      camera::syncToTurntable(camera_);
+      requestRedraw();
+    }
+  }
   const uint64_t previous = ledger_.budget();
   ledger_.setBudget(budget);
   if (budget < previous) {

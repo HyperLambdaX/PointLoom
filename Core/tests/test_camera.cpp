@@ -288,3 +288,53 @@ TEST_CASE("projection is reverse-Z with an infinite far plane", "[camera]") {
   REQUIRE(depthAt(1e9) == Approx(0.0).margin(1e-10));
   REQUIRE(depthAt(10.0) > depthAt(20.0));  // nearer is larger (compare with "greater")
 }
+
+TEST_CASE("Trackball rotation keeps pivot screen-fixed and drags upper-half top-down ground rightward", "[camera][trackball]") {
+  CameraState cam;
+  cam.pivotWorld = Vec3d{0.0, 0.0, 0.0};
+  cam.yaw = degToRad(90.0);
+  cam.pitch = degToRad(-80.0);
+  const double dist = 100.0;
+  cam.eyeWorld = cam.pivotWorld - camera::forward(cam) * dist;
+
+  const Viewport vp{800.0, 600.0, 1.0};
+  const ScreenPoint pivotBefore = camera::project(cam, vp, cam.pivotWorld);
+
+  // Pick a ground point projecting into the upper half of the viewport.
+  const Vec3d upperGround{0.0, 15.0, 0.0};
+  const ScreenPoint ptBefore = camera::project(cam, vp, upperGround);
+  REQUIRE(ptBefore.inFront);
+  REQUIRE(ptBefore.y < vp.heightPx * 0.5);
+
+  // Drag right by 20 px in the upper half of the viewport.
+  camera::rotateTrackball(cam, vp, 400.0, 200.0, 420.0, 200.0, 1.0);
+  CHECK(cam.freeOrientation);
+
+  // Pivot stays at the exact same screen pixel (ADR-009).
+  const ScreenPoint pivotAfter = camera::project(cam, vp, cam.pivotWorld);
+  CHECK(pivotAfter.x == Approx(pivotBefore.x).margin(1e-6));
+  CHECK(pivotAfter.y == Approx(pivotBefore.y).margin(1e-6));
+  CHECK(length(cam.eyeWorld - cam.pivotWorld) == Approx(dist).margin(1e-9));
+
+  // Upper-half ground point moves rightward (+x) with the cursor!
+  const ScreenPoint ptAfter = camera::project(cam, vp, upperGround);
+  CHECK(ptAfter.x > ptBefore.x);
+
+  // World-Z arrow rotation orbits around world Z even in free orientation.
+  const double zBefore = cam.eyeWorld.z;
+  camera::rotateWorldZ(cam, degToRad(15.0));
+  CHECK(cam.eyeWorld.z == Approx(zBefore).margin(1e-9));
+  CHECK(length(cam.eyeWorld - cam.pivotWorld) == Approx(dist).margin(1e-9));
+
+  // Switching to Turntable levels roll while preserving eye, zoom distance and pivot.
+  const Vec3d eyeBeforeSync = cam.eyeWorld;
+  const Vec3d pivotBeforeSync = cam.pivotWorld;
+  camera::syncToTurntable(cam);
+  CHECK_FALSE(cam.freeOrientation);
+  CHECK(cam.eyeWorld.x == Approx(eyeBeforeSync.x));
+  CHECK(cam.eyeWorld.y == Approx(eyeBeforeSync.y));
+  CHECK(cam.eyeWorld.z == Approx(eyeBeforeSync.z));
+  CHECK(cam.pivotWorld.x == Approx(pivotBeforeSync.x));
+  CHECK(cam.pivotWorld.y == Approx(pivotBeforeSync.y));
+  CHECK(cam.pivotWorld.z == Approx(pivotBeforeSync.z));
+}

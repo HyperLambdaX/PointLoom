@@ -134,6 +134,8 @@ enum class CanvasTheme : uint8_t { Dark, Light };
 /// classification is defined as ASPRS classes, categorical for PCD (SPEC 8.6).
 enum class LabelPalette : uint8_t { Categorical, Asprs, Automatic };
 enum class SwitchPolicy : uint8_t { Smart, AlwaysFrame, KeepView };
+/// Camera orbit interaction model (ADR-024).
+enum class RotationMode : uint8_t { Trackball, Turntable };
 
 /// The Settings window (SPEC 9.4, M7). The App keeps the values between
 /// launches and hands them over at launch and on every change; the core
@@ -145,6 +147,8 @@ struct ViewerSettings {
   double smartThreshold = 3.0;       // Smart frames the new cloud above this separation (SPEC 8.7)
   bool pivotMarkerAlways = false;    // keep the pivot marker on screen instead of fading it (SPEC 8.7)
   bool autoPickOffscreen = true;     // pick at the screen centre when the pivot is off screen (SPEC 8.7)
+  RotationMode rotationMode = RotationMode::Trackball;  // default virtual trackball (ADR-024)
+  double rotationSensitivity = 1.0;                     // multiplier for pointer rotation [0.25, 3.0]
 };
 enum class PivotSource : uint8_t { None, ActiveCenter, Picked, ScreenCenter, VisibleCenter };
 enum class RowState : uint8_t { Unloaded, Loading, Ready, Failed };
