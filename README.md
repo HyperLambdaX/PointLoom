@@ -25,15 +25,20 @@ clouds sit kilometres apart at UTM-scale coordinates.
   its own origin and is rendered relative to the camera, so clouds at
   coordinates like (500000, 3500000) render without jitter.
 - **Camera**: orbit, pan and zoom around a separate pivot; pick the pivot on a
-  point (P or a double-click); Smart framing decides whether a new file needs
-  reframing.
+  point (P or a double-click). Single mode frames each cloud by default.
+  Choose Smart to compare nearby clouds or Keep View to lock the view
+  across switches in Settings → Camera.
 - **Overlay mode** (O): show several clouds at once with per-file toggles, for
-  example an algorithm's result on top of its source scan.
+  example an algorithm's result on top of its source scan. Drop files onto the
+  canvas to add and overlay them, or onto the sidebar to add them to the list.
+  Hover over a filename to see its path or right-click to show it in Finder.
 - **Colours**: Height, Intensity, RGB, Label (ASPRS classes for LAS) and By
   Cloud; optional Eye-Dome Lighting brings out shape in uncoloured clouds; dark
   and light canvases.
 - **Inspector** (⌥⌘I) with the file's fields, header, coordinate system and
-  load timings, and a performance panel (⌥⌘P).
+  load timings, and a performance panel (⌥⌘P). After picking a point,
+  Copy XYZ becomes available when the source read finishes. Check the
+  precision label if the source record is unavailable.
 
 ## Download and first launch
 
@@ -59,6 +64,7 @@ next to the message about PointLoom.
 | F / ⌥F / ⇧F | Fit the active cloud (robust bounds / full extent) / fit all visible clouds |
 | R | Reset the view |
 | P / ⇧P | Pick the pivot with a click / take the point at the screen centre |
+| ⌥P | Reset the pivot to the active cloud’s centre without moving the view |
 | 1–5 | Colour by Height, Intensity, RGB, Label, Cloud |
 | + / − | Larger / smaller points |
 | O | Single / overlay mode |
@@ -70,7 +76,8 @@ next to the message about PointLoom.
 
 Drag to rotate, right-drag or Shift-drag to pan, scroll to zoom, and
 double-click a point to make it the pivot. On a trackpad, swipe with two
-fingers to rotate (with Shift to pan) and pinch to zoom.
+fingers to rotate (with Shift to pan) and pinch to zoom. With two-finger
+secondary click enabled, press down with two fingers and drag to pan.
 
 ## Building
 

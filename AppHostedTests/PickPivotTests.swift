@@ -44,11 +44,7 @@ final class PickPivotTests: XCTestCase {
         // P (through the KeyboardRouter, with the viewport focused: in the
         // search field P would be typed), then a click at the centre of the view.
         XCTAssertTrue(window.makeFirstResponder(view))
-        let keys = [key("p", window), key("p", window, up: true)]
-        keys.forEach { NSApp.postEvent($0, atStart: false) }
-        while let event = NSApp.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
-            NSApp.sendEvent(event)
-        }
+        pressP(in: window)
         XCTAssertTrue(model.snapshot.pickingPivot)
         XCTAssertTrue(spin { view.pickingPivot }, "the crosshair cursor")
         let point = view.convert(NSPoint(x: view.canvasBounds.midX, y: view.canvasBounds.midY), to: nil)
@@ -65,6 +61,12 @@ final class PickPivotTests: XCTestCase {
         XCTAssertFalse(model.snapshot.pickingPivot)
         XCTAssertEqual(model.snapshot.hud.toast.kind, .PivotSet)
         XCTAssertEqual(model.cameraDigest(), before, "the view did not jump")
+
+        pressP(in: window, modifiers: .option)
+        XCTAssertEqual(model.snapshot.hud.toast.kind, .PivotReset)
+        XCTAssertEqual(model.snapshot.hud.pivotSource, .ActiveCenter)
+        XCTAssertTrue(spin { model.snapshot.pickedPoint.sourceLoaded })
+        XCTAssertEqual(model.cameraDigest(), before)
     }
 
     // MARK: - Helpers
@@ -95,11 +97,17 @@ final class PickPivotTests: XCTestCase {
         descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first
     }
 
-    private func key(_ character: String, _ window: NSWindow, up: Bool = false) -> NSEvent {
-        NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: [],
-                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                         context: nil, characters: character, charactersIgnoringModifiers: character,
-                         isARepeat: false, keyCode: 35)!  // kVK_ANSI_P
+    private func pressP(in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: modifiers.contains(.option) ? "π" : "p",
+                                         charactersIgnoringModifiers: "p", isARepeat: false, keyCode: 35)!
+            NSApp.postEvent(event, atStart: false)
+        }
+        while let event = NSApp.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
     }
 
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint, _ window: NSWindow) -> NSEvent {

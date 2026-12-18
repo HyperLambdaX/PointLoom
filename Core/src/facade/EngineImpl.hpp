@@ -699,6 +699,7 @@ struct Engine::Impl final : BackendEventSink {
   PickedPointInfo pickedPoint_;
   uint64_t nextPickInspectId_ = 1;
   uint64_t activePickInspectId_ = 0;
+  uint64_t pivotInspectId_ = 0;  // only this record may refine the current pivot
 
   // Presentation state
   /// The mode the user chose; each cloud falls back when it lacks the

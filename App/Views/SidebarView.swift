@@ -8,10 +8,8 @@ struct SidebarView: View {
     let model: EngineModel
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
-    var onDropUrls: (([URL]) -> Bool)? = nil
     @FocusState private var listFocused: Bool
     @State private var collapsedGroups: Set<UInt32> = []
-    @State private var sidebarDropTargeted = false
     /// A row the core refused to make active (overlay mode: the cloud does not
     /// fit, SPEC 8.8), read as the selection for one update. The List keeps
     /// showing a clicked row selected until the selection it reads changes, so
@@ -105,6 +103,12 @@ struct SidebarView: View {
                 .focused($listFocused)
                 .contextMenu(forSelectionType: UInt64.self, menu: { ids in
                     if let id = ids.first {
+                        if let row = model.rows.first(where: { $0.id == id }), !row.fullPath.isEmpty {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.fullPath)])
+                            }
+                            Divider()
+                        }
                         Button("Remove from Workspace") { model.removeFile(id) }
                     }
                 }, primaryAction: { ids in
@@ -139,17 +143,6 @@ struct SidebarView: View {
             }
         }
         .padding(.top, 8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.accentColor, lineWidth: 2)
-                .padding(4)
-                .opacity(sidebarDropTargeted ? 0.85 : 0)
-                .allowsHitTesting(false)
-        )
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let onDropUrls else { return false }
-            return onDropUrls(urls)
-        } isTargeted: { sidebarDropTargeted = $0 }
     }
 
     private struct RowGroup: Identifiable {
@@ -228,6 +221,7 @@ struct FileRowView: View {
                     .truncationMode(.middle)
             }
             .accessibilityElement(children: .combine)
+            .help(row.fullPath)
             Spacer(minLength: 4)
             if row.precisionWarning {
                 Image(systemName: "ruler")

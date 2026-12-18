@@ -34,7 +34,8 @@ struct SettingsView: View {
                     LabeledContent("Smart framing threshold",
                                    value: model.settings.smartThreshold.formatted(.number.precision(.fractionLength(1))))
                 }
-                .help("Smart frames the new cloud when the distance between the clouds exceeds this many times their radii")
+                .disabled(model.toolbarState.switchPolicy != pointloom.SwitchPolicy.Smart.rawValue)
+                .help("Smart frames a cloud outside the view or farther than this multiple of the sum of both radii.")
                 Stepper(value: setting(\.rotationStepDegrees), in: 1...45, step: 1) {
                     LabeledContent("Rotation step (← / →)",
                                    value: "\(model.settings.rotationStepDegrees.formatted(.number.precision(.fractionLength(0))))°")
@@ -50,10 +51,16 @@ struct SettingsView: View {
                     LabeledContent("Memory budget", value: Self.bytes(model.settings.memoryBudgetBytes))
                 }
                 .help("Default on this Mac: \(Self.bytes(model.defaultSettings.memoryBudgetBytes))")
+                Text("Higher budgets can cache more files and show more clouds together.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Stepper(value: pointBudget, in: 0.5...20, step: 0.5) {
                     LabeledContent("Points per frame while moving",
                                    value: "\((Double(model.settings.pointBudget) / 1e6).formatted(.number.precision(.fractionLength(1)))) million")
                 }
+                Text("Fewer points make movement smoother. All loaded points return when you stop.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 HStack {

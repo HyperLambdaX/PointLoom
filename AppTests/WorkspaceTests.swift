@@ -214,6 +214,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(model.addFile(path: pylon.path, overlayInViewport: true), .Opened)
         XCTAssertEqual(model.listState.totalFiles, 3)
         XCTAssertTrue(model.listState.overlay)
+        XCTAssertEqual(Set(model.rows.map(\.fullPath)), Set([raw1.path, wire.path, pylon.path]))
 
         // Adding a second folder updates watchedFolders to include both roots.
         XCTAssertEqual(model.addFolder(path: resDir.path, overlayInViewport: false), .Opened)
