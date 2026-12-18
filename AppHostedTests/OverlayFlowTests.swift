@@ -114,13 +114,18 @@ final class OverlayFlowTests: XCTestCase {
         }
         window.setContentSize(NSSize(width: 1500, height: 680))
         if !shown { model.perform(.ToggleInspector) }
-        // Wait for the opening animation to settle before measuring the minimum.
-        XCTAssertTrue(spin(timeout: 3) { view.canvasInsets.trailing == 288 })
+        // Wait for the opening animation, toolbar layout and window minimum to settle.
+        XCTAssertTrue(spin(timeout: 3) {
+            view.canvasInsets.trailing == 288 && window.contentMinSize.width >= 956
+        })
         XCTAssertTrue(model.contentState.inspectorVisible)
         let root = try XCTUnwrap(window.contentView?.superview)
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
         let controls = Self.descendants(of: root).compactMap { $0 as? CapsuleSegmentedView }
         let colors = try XCTUnwrap(controls.first { $0.segmentCount == 5 })
+        XCTAssertTrue(spin(timeout: 2) {
+            colors.convert(colors.bounds, to: nil).maxX <= view.convert(view.canvasBounds, to: nil).maxX
+        })
         let frame = colors.convert(colors.bounds, to: nil)
         if #available(macOS 26, *) {
             XCTAssertEqual(frame.midY, close.convert(close.bounds, to: nil).midY, accuracy: 2)

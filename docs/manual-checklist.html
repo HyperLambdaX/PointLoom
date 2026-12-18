@@ -50,7 +50,7 @@
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
 <div class="item" data-id="review-capsule-focus">
-  <input type="checkbox"><span class="title">点过工具栏的分段控件后，← / → 仍然旋转视图</span><span class="tag fixed">已修 · 待复测</span>
+  <input type="checkbox" checked><span class="title">点过工具栏的分段控件后，← / → 仍然旋转视图</span><span class="tag done">✅ 已测通过</span>
   <div class="body">
     原因：<code>CapsuleSegmentedView</code> 的 <code>acceptsFirstResponder</code> 恒为 true，点击后焦点留在控件上，KeyboardRouter 把 ← / → 交给它。现在和系统分段控件一样，只在打开"全键盘控制"时接受焦点。测试窗口不能成为 key window，合成的点击送不到，所以要实机确认：
     <ol>
@@ -79,8 +79,8 @@
 <h2>二、M6 收尾留下的手动检查</h2>
 
 <div class="item" data-id="m6-coarse-tooltip">
-  <input type="checkbox"><span class="title">侧边栏粗间距标记的悬停弹窗（复测 D3）</span><span class="tag todo">待测</span>
-  <div class="body">打开 M6 验证数据包的 <code>format</code> 文件夹，鼠标停在 <code>coarse.las</code> 的标记上，截图确认写的是 "spacing greater than 1 cm"；1 cm 的样本没有标记。</div>
+  <input type="checkbox" checked><span class="title">侧边栏粗间距标记的悬停弹窗（复测 D3）</span><span class="tag done">✅ 已测通过</span>
+  <div class="body">打开 M6 验证数据包的 <code>format</code> 文件夹，鼠标停在 <code>coarse.las</code> 的标记上，截图确认写的是 "spacing greater than 1 cm"；1 cm 的样本没有标记。（2026-12-17 虚拟机 Release 实测通过）</div>
 </div>
 
 <div class="item" data-id="m6-real-las-pick">
@@ -188,12 +188,12 @@
 </div>
 
 <div class="item" data-id="m7-1-persist">
-  <input type="checkbox"><span class="title">显示偏好保存到下次启动</span><span class="tag todo">待测</span>
-  <div class="body">改点大小（+ / − 或 Inspector 步进器）、打开 EDL、把 Canvas Background 设成 Light，退出再打开：三项都保留。Camera on Switch 这一阶段还不保存（第 2 阶段的设置窗口负责）。</div>
+  <input type="checkbox" checked><span class="title">显示偏好保存到下次启动</span><span class="tag done">✅ 已测通过</span>
+  <div class="body">改点大小（+ / − 或 Inspector 步进器）、打开 EDL、把 Canvas Background 设成 Light，退出再打开：三项都保留。Camera on Switch 这一阶段还不保存（第 2 阶段的设置窗口负责）。（2026-12-17 虚拟机 Release 实测通过：3 pt / EDL 开 / Light 重启后保留）</div>
 </div>
 
 <div class="item" data-id="m7-1-label-palette">
-  <input type="checkbox"><span class="title">Label 调色板：LAS 默认 ASPRS，PCD 默认分类调色板</span><span class="tag todo">待测</span>
+  <input type="checkbox" checked><span class="title">Label 调色板：LAS 默认 ASPRS，PCD 默认分类调色板</span><span class="tag done">✅ 已测通过</span>
   <div class="body">
     <ol>
       <li>打开带分类的 LAS（比如 M6 验证数据包里点格式 3 / 6 的样本），按 4：色标写 ASPRS 英文类别名（Ground 等）。DJI Terra 的文件全是 0 类，显示灰色的 "Created, Never Classified"。</li>
@@ -207,7 +207,7 @@
 <h3>第 2 阶段：文件夹自动刷新 + 设置窗口</h3>
 
 <div class="item" data-id="m7-2-watch">
-  <input type="checkbox"><span class="title">文件夹自动刷新</span><span class="tag todo">待测</span>
+  <input type="checkbox" checked><span class="title">文件夹自动刷新（本机已测；NAS 待有条件时补测）</span><span class="tag done">✅ 已测通过</span>
   <div class="body">
     <ol>
       <li>打开一个文件夹，在 Finder 或终端里往里面复制一个 PCD / LAS：约 1 秒内出现在列表里，不用按 ⌘R；选中项、视角和焦点（比如正在搜索框里打字）都不变。</li>
@@ -241,8 +241,8 @@
 <h3>第 3 阶段：App 图标 + 辅助功能</h3>
 
 <div class="item" data-id="m7-3-icon">
-  <input type="checkbox"><span class="title">App 图标</span><span class="tag todo">待测</span>
-  <div class="body">Dock、Finder、⌘Tab 和 About 窗口里显示新图标（深色圆角方形上一片彩色点阵，两根白线穿过）。小尺寸（Finder 列表）仍能认出来。如果想换配色或图案，改 <code>scripts/make_app_icon.swift</code> 后重新运行即可，告诉我想要的方向。</div>
+  <input type="checkbox" checked><span class="title">App 图标</span><span class="tag done">✅ 已测通过</span>
+  <div class="body">Dock、Finder、⌘Tab 和 About 窗口里显示新图标（深色圆角方形上一片彩色点阵，两根白线穿过）。小尺寸（Finder 列表）仍能认出来。如果想换配色或图案，改 <code>scripts/make_app_icon.swift</code> 后重新运行即可，告诉我想要的方向。（2026-12-17 虚拟机实测 Dock / About / Finder 图标与列表 / ⌘Tab 均正常）</div>
 </div>
 
 <div class="item" data-id="m7-3-voiceover">
@@ -285,7 +285,8 @@
   for (const item of document.querySelectorAll('.item')) {
     const box = item.querySelector('input');
     const key = 'pointloom-checklist:' + item.dataset.id;
-    box.checked = localStorage.getItem(key) === '1';
+    const saved = localStorage.getItem(key);
+    if (saved !== null) box.checked = saved === '1';
     item.classList.toggle('checked', box.checked);
     box.addEventListener('change', () => {
       localStorage.setItem(key, box.checked ? '1' : '0');
