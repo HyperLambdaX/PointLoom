@@ -178,13 +178,11 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
     const FileId known = idForCanonicalPath(full);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
-      if (e.groupId == groupId) {
-        const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
-        if (reappeared || e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
-          e.fileBytes = f.size;
-          e.listedMtimeNs = f.mtimeNs;
-          r.changed.push_back(e.id);
-        }
+      const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
+      if (reappeared || e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
+        e.fileBytes = f.size;
+        e.listedMtimeNs = f.mtimeNs;
+        r.changed.push_back(e.id);
       }
       continue;
     }
