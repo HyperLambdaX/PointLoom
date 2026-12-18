@@ -343,9 +343,13 @@ void Engine::Impl::handleEvent(ScanListed& e) {
   } else {
     const std::vector<FileId> added = workspace_.addListed(e.files, e.groupId);
     scheduleHeaderReads(added);
-    if (e.overlayOnScan && !added.empty()) {
+    if (e.overlayOnScan && !e.files.empty()) {
       if (!overlay()) enterOverlayMode();
-      for (FileId id : added) {
+      const workspace::WorkspaceGroup* grp = workspace_.findGroup(e.groupId);
+      const fs::path base = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
+      for (const auto& f : e.files) {
+        const FileId id = workspace_.idForCanonicalPath(base / fs::path(f.relativePath));
+        if (id == 0 || workspace_.find(id) == nullptr) continue;
         if (displayed_ && id != selected_) pendingOutsideViewCheck_.insert(id);
         if (id != selected_) setVisible(id, true);
       }
