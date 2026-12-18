@@ -100,8 +100,16 @@ FileId Workspace::idForCanonicalPath(const std::filesystem::path& fullPath) cons
 
 FileId Workspace::retargetAddedFile(FileEntry& entry, const std::string& target) {
   const auto owner = idByCanonicalPath_.find(target);
-  if (owner != idByCanonicalPath_.end() && find(owner->second)) return owner->second;
-  idByCanonicalPath_.erase(entry.canonicalPath);
+  // Stat results arrive one at a time. During a swap the previous owner
+  // may already point elsewhere, with its own result still in the queue.
+  if (owner != idByCanonicalPath_.end()) {
+    const auto* other = find(owner->second);
+    if (other && canonicalKey(other->fullPath) == target) return other->id;
+  }
+  const auto previous = idByCanonicalPath_.find(entry.canonicalPath);
+  if (previous != idByCanonicalPath_.end() && previous->second == entry.id) {
+    idByCanonicalPath_.erase(previous);
+  }
   entry.canonicalPath = target;
   idByCanonicalPath_[target] = entry.id;
   updateAddedFileParents();

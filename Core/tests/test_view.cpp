@@ -789,6 +789,26 @@ TEST_CASE("Added Files watch both a dropped symlink and its target", "[workspace
     CHECK(f.impl().workspace().idForCanonicalPath(output) == added);
     REQUIRE(f.impl().overlayClouds().at(added).pointCount == 16);
   }
+  SECTION("two links swap targets during the same refresh") {
+    const auto second = other.file("second.pcd");
+    const auto secondLink = links.file("second.pcd");
+    writeTestCloud(second, gridCloud(kHere, 4, 4, 1.0));
+    std::filesystem::create_symlink(second, secondLink);
+    REQUIRE(f.engine->addFile(secondLink.string().c_str(), true) == OpenResult::Opened);
+    f.pump();
+    const auto secondId = f.impl().workspace().idForCanonicalPath(second);
+    std::filesystem::remove(link);
+    std::filesystem::remove(secondLink);
+    std::filesystem::create_symlink(second, link);
+    std::filesystem::create_symlink(target, secondLink);
+    refresh();
+    REQUIRE(f.impl().workspace().fileCount() == 3);
+    CHECK(f.impl().workspace().idForCanonicalPath(second) == added);
+    CHECK(f.impl().workspace().idForCanonicalPath(target) == secondId);
+    CHECK(f.impl().overlayClouds().at(added).pointCount == 16);
+    CHECK(f.impl().overlayClouds().at(secondId).pointCount == 9);
+    return;
+  }
   SECTION("link now references an existing layer") {
     output = other.file("existing.pcd");
     writeTestCloud(output, gridCloud(kHere, 4, 4, 1.0));
