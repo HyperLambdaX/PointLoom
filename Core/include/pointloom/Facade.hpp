@@ -46,6 +46,7 @@ enum class Action : uint16_t {
   ResetView,
   PickPivot,
   PivotAtScreenCenter,
+  ResetPivot,
   ToggleOverlayMode,
   ColorHeight,
   ColorIntensity,
@@ -547,7 +548,7 @@ struct UiSnapshot {
   bool hasLabels = false;
   LabelPalette labelPalette = LabelPalette::Automatic;  // the choice in View ▸ Color ▸ Label Colors
   bool eyeDomeLighting = false;
-  SwitchPolicy switchPolicy = SwitchPolicy::Smart;
+  SwitchPolicy switchPolicy = SwitchPolicy::AlwaysFrame;
   HudInfo hud;
   LegendInfo legend;
   PickedPointInfo pickedPoint;
@@ -560,6 +561,7 @@ struct UiSnapshot {
   bool canBrowseEnclosingFolder = false;
   bool canNavigate = false;
   bool pickingPivot = false;
+  bool canResetPivot = false;
   float pointSizePt = 2.0f;
   ErrorCode lastError = ErrorCode::None;
   uint64_t errorSerial = 0;

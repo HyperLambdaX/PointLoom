@@ -172,6 +172,9 @@ void Engine::Impl::perform(Action action) {
                     static_cast<int32_t>(viewport_.heightPx / 2.0), false);
       }
       break;
+    case Action::ResetPivot:
+      resetPivot();
+      break;
     default:
       // Implemented in later milestones (see SPEC section 11).
       break;
@@ -210,6 +213,8 @@ bool Engine::Impl::canPerform(Action action) const noexcept {
       return pickingPivot_ || hasDrawnPoints();
     case Action::PivotAtScreenCenter:
       return hasDrawnPoints();
+    case Action::ResetPivot:
+      return canResetPivot();
     case Action::CancelLoad:
       return requested_ != 0 || const_cast<Impl*>(this)->requestJob() != nullptr || debounceFile_ != 0;
     default:

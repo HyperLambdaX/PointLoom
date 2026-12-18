@@ -100,7 +100,15 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(second.settings.rotationSensitivity, 1.0, accuracy: 1e-6)
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationMode))
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationSensitivity))
-        XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.Smart.rawValue)
+        XCTAssertEqual(second.toolbarState.switchPolicy, pointloom.SwitchPolicy.AlwaysFrame.rawValue)
+
+        // Explicitly choosing Smart must persist across restarts (not be treated as default).
+        second.setSwitchPolicy(.Smart)
+        XCTAssertNotNil(defaults.object(forKey: EngineModel.PreferenceKey.switchPolicy))
+        let third = EngineModel(physicalMemory: 16 << 30)
+        defer { third.shutdown() }
+        third.restorePreferences(from: defaults)
+        XCTAssertEqual(third.toolbarState.switchPolicy, pointloom.SwitchPolicy.Smart.rawValue)
         XCTAssertTrue(second.folderWatching)
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.rotationStep))
         XCTAssertNil(defaults.object(forKey: EngineModel.PreferenceKey.memoryBudget))

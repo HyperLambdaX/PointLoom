@@ -94,13 +94,14 @@ final class PointLoomMetalView: MTKView {
     }
     override func accessibilityHelp() -> String? {
         "Drag to rotate, right-drag to pan, scroll to zoom. Up and down arrows switch files, "
-            + "left and right arrows rotate, F fits the view, P picks a pivot."
+            + "left and right arrows rotate, F fits the view, P picks a pivot, Option P resets the pivot."
     }
 
     private var scale: CGFloat { window?.backingScaleFactor ?? 2.0 }
 
     // Pixel alignment is shared by the scissor, pointer conversion and cursor rect.
     private(set) var canvasPixels = CGRect.zero
+    private var lastRightDragPx: CGPoint?
     var canvasBounds: CGRect {
         CGRect(x: canvasPixels.minX / scale, y: bounds.height - canvasPixels.maxY / scale,
                width: canvasPixels.width / scale, height: canvasPixels.height / scale)
@@ -141,8 +142,15 @@ final class PointLoomMetalView: MTKView {
         send(pointerEvent(.LeftDown, event))
     }
     override func mouseUp(with event: NSEvent) { send(pointerEvent(.LeftUp, event)) }
-    override func rightMouseDown(with event: NSEvent) { send(pointerEvent(.RightDown, event)) }
-    override func rightMouseUp(with event: NSEvent) { send(pointerEvent(.RightUp, event)) }
+    override func rightMouseDown(with event: NSEvent) {
+        let e = pointerEvent(.RightDown, event)
+        lastRightDragPx = CGPoint(x: CGFloat(e.x), y: CGFloat(e.y))
+        send(e)
+    }
+    override func rightMouseUp(with event: NSEvent) {
+        lastRightDragPx = nil
+        send(pointerEvent(.RightUp, event))
+    }
 
     override func mouseDragged(with event: NSEvent) {
         var e = pointerEvent(.LeftDrag, event)
@@ -153,8 +161,15 @@ final class PointLoomMetalView: MTKView {
 
     override func rightMouseDragged(with event: NSEvent) {
         var e = pointerEvent(.RightDrag, event)
-        e.dx = Float(event.deltaX * scale)
-        e.dy = Float(event.deltaY * scale)
+        let curr = CGPoint(x: CGFloat(e.x), y: CGFloat(e.y))
+        if let prev = lastRightDragPx {
+            e.dx = Float(curr.x - prev.x)
+            e.dy = Float(curr.y - prev.y)
+        } else {
+            e.dx = Float(event.deltaX * scale)
+            e.dy = Float(event.deltaY * scale)
+        }
+        lastRightDragPx = curr
         send(e)
     }
 

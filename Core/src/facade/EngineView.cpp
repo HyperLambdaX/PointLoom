@@ -241,6 +241,28 @@ void Engine::Impl::resetView() {
   fitActive(false);
 }
 
+bool Engine::Impl::canResetPivot() const noexcept {
+  return displayed_.has_value() && displayed_->file == selected_ && !displayed_->stats.robustBounds.empty();
+}
+
+void Engine::Impl::resetPivot() {
+  if (!canResetPivot()) return;
+  // Stop any centering animation at the current frame instead of jumping to its endpoint.
+  if (centering_) {
+    advanceAnimations(now());
+    centering_.reset();
+  }
+  // Exit P picking mode and discard any pending pick/deferred motion without fallback replay.
+  pickingPivot_ = false;
+  if (pick_) {
+    pick_.reset();
+    timers_.cancel(TimerKind::PickTimeout);
+  }
+  deferred_.reset();
+  activePickInspectId_ = 0;
+  setPivot(displayed_->stats.robustBounds.center(), PivotSource::ActiveCenter);
+}
+
 void Engine::Impl::setPivot(Vec3d pivot, PivotSource source) {
   // Changing the active file only moves the pivot. Keep any automatic
   // framing of the scene until the user chooses a pivot or moves the camera.
@@ -412,6 +434,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.labelPalette = labelPalette_;
   s.eyeDomeLighting = eyeDomeLighting_;
   s.pickingPivot = pickingPivot_;
+  s.canResetPivot = canResetPivot();
 
   HudInfo& hud = s.hud;
   hud.selected = selected_;

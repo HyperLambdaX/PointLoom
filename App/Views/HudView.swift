@@ -47,7 +47,7 @@ struct HudView: View {
                         Spacer(minLength: 0)
                         if hintsVisible && snapshot.workspaceKind != .None {
                             ViewThatFits(in: .horizontal) {
-                                Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · O Overlay · H Hide HUD")
+                                Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P/⌥P Pivot · 1–5 Color · O Overlay · H Hide HUD")
                                     .accessibilityLabel(Formatting.keyHintsAccessibilityLabel)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -247,7 +247,7 @@ struct HudTopRow: Layout {
 enum Formatting {
     /// The key hints, spelled out for VoiceOver.
     static let keyHintsAccessibilityLabel = "Keys: up and down arrows switch files, left and right arrows rotate, "
-        + "F fits the view, R resets it, P picks a pivot, 1 to 5 choose the color, O toggles overlay, H hides the HUD"
+        + "F fits the view, R resets it, P picks a pivot, Option P resets the pivot, 1 to 5 choose the color, O toggles overlay, H hides the HUD"
 
     /// The colour bar for VoiceOver: "Height legend, 0.0 m to 18.3 m".
     static func legendAccessibilityLabel(_ legend: LegendView.Data) -> String {
