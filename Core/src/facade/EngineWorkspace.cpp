@@ -174,11 +174,13 @@ OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport)
   return OpenResult::Opened;
 }
 
-void Engine::Impl::removeFile(FileId id, bool userExcluded) {
+void Engine::Impl::removeFile(FileId id, bool userExcluded, FileId duplicateOwner) {
   if (shutDown_ || id == 0 || workspace_.find(id) == nullptr) return;
   const std::vector<FileId> oldNavigation = workspace_.navigation();
   const std::vector<FileId> oldRows = rowOrder();
 
+  const bool transferVisibility = duplicateOwner && overlay() && isVisible(id);
+  if (duplicateOwner && overlayVisible_.count(id)) overlayVisible_.insert(duplicateOwner);
   invalidateFile(id);
   if (LoadJob* job = liveJobFor(id)) cancelJob(*job);
   pendingOutsideViewCheck_.erase(id);
@@ -189,7 +191,12 @@ void Engine::Impl::removeFile(FileId id, bool userExcluded) {
 
   workspace_.remove(id, userExcluded);
 
-  if (selected_ == id) {
+  // Admit a replacement only after releasing the old cloud and its budget.
+  if (duplicateOwner && selected_ == id) {
+    navigate(duplicateOwner, SwitchCamera::KeepView, /*debounce=*/false);
+  } else if (transferVisibility) {
+    setVisible(duplicateOwner, true);
+  } else if (selected_ == id) {
     const FileId replacement = overlay() ? nearestVisible(oldRows, id)
                                          : workspace_.replacementFor(id, oldNavigation, workspace_.navigation());
     if (replacement != 0) {
@@ -489,13 +496,7 @@ FileId Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision r
   if (targetChanged) {
     const FileId owner = workspace_.retargetAddedFile(entry, target);
     if (owner != id) {
-      // Coalescing duplicate paths must preserve the visible layer. Release
-      // the old cloud before checking the budget for a hidden replacement.
-      const bool showOwner = overlay() && isVisible(id) && selected_ != id;
-      if (overlayVisible_.count(id)) overlayVisible_.insert(owner);
-      if (selected_ == id) navigate(owner, SwitchCamera::KeepView, /*debounce=*/false);
-      removeFile(id, /*userExcluded=*/false);
-      if (showOwner) setVisible(owner, true);
+      removeFile(id, /*userExcluded=*/false, owner);
       return owner;
     }
     // Different targets can have identical sizes and modification times.

@@ -827,6 +827,17 @@ TEST_CASE("Added Files watch both a dropped symlink and its target", "[workspace
       f.engine->setVisible(f.snap().hud.selected, false);
       f.pump();
       REQUIRE(f.snap().hud.displayed == added);
+      SECTION("replacement fits only after releasing the outgoing layer") {
+        f.engine->debugSetCacheEnabled(false);
+        f.pump();
+        REQUIRE_FALSE(f.impl().cache().contains(owner));
+        const auto& header = f.impl().workspace().find(owner)->header;
+        REQUIRE(header != nullptr);
+        f.impl().setMemoryBudget(io::estimateDecodePeakBytes(*header, io::planDecode(*header)));
+      }
+      SECTION("replacement is cached") {
+        REQUIRE(f.impl().cache().contains(owner));
+      }
     }
     const bool activeLink = f.snap().hud.displayed == added;
     std::filesystem::remove(link);
