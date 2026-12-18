@@ -227,9 +227,16 @@ void rotateTrackball(CameraState& cam, const Viewport& viewport,
 void syncToTurntable(CameraState& cam) noexcept {
   if (!cam.freeOrientation) return;
   updateEulerFromForward(cam);
-  cam.pitch = std::clamp(cam.pitch, -kMaxPitch, kMaxPitch);
+  const double rawPitch = cam.pitch;
+  const double clampedPitch = std::clamp(rawPitch, -kMaxPitch, kMaxPitch);
+  cam.pitch = clampedPitch;
   cam.freeOrientation = false;
   cam.orientation = Quatd{};
+  const double deltaPitch = clampedPitch - rawPitch;
+  if (std::fabs(deltaPitch) > 1e-12) {
+    const Vec3d offset = cam.eyeWorld - cam.pivotWorld;
+    cam.eyeWorld = cam.pivotWorld + rotateAroundAxis(offset, right(cam), deltaPitch);
+  }
 }
 
 void pan(CameraState& cam, const Viewport& viewport, double dxPx, double dyPx,
