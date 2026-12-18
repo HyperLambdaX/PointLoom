@@ -151,3 +151,53 @@ TEST_CASE("folder watcher: no workspace, or a new one, drops a pending refresh",
   f.settleTimers();
   CHECK(f.engine->nextDeadline() < 0.0);
 }
+
+TEST_CASE("folder watcher: continuous changes still refresh at the 2 s ceiling", "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.engine->fileRows().size() == 1);
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  // Events every 0.2 s would starve a pure 0.3 s debounce forever; the 2.0 s
+  // max-wait ceiling forces a refresh even while events keep arriving.
+  for (int i = 0; i < 9; ++i) {
+    f.engine->notifyFolderChanged();
+    f.clock.advance(0.2);
+    f.engine->processPendingEvents();
+    f.pump();
+    CHECK(f.engine->fileRows().size() == 1);
+  }
+  // At t = 1.8 s the next change clamps the deadline to t = 2.0 s (0.2 s away).
+  f.engine->notifyFolderChanged();
+  CHECK(f.engine->nextDeadline() == Approx(0.2));
+  f.clock.advance(0.2);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 2);
+}
+
+TEST_CASE("folder watcher: changes during a walk do not cancel it and schedule one follow-up",
+          "[settings][workspace][watch]") {
+  Shown f;
+  REQUIRE(f.engine->fileRows().size() == 1);
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.engine->notifyFolderChanged();
+  f.clock.advance(0.31);
+  // Fires FolderRefresh and submits the walk to the manual IO executor without running it yet.
+  f.engine->processPendingEvents();
+  REQUIRE(f.io.pending() > 0);
+
+  // Another file appears and fires a watcher event while the walk is still in flight.
+  writeTestCloud(f.file("c.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.engine->notifyFolderChanged();
+  CHECK(f.engine->nextDeadline() < 0.0);  // deferred until the running walk finishes
+
+  // Complete the in-flight walk without it having been cancelled.
+  f.pump();
+  CHECK(f.engine->fileRows().size() >= 2);
+  // A single follow-up refresh was scheduled when the walk completed.
+  CHECK(f.engine->nextDeadline() == Approx(0.3));
+  writeTestCloud(f.file("d.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  f.clock.advance(0.31);
+  f.engine->processPendingEvents();
+  f.pump();
+  CHECK(f.engine->fileRows().size() == 4);
+}

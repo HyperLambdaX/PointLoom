@@ -42,6 +42,8 @@ inline constexpr double kLoadProgressDelaySeconds = 0.300;
 inline constexpr double kLoadProgressRefreshSeconds = 0.100;
 /// The watched folder must be quiet this long before it is refreshed (M7).
 inline constexpr double kFolderRefreshSettleSeconds = 0.300;
+/// Continuous folder changes cannot postpone an auto-refresh past this ceiling.
+inline constexpr double kFolderRefreshMaxWaitSeconds = 2.000;
 /// The smallest memory budget the Settings window can set.
 inline constexpr uint64_t kMinMemoryBudget = 256ull << 20;
 
@@ -572,6 +574,8 @@ struct Engine::Impl final : BackendEventSink {
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;
   bool autoSelectAfterWalk_ = false;
+  std::optional<double> folderDirtySince_;
+  bool folderDirtyDuringWalk_ = false;
   std::vector<workspace::ListedFile> refreshListing_;
   uint32_t pendingHeaderReads_ = 0;
   std::optional<Carry> carry_;
