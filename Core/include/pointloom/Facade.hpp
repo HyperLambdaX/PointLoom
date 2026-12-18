@@ -535,7 +535,7 @@ struct UiSnapshot {
   std::string workspaceName;  // folder or file name, for the window title
   /// The folder to watch for changes: the open folder, or the folder of the open file.
   std::string workspaceFolder;
-  /// Every folder root in the workspace (primary + any added folders) for multi-folder watching.
+  /// Folder groups and parents of individually referenced files, for change notifications.
   std::vector<std::string> watchedFolders;
   uint32_t totalFiles = 0;    // files in the workspace
   uint32_t matchingFiles = 0; // files matching the search (the navigation list)
@@ -626,7 +626,7 @@ class Engine {
   ViewerSettings settings() const noexcept;
   /// The defaults on this Mac, for Restore Defaults.
   ViewerSettings defaultSettings() const noexcept;
-  /// The App's folder watcher saw a change in `UiSnapshot::workspaceFolder`
+  /// The App's folder watcher saw a change in `UiSnapshot::watchedFolders`
   /// (SPEC 8.3, M7). After 0.3 s without another change the core refreshes
   /// by the ⌘R rules; calls in between postpone it.
   void notifyFolderChanged() noexcept;

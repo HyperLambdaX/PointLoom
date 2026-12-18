@@ -4,6 +4,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <cmath>
 
 #include "render/Overlay.hpp"
@@ -573,6 +574,196 @@ TEST_CASE("switch policy: Smart A->B->A has zero drift and default Always Frame 
       CHECK(f.cam().pitch == Approx(pitch0).margin(1e-6));
     }
   }
+}
+
+TEST_CASE("Added Files are refreshed independently of directory scans", "[workspace][interaction-review]") {
+  ShownCloud f;
+  TempDir results;
+  const auto path = results.path() / "a.pcd";  // Same basename as the active file.
+  writeTestCloud(path, gridCloud(kHere, 3, 3, 1.0));
+  const auto active = f.snap().hud.selected;
+  const auto picked = f.project(kHere + Vec3d{2, 1, 0});
+  REQUIRE(f.key(Key::P));
+  f.click(picked.x, picked.y);
+  f.frame();
+  f.pump();
+  REQUIRE(f.cam().pivotSource == PivotSource::Picked);
+  const auto camera = f.cam();
+  REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+  f.pump();
+  const auto added = f.impl().workspace().idForCanonicalPath(path);
+  REQUIRE(added != active);
+  REQUIRE(f.impl().overlayClouds().at(added).pointCount == 9);
+  SECTION("deletion drops the row and GPU layer") {
+    REQUIRE(std::filesystem::remove(path));
+    SECTION("manual refresh") {
+      f.engine->perform(Action::ReloadFolder);
+      f.pump();
+      CHECK(f.impl().workspace().find(added) == nullptr);
+    }
+    SECTION("drop raced with deletion") {
+      REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::NotFound);
+    }
+    f.pump();
+    CHECK(f.snap().totalFiles == 1);
+    CHECK(f.snap().hud.visibleCount == 1);
+    CHECK(f.frame().clouds.size() == 1);
+    writeTestCloud(path, gridCloud(kHere, 4, 7, 1.0));
+    REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+    f.pump();
+    CHECK(f.impl().overlayClouds().at(added).pointCount == 28);
+    CHECK(f.snap().totalFiles == 2);
+  }
+  SECTION("a corrupt replacement leaves only the original visible, then recovers") {
+    std::filesystem::resize_file(path, 5);
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    CHECK(f.frame().clouds.size() == 1);
+    CHECK(f.engine->fileRows().back().state == RowState::Failed);
+    writeTestCloud(path, gridCloud(kHere, 4, 7, 1.0));
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    CHECK(f.impl().overlayClouds().at(added).pointCount == 28);
+  }
+  SECTION("a hidden cached layer is invalidated before it can be shown again") {
+    f.engine->setVisible(added, false);
+    f.pump();
+    REQUIRE(f.impl().cache().contains(added));
+    writeTestCloud(path, gridCloud(kHere, 4, 7, 1.0));
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    CHECK_FALSE(f.impl().cache().contains(added));
+    f.engine->setVisible(added, true);
+    f.pump();
+    CHECK(f.impl().overlayClouds().at(added).pointCount == 28);
+  }
+  SECTION("replacement keeps the existing ID and refreshes both header and points") {
+    writeTestCloud(path, gridCloud(kHere, 5, 7, 1.0));
+    SECTION("manual refresh") {
+      f.engine->perform(Action::ReloadFolder);
+      f.pump();
+      CHECK(f.impl().workspace().idForCanonicalPath(path) == added);
+    }
+    SECTION("parent directory notification") {
+      CHECK(f.snap().watchedFolders.size() == 2);
+      f.engine->notifyFolderChanged();
+      f.clock.advance(0.31);
+      f.engine->processPendingEvents();
+    }
+    SECTION("same file dropped onto the viewport") {
+      REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+    }
+    SECTION("same file dropped onto the sidebar") {
+      REQUIRE(f.engine->addFile(path.string().c_str(), false) == OpenResult::Opened);
+    }
+    f.pump();
+    CHECK(f.snap().totalFiles == 2);
+    CHECK(f.engine->fileRows().back().pointCount == 35);
+    REQUIRE(f.impl().overlayClouds().contains(added));
+    CHECK(f.impl().overlayClouds().at(added).pointCount == 35);
+  }
+  CHECK(f.snap().hud.selected == active);
+  CHECK(f.snap().hud.displayed == active);
+  CHECK(f.cam().pivotSource == camera.pivotSource);
+  CHECK(length(f.cam().pivotWorld - camera.pivotWorld) == 0.0);
+  requireSameView(f.cam(), camera);
+}
+
+TEST_CASE("refresh of an active Added File preserves manual view and discards stale records",
+          "[workspace][interaction-review]") {
+  ShownCloud f;
+  TempDir results;
+  const auto path = results.path() / "wire.pcd";
+  writeTestCloud(path, gridCloud(kHere, 9, 9, 1.0));
+  REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+  f.pump();
+  const auto wire = f.impl().workspace().idForCanonicalPath(path);
+  const auto original = f.snap().hud.selected;
+  f.engine->selectFile(wire, false);
+  f.pump();
+  REQUIRE(f.snap().hud.displayed == wire);
+  f.engine->setVisible(original, false);
+  f.pump();
+  const auto p = f.project(kHere + Vec3d{2, 1, 0});
+  REQUIRE(f.key(Key::P));
+  f.click(p.x, p.y);
+  f.frame();
+  REQUIRE(f.snap().pickedPoint.sourceLoading);
+  const auto camera = f.cam();
+  const auto mtime = std::filesystem::last_write_time(path);
+  writeTestCloud(path, gridCloud(kHere + Vec3d{1, 0, 0}, 9, 9, 1.0));
+  std::filesystem::last_write_time(path, mtime + std::chrono::seconds(2));
+  SECTION("same byte count and newer modification time") {
+    REQUIRE(f.impl().displayedCloud()->revision.size == std::filesystem::file_size(path));
+    f.engine->perform(Action::ReloadFolder);
+  }
+  SECTION("cancelling a reload cannot resurrect stale geometry") {
+    REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+    REQUIRE(f.snap().hud.requested == wire);
+    f.engine->perform(Action::CancelLoad);
+    f.pump();
+    CHECK(f.frame().clouds.empty());
+    f.engine->perform(Action::ReloadFolder);
+  }
+  SECTION("drop over queued earlier revisions") {
+    f.engine->perform(Action::ReloadFolder);
+    f.io.runAll();
+    writeTestCloud(path, gridCloud(kHere + Vec3d{1, 0, 0}, 7, 7, 1.0));
+    REQUIRE(f.engine->addFile(path.string().c_str(), true) == OpenResult::Opened);
+    f.pump();
+    CHECK(f.snap().hud.sourcePointCount == 49);
+  }
+  f.pump();
+  REQUIRE(f.snap().hud.displayed == wire);
+  CHECK_FALSE(f.snap().pickedPoint.valid);
+  CHECK(f.impl().displayedCloud()->stats.robustBounds.center().x == kHere.x + 1);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+  CHECK(length(f.cam().pivotWorld - camera.pivotWorld) == 0.0);
+  requireSameView(f.cam(), camera);
+}
+
+TEST_CASE("a pending viewport folder drop respects a later switch to Single", "[workspace][interaction-review]") {
+  ShownCloud f;
+  TempDir results;
+  writeTestCloud(results.path() / "wire.pcd", gridCloud(kHere, 3, 3, 1.0));
+  const auto active = f.snap().hud.selected;
+  REQUIRE(f.engine->addFolder(results.path().string().c_str(), true) == OpenResult::Opened);
+  REQUIRE(f.snap().scanning);
+  REQUIRE(f.snap().mode == DisplayMode::Overlay);
+  REQUIRE(f.key(Key::O));
+  REQUIRE(f.snap().mode == DisplayMode::Single);
+  f.pump();
+  CHECK(f.snap().mode == DisplayMode::Single);
+  CHECK(f.snap().totalFiles == 2);
+  CHECK(f.snap().hud.selected == active);
+  CHECK(f.frame().clouds.size() == 1);
+}
+
+TEST_CASE("Reload checks individually opened files without scanning their siblings", "[workspace][interaction-review]") {
+  ViewFixture f;
+  TempDir results;
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 3, 3, 1.0));
+  writeTestCloud(f.file("sibling.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  REQUIRE(f.engine->openFile(f.file("a.pcd").string().c_str()) == OpenResult::Opened);
+  f.pump();
+  const auto active = f.snap().hud.selected;
+  const auto path = results.path() / "wire.pcd";
+  writeTestCloud(path, gridCloud(kHere, 3, 3, 1.0));
+  SECTION("with an extra folder") {
+    REQUIRE(f.engine->addFolder(results.path().string().c_str(), false) == OpenResult::Opened);
+  }
+  SECTION("with an extra file") {
+    REQUIRE(f.engine->addFile(path.string().c_str(), false) == OpenResult::Opened);
+  }
+  f.pump();
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 5, 5, 1.0));
+  writeTestCloud(path, gridCloud(kHere, 6, 6, 1.0));
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.snap().totalFiles == 2);
+  CHECK(f.snap().hud.selected == active);
+  CHECK(f.snap().hud.sourcePointCount == 25);
+  CHECK(f.engine->fileRows().back().pointCount == 36);
 }
 
 TEST_CASE("viewport drop of external cloud preserves active cloud, manual Picked pivot, and camera after async load",
