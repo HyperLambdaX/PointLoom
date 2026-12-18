@@ -98,6 +98,7 @@ final class CapsuleSegmentedView: NSView {
     private var segmentRects: [CGRect] = []
     private var hoveredSegment: Int = -1
     private var tracking: NSTrackingArea?
+    private var accessibilitySegments: [SegmentAccessibilityElement] = []
 
     private static let height: CGFloat = 26
     private static let outerPad: CGFloat = 2
@@ -119,13 +120,21 @@ final class CapsuleSegmentedView: NSView {
             recomputeRects()
             invalidateIntrinsicContentSize()
         }
+        rebuildAccessibilitySegments()
         needsDisplay = true
+    }
+
+    private func rebuildAccessibilitySegments() {
+        accessibilitySegments = items.enumerated().map { index, item in
+            SegmentAccessibilityElement(owner: self, index: index, item: item)
+        }
     }
 
     func triggerSegment(_ index: Int) {
         guard isEnabled(forSegment: index) else { return }
         selectedSegment = index
         onSelect?(index)
+        NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
     }
 
     override var intrinsicContentSize: NSSize {
@@ -203,14 +212,28 @@ final class CapsuleSegmentedView: NSView {
         }
     }
 
-    override func isAccessibilityElement() -> Bool { false }
+    override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
 
     override func accessibilityChildren() -> [Any]? {
         if segmentRects.isEmpty { recomputeRects() }
-        return items.enumerated().map { index, item in
-            SegmentAccessibilityElement(owner: self, index: index, item: item)
+        if accessibilitySegments.count != items.count { rebuildAccessibilitySegments() }
+        return accessibilitySegments
+    }
+
+    override func accessibilitySelectedChildren() -> [Any]? {
+        guard selectedSegment >= 0 && selectedSegment < accessibilitySegments.count else { return [] }
+        return [accessibilitySegments[selectedSegment]]
+    }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let window else { return super.accessibilityHitTest(point) }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        let idx = segment(at: local)
+        if idx >= 0 && idx < accessibilitySegments.count {
+            return accessibilitySegments[idx]
         }
+        return self
     }
 
     fileprivate func screenFrame(forSegment index: Int) -> NSRect {
