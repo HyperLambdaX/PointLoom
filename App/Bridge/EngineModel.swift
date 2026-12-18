@@ -21,6 +21,8 @@ protocol ViewportRedrawing: AnyObject {
 /// rowsRevision so SwiftUI works with plain Swift values.
 struct FileItem: Identifiable, Equatable {
     let id: UInt64
+    var groupId: UInt32 = 1
+    var groupName: String = ""
     let name: String
     let subfolder: String
     let pointCount: UInt64
@@ -191,9 +193,14 @@ final class EngineModel {
     }
     /// The folder of the open workspace (`UiSnapshot::workspaceFolder`).
     private(set) var workspaceFolder: String?
+    /// All folder roots currently in the workspace.
+    private(set) var watchedFolders: [String] = []
     /// The folder the FolderWatcher should watch: nil when watching is off.
     var watchTarget: String? { folderWatching ? workspaceFolder : nil }
+    /// All folders the FolderWatcher should watch: empty when watching is off.
+    var watchTargets: [String] { folderWatching ? watchedFolders : [] }
     @ObservationIgnored var onWatchTargetChange: ((String?) -> Void)?
+    @ObservationIgnored var onWatchTargetsChange: (([String]) -> Void)?
 
     /// The engine, as seen from Swift (a reference-counted bridge object that
     /// forwards the Facade; ADR-019).
@@ -260,6 +267,30 @@ final class EngineModel {
         let result = path.withCString { engine.openFile($0) }
         afterEngineCall()
         return result
+    }
+
+    func addFile(path: String, overlayInViewport: Bool) -> pointloom.OpenResult {
+        guard let engine else { return .Failed }
+        let result = path.withCString { engine.addFile($0, overlayInViewport) }
+        afterEngineCall()
+        return result
+    }
+
+    func addFolder(path: String, overlayInViewport: Bool) -> pointloom.OpenResult {
+        guard let engine else { return .Failed }
+        let result = path.withCString { engine.addFolder($0, overlayInViewport) }
+        afterEngineCall()
+        return result
+    }
+
+    func removeFile(_ id: UInt64) {
+        engine?.removeFile(id)
+        afterEngineCall()
+    }
+
+    func clearWorkspace() {
+        engine?.clearWorkspace()
+        afterEngineCall()
     }
 
     func setQuery(_ text: String) {
@@ -350,6 +381,7 @@ final class EngineModel {
 
     private func watchTargetChanged() {
         onWatchTargetChange?(watchTarget)
+        onWatchTargetsChange?(watchTargets)
     }
 
     // MARK: - Preferences
@@ -600,6 +632,8 @@ final class EngineModel {
             let fresh = engine.fileRows().map { row in
                 FileItem(
                     id: row.id,
+                    groupId: row.groupId,
+                    groupName: String(row.groupName),
                     name: String(row.name),
                     subfolder: String(row.subfolder),
                     pointCount: row.pointCount,
@@ -666,8 +700,10 @@ final class EngineModel {
         var content = ContentState()
         content.hasWorkspace = s.workspaceKind != .None
         let folder = s.workspaceKind == .None ? nil : String(s.workspaceFolder)
-        if folder != workspaceFolder {
+        let folders: [String] = s.workspaceKind == .None ? [] : s.watchedFolders.map { String($0) }
+        if folder != workspaceFolder || folders != watchedFolders {
             workspaceFolder = folder
+            watchedFolders = folders
             watchTargetChanged()
         }
         content.hasData = s.hasData

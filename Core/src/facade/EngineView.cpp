@@ -384,7 +384,12 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.workspaceEpoch = workspaceEpoch_;
   s.canNavigate = canPerform(Action::Next);
   s.workspaceKind = workspace_.kind();
-  if (workspace_.kind() != WorkspaceKind::None) s.workspaceFolder = workspace_.root().string();
+  if (workspace_.kind() != WorkspaceKind::None) {
+    s.workspaceFolder = workspace_.root().string();
+    for (const auto& g : workspace_.groups()) {
+      if (!g.isAddedFiles && !g.root.empty()) s.watchedFolders.push_back(g.root.string());
+    }
+  }
   if (workspace_.kind() == WorkspaceKind::Folder) {
     s.workspaceName = workspace_.root().filename().string();
     if (s.workspaceName.empty()) s.workspaceName = workspace_.root().string();

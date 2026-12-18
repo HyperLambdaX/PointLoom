@@ -754,3 +754,57 @@ TEST_CASE("Shutting down with background work pending leaks nothing", "[navigati
   f.engine->shutdown();
   CHECK(f.heap.liveCount() == 0);
 }
+
+TEST_CASE("Engine addFile appends without clearing workspace and viewport drop enters Overlay with outside-view toast",
+          "[navigation][workspace]") {
+  Fixture f;
+  TempDir resDir;
+  writeCloud(f.file("001.pcd"), 32, Vec3d{0.0, 0.0, 0.0});
+  const fs::path wireNear = resDir.path() / "001_wire.pcd";
+  const fs::path wireFar = resDir.path() / "001_far.pcd";
+  writeCloud(wireNear, 32, Vec3d{0.0, 0.0, 0.0});
+  writeCloud(wireFar, 32, Vec3d{50000.0, 50000.0, 0.0});
+
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.pump();
+  REQUIRE(f.snap().totalFiles == 1);
+  REQUIRE(f.snap().mode == DisplayMode::Single);
+  const auto eyeBefore = f.impl().camera().eyeWorld;
+
+  // Sidebar addFile appends to Added Files without clearing Raw or entering Overlay.
+  REQUIRE(f.engine->addFile(wireNear.c_str(), false) == OpenResult::Opened);
+  f.pump();
+  CHECK(f.snap().totalFiles == 2);
+  CHECK(f.snap().mode == DisplayMode::Single);
+  const auto eyeAfterSidebar = f.impl().camera().eyeWorld;
+  CHECK(eyeAfterSidebar.x == eyeBefore.x);
+  CHECK(eyeAfterSidebar.y == eyeBefore.y);
+  CHECK(eyeAfterSidebar.z == eyeBefore.z);
+
+  // Viewport drop of a far cloud enters Overlay, preserves camera, and raises AddedOutsideView toast.
+  REQUIRE(f.engine->addFile(wireFar.c_str(), true) == OpenResult::Opened);
+  f.pump();
+  CHECK(f.snap().totalFiles == 3);
+  CHECK(f.snap().mode == DisplayMode::Overlay);
+  const auto eyeAfterViewport = f.impl().camera().eyeWorld;
+  CHECK(eyeAfterViewport.x == eyeBefore.x);
+  CHECK(eyeAfterViewport.y == eyeBefore.y);
+  CHECK(eyeAfterViewport.z == eyeBefore.z);
+  CHECK(f.snap().hud.toast.kind == ToastKind::AddedOutsideView);
+
+  // addFolder adds a second watched folder root.
+  REQUIRE(f.engine->addFolder(resDir.path().c_str(), false) == OpenResult::Opened);
+  f.pump();
+  CHECK(f.snap().watchedFolders.size() == 2);
+
+  // removeFile removes only the workspace reference, never touching the file on disk.
+  const auto rows = f.engine->fileRows();
+  REQUIRE(!rows.empty());
+  f.engine->removeFile(rows.back().id);
+  CHECK(fs::exists(wireFar));
+
+  // clearWorkspace resets back to empty state.
+  f.engine->clearWorkspace();
+  CHECK(f.snap().workspaceKind == WorkspaceKind::None);
+  CHECK(f.snap().totalFiles == 0);
+}

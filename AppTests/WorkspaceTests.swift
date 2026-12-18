@@ -161,4 +161,62 @@ final class WorkspaceTests: XCTestCase {
         reloaded.clear()
         XCTAssertTrue(reloaded.items.isEmpty)
     }
+
+    @MainActor
+    func testDropZonesAppendAndOverlayWithoutClearingWorkspace() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("pl-drop-zones-\(UUID().uuidString)")
+        let rawDir = base.appendingPathComponent("Raw")
+        let resDir = base.appendingPathComponent("Results")
+        try fm.createDirectory(at: rawDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: resDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let pcd = """
+        # .PCD v0.7
+        VERSION 0.7
+        FIELDS x y z
+        SIZE 4 4 4
+        TYPE F F F
+        COUNT 1 1 1
+        WIDTH 3
+        HEIGHT 1
+        VIEWPOINT 0 0 0 1 0 0 0
+        POINTS 3
+        DATA ascii
+        0 0 0
+        1 0 0
+        0 1 0
+        """
+        let raw1 = rawDir.appendingPathComponent("001.pcd")
+        let wire = resDir.appendingPathComponent("001_wire.pcd")
+        let pylon = resDir.appendingPathComponent("001_pylon.pcd")
+        try pcd.write(to: raw1, atomically: true, encoding: .utf8)
+        try pcd.write(to: wire, atomically: true, encoding: .utf8)
+        try pcd.write(to: pylon, atomically: true, encoding: .utf8)
+
+        let model = EngineModel()
+        defer { model.shutdown() }
+        // Open Raw folder.
+        XCTAssertEqual(model.openFolder(path: rawDir.path), .Opened)
+        let exp1 = expectation(description: "raw scanned")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+        XCTAssertEqual(model.listState.totalFiles, 1)
+        XCTAssertFalse(model.listState.overlay)
+
+        // Sidebar addFile appends without entering Overlay.
+        XCTAssertEqual(model.addFile(path: wire.path, overlayInViewport: false), .Opened)
+        XCTAssertEqual(model.listState.totalFiles, 2)
+        XCTAssertFalse(model.listState.overlay)
+
+        // Viewport addFile appends and enters Overlay without clearing existing files.
+        XCTAssertEqual(model.addFile(path: pylon.path, overlayInViewport: true), .Opened)
+        XCTAssertEqual(model.listState.totalFiles, 3)
+        XCTAssertTrue(model.listState.overlay)
+
+        // Adding a second folder updates watchedFolders to include both roots.
+        XCTAssertEqual(model.addFolder(path: resDir.path, overlayInViewport: false), .Opened)
+        XCTAssertEqual(model.watchedFolders.count, 2)
+    }
 }

@@ -10,23 +10,29 @@ import Foundation
 final class FolderWatcher {
     private weak var model: EngineModel?
     nonisolated(unsafe) private var stream: FSEventStreamRef?
-    private(set) var watchedPath: String?
+    private(set) var watchedPaths: [String] = []
+    var watchedPath: String? { watchedPaths.first }
 
     /// Extensions the folder scan lists (the open dialog's filter, ADR-022).
     nonisolated static let cloudExtensions: Set<String> = ["pcd", "las", "laz"]
 
     init(model: EngineModel) {
         self.model = model
-        model.onWatchTargetChange = { [weak self] path in self?.watch(path) }
-        watch(model.watchTarget)
+        model.onWatchTargetsChange = { [weak self] paths in self?.watch(paths) }
+        watch(model.watchTargets)
     }
 
-    /// Starts watching `path`, or stops with nil.
+    /// Starts watching a single `path`, or stops with nil.
     func watch(_ path: String?) {
-        guard path != watchedPath else { return }
+        watch(path.map { [$0] } ?? [])
+    }
+
+    /// Starts watching `paths`, or stops when empty.
+    func watch(_ paths: [String]) {
+        guard paths != watchedPaths else { return }
         stop()
-        watchedPath = path
-        guard let path else { return }
+        watchedPaths = paths
+        guard !paths.isEmpty else { return }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
@@ -41,7 +47,7 @@ final class FolderWatcher {
         }
         let options = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes
                                                | kFSEventStreamCreateFlagWatchRoot)
-        guard let created = FSEventStreamCreate(nil, callback, &context, [path] as CFArray,
+        guard let created = FSEventStreamCreate(nil, callback, &context, paths as CFArray,
                                                 FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, options)
         else { return }
         FSEventStreamSetDispatchQueue(created, DispatchQueue.main)

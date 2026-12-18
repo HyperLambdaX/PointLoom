@@ -8,7 +8,10 @@ struct SidebarView: View {
     let model: EngineModel
     let reselect: ReselectMonitor
     let searchFocus: SearchFocus
+    var onDropUrls: (([URL]) -> Bool)? = nil
     @FocusState private var listFocused: Bool
+    @State private var collapsedGroups: Set<UInt32> = []
+    @State private var sidebarDropTargeted = false
     /// A row the core refused to make active (overlay mode: the cloud does not
     /// fit, SPEC 8.8), read as the selection for one update. The List keeps
     /// showing a clicked row selected until the selection it reads changes, so
@@ -49,6 +52,9 @@ struct SidebarView: View {
                 // (visible, not matching the search) first, under "Visible".
                 let rows = model.rows
                 let pinned = rows.prefix(while: \.pinned).count
+                let unpinned = Array(rows[pinned...])
+                let groups = Self.groupRows(unpinned)
+                let showGroups = groups.count > 1 || (groups.first?.name == "Added Files")
                 let overlay = model.listState.overlay
                 List(selection: selection) {
                     if pinned > 0 {
@@ -57,8 +63,36 @@ struct SidebarView: View {
                                 FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
                             }
                         }
+                    }
+                    if showGroups {
+                        ForEach(groups) { group in
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { !collapsedGroups.contains(group.id) },
+                                set: { expanded in
+                                    if expanded { collapsedGroups.remove(group.id) }
+                                    else { collapsedGroups.insert(group.id) }
+                                }
+                            )) {
+                                ForEach(group.rows) { row in
+                                    FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(group.name.isEmpty ? "Files" : group.name)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    Text("\(group.rows.count)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                    } else if pinned > 0 {
                         Section {
-                            ForEach(rows[pinned...]) { row in
+                            ForEach(unpinned) { row in
                                 FileRowView(row: row, overlay: overlay, model: model, reselect: reselect)
                             }
                         }
@@ -69,7 +103,11 @@ struct SidebarView: View {
                     }
                 }
                 .focused($listFocused)
-                .contextMenu(forSelectionType: UInt64.self, menu: { _ in EmptyView() }, primaryAction: { ids in
+                .contextMenu(forSelectionType: UInt64.self, menu: { ids in
+                    if let id = ids.first {
+                        Button("Remove from Workspace") { model.removeFile(id) }
+                    }
+                }, primaryAction: { ids in
                     // Double-click: make it active and frame it.
                     if let id = ids.first { model.selectFile(id, fitActive: true) }
                 })
@@ -101,6 +139,37 @@ struct SidebarView: View {
             }
         }
         .padding(.top, 8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.accentColor, lineWidth: 2)
+                .padding(4)
+                .opacity(sidebarDropTargeted ? 0.85 : 0)
+                .allowsHitTesting(false)
+        )
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropUrls else { return false }
+            return onDropUrls(urls)
+        } isTargeted: { sidebarDropTargeted = $0 }
+    }
+
+    private struct RowGroup: Identifiable {
+        let id: UInt32
+        let name: String
+        var rows: [FileItem]
+    }
+
+    private static func groupRows(_ rows: [FileItem]) -> [RowGroup] {
+        var result: [RowGroup] = []
+        var indexById: [UInt32: Int] = [:]
+        for row in rows {
+            if let idx = indexById[row.groupId] {
+                result[idx].rows.append(row)
+            } else {
+                indexById[row.groupId] = result.count
+                result.append(RowGroup(id: row.groupId, name: row.groupName, rows: [row]))
+            }
+        }
+        return result
     }
 
     /// The view reads only the rows, the selection and the list header, not
