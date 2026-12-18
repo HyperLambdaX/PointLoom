@@ -237,15 +237,16 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
   header.layout.revision = cloud.revision;
   const double quantization = cloud.stats.sourceQuantization;
   const uint64_t sourceIndex = pickedPoint_.sourceIndex;
+  const int lasRgbShift = header.isLas() ? (cloud.wideColor ? 8 : 0) : -1;
   const bool submitted = io_->submit([this, epoch, inspectId, path, header = std::move(header), quantization,
-                                      sourceIndex, headroom]() mutable {
+                                      sourceIndex, headroom, lasRgbShift]() mutable {
     Dataset ds(std::move(path), std::move(header), quantization);
     PointRecordReadEvent ev;
     ev.epoch = epoch;
     ev.inspectId = inspectId;
     io::ReadControl control;
     control.maxTemporaryBytes = headroom;
-    ev.error = ds.readPointRecord(sourceIndex, ev.record, control);
+    ev.error = ds.readPointRecord(sourceIndex, ev.record, control, lasRgbShift);
     events_.push(std::move(ev));
     notifier_.signalPendingWork();
   });

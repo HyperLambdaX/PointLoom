@@ -103,6 +103,7 @@ struct DecodeResult {
   CloudStats stats;
   IndexMap indexMap;
   DecodeTimings timings;
+  bool wideColor = false;  // LAS Rgb16: at least one valid point had a channel > 255
 
   bool ok() const noexcept { return error.ok(); }
   bool cancelled() const noexcept { return error.code == ReadErrorCode::Cancelled; }

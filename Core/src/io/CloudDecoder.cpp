@@ -344,6 +344,9 @@ class DisplayBuilder {
   double offset_[3] = {0.0, 0.0, 0.0};
   bool writeIntensity_ = false, writeColor_ = false, writeLabel_ = false;
   bool wideColor_ = false;  // Rgb16: a channel value above 255 was seen
+ public:
+  bool wideColor() const noexcept { return wideColor_; }
+ private:
 
   std::unique_ptr<LabelHistogram> labels_;  // when labels are decoded
   std::vector<Pending> pending_;
@@ -484,6 +487,7 @@ DecodeResult decodeCloud(const std::filesystem::path& path, const CloudHeader& c
     out.timings.decompressMs = reader.decompressSeconds() * 1000.0;
     out.timings.decodeMs = std::max(0.0, (tDecoded - tLoop) * 1000.0 - out.timings.readMs - out.timings.decompressMs);
     decoder.finish(out, clock);
+    out.wideColor = decoder.wideColor();
     out.timings.totalMs = (seconds(clock) - tStart) * 1000.0;
   } catch (const std::bad_alloc&) {
     out.error = ReadError::make(ReadErrorCode::OutOfMemory);

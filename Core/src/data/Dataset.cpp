@@ -40,7 +40,7 @@ uint64_t loadAsUInt64(const uint8_t* p, io::ScalarType t) noexcept {
 
 template <typename FieldPtrFn>
 void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, FieldPtrFn&& fieldPtr,
-                        const uint8_t* rawRecord, size_t rawRecordBytes, SourcePointRecord& out) {
+                        const uint8_t* rawRecord, size_t rawRecordBytes, SourcePointRecord& out, int lasRgbShift) {
   const io::PcdHeader& layout = header.layout;
   out = SourcePointRecord{};
   out.recordIndex = recordIndex;
@@ -95,11 +95,11 @@ void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, Fie
       const uint16_t r16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.red));
       const uint16_t g16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.green));
       const uint16_t b16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.blue));
-      const bool wide = (r16 | g16 | b16) > 255u;
+      const int shift = lasRgbShift >= 0 ? lasRgbShift : (((r16 | g16 | b16) > 255u) ? 8 : 0);
       out.hasColor = true;
-      out.r = static_cast<uint8_t>(wide ? (r16 >> 8) : r16);
-      out.g = static_cast<uint8_t>(wide ? (g16 >> 8) : g16);
-      out.b = static_cast<uint8_t>(wide ? (b16 >> 8) : b16);
+      out.r = static_cast<uint8_t>(r16 >> shift);
+      out.g = static_cast<uint8_t>(g16 >> shift);
+      out.b = static_cast<uint8_t>(b16 >> shift);
       break;
     }
     case io::ColorSource::None:
@@ -260,7 +260,7 @@ io::ReadError Dataset::readPositions(const std::vector<uint64_t>& records, std::
 }
 
 io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& out,
-                                       const io::ReadControl& control) const {
+                                       const io::ReadControl& control, int lasRgbShift) const {
   const io::PcdHeader& layout = header_.layout;
   if (recordIndex >= layout.pointCount) {
     return io::ReadError::make(io::ReadErrorCode::Internal, "recordIndex");
@@ -297,7 +297,7 @@ io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& 
     extractPointRecord(
         header_, recordIndex,
         [&](int fieldIndex) noexcept { return record.data() + layout.fields[static_cast<size_t>(fieldIndex)].recordOffset; },
-        record.data(), record.size(), out);
+        record.data(), record.size(), out, lasRgbShift);
     return {};
   }
 
@@ -316,7 +316,7 @@ io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& 
       extractPointRecord(
           header_, recordIndex,
           [&](int fieldIndex) noexcept { return batch.at(fieldIndex, k); },
-          nullptr, 0, out);
+          nullptr, 0, out, lasRgbShift);
       found = true;
       break;
     }
