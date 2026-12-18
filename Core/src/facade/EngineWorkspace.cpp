@@ -350,8 +350,16 @@ void Engine::Impl::handleEvent(ScanListed& e) {
       for (const auto& f : e.files) {
         const FileId id = workspace_.idForCanonicalPath(base / fs::path(f.relativePath));
         if (id == 0 || workspace_.find(id) == nullptr) continue;
-        if (displayed_ && id != selected_) pendingOutsideViewCheck_.insert(id);
-        if (id != selected_) setVisible(id, true);
+        if (id != selected_) {
+          if (displayed_) pendingOutsideViewCheck_.insert(id);
+          setVisible(id, true);
+          if (auto ov = overlayClouds_.find(id); ov != overlayClouds_.end() &&
+              pendingOutsideViewCheck_.erase(id) > 0 && viewport_.valid()) {
+            const Bounds3d b = ov->second.cloud.robustBounds.empty() ? ov->second.cloud.bounds
+                                                                     : ov->second.cloud.robustBounds;
+            if (!boundsVisibleInFrustum(b)) raiseToast(ToastKind::AddedOutsideView);
+          }
+        }
       }
     }
   }
