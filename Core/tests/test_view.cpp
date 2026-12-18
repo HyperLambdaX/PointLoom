@@ -815,13 +815,32 @@ TEST_CASE("Added Files watch both a dropped symlink and its target", "[workspace
     REQUIRE(f.engine->addFile(output.string().c_str(), true) == OpenResult::Opened);
     f.pump();
     const auto owner = f.impl().workspace().idForCanonicalPath(output);
+    SECTION("both layers are visible") {
+      REQUIRE(f.impl().overlayClouds().count(owner) == 1);
+    }
+    SECTION("a visible overlay points to a hidden layer") {
+      f.engine->setVisible(owner, false);
+      REQUIRE(f.impl().overlayClouds().count(owner) == 0);
+    }
+    SECTION("the link is the only visible layer") {
+      f.engine->setVisible(owner, false);
+      f.engine->setVisible(f.snap().hud.selected, false);
+      f.pump();
+      REQUIRE(f.snap().hud.displayed == added);
+    }
+    const bool activeLink = f.snap().hud.displayed == added;
     std::filesystem::remove(link);
     std::filesystem::create_symlink(output, link);
     refresh();
     CHECK(f.impl().workspace().fileCount() == 2);
     CHECK(f.impl().workspace().idForCanonicalPath(link) == owner);
     CHECK(f.impl().overlayClouds().count(added) == 0);
-    CHECK(f.impl().overlayClouds().at(owner).pointCount == 16);
+    if (activeLink) {
+      CHECK(f.snap().hud.displayed == owner);
+      CHECK(f.snap().hud.sourcePointCount == 16);
+    } else {
+      CHECK(f.impl().overlayClouds().at(owner).pointCount == 16);
+    }
     return;
   }
   writeTestCloud(output, gridCloud(kHere, 5, 5, 1.0));
