@@ -141,6 +141,7 @@ struct ScanListed {
   uint64_t scanId = 0;
   uint32_t groupId = 1;
   bool refresh = false;
+  bool overlayOnScan = false;
   bool done = false;
   bool complete = true;
   std::vector<workspace::ListedFile> files;
@@ -366,7 +367,7 @@ struct Engine::Impl final : BackendEventSink {
   /// Replaces the workspace (SPEC 8.3). `keepDisplayed` keeps the cloud on
   /// screen (dimmed) until its replacement is ready (debug synthetic clouds).
   void beginWorkspace(WorkspaceKind kind, const std::filesystem::path& root, bool keepDisplayed = false);
-  void startWalk(bool refresh, uint32_t groupId = 1);
+  void startWalk(bool refresh, uint32_t groupId = 1, bool overlayOnScan = false);
   void scheduleHeaderReads(const std::vector<FileId>& ids);
   void schedulePendingHeaders();
   void applyRefresh(const std::vector<workspace::ListedFile>& listing, uint32_t groupId = 1);
@@ -580,6 +581,7 @@ struct Engine::Impl final : BackendEventSink {
   struct PendingWalk {
     uint32_t groupId = 1;
     bool refresh = false;
+    bool overlayOnScan = false;
   };
   std::vector<PendingWalk> pendingWalkGroups_;
   std::unordered_set<FileId> pendingOutsideViewCheck_;
