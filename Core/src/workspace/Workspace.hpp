@@ -43,6 +43,7 @@ struct FileEntry {
   int64_t listedMtimeNs = 0;
 
   MetaState meta = MetaState::Pending;
+  uint64_t headerBatchId = 0;
   std::shared_ptr<const io::CloudHeader> header;  // when meta == Ready
   io::ReadError metaError;                      // when meta == Failed
   io::FileRevision metaRevision;                // revision of the last header read

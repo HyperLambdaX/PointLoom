@@ -299,17 +299,21 @@ void Engine::Impl::schedulePendingHeaders() {
 
 void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
   for (size_t begin = 0; begin < ids.size(); begin += kHeaderBatch) {
+    const uint64_t batchId = ++headerBatchId_;
     std::vector<std::pair<FileId, fs::path>> batch;
     for (size_t k = begin; k < std::min(ids.size(), begin + kHeaderBatch); ++k) {
-      if (const workspace::FileEntry* e = workspace_.find(ids[k])) batch.emplace_back(e->id, workspace_.absolutePath(*e));
+      if (workspace::FileEntry* e = workspace_.find(ids[k])) {
+        e->headerBatchId = batchId;
+        batch.emplace_back(e->id, workspace_.absolutePath(*e));
+      }
     }
     if (batch.empty()) continue;
     const uint64_t epoch = workspaceEpoch_;
     const std::shared_ptr<std::atomic<bool>> cancel = scanCancel_;
-    const bool submitted = io_->submit([this, epoch, scanId = scanId_, cancel, batch = std::move(batch)] {
+    const bool submitted = io_->submit([this, epoch, batchId, cancel, batch = std::move(batch)] {
       HeadersRead ev;
       ev.epoch = epoch;
-      ev.scanId = scanId;
+      ev.scanId = batchId;
       for (const auto& [id, path] : batch) {
         if (cancel && cancel->load(std::memory_order_relaxed)) break;
         ev.results.push_back(workspace::readHeaderFor(id, path));
@@ -371,7 +375,7 @@ void Engine::Impl::handleEvent(HeadersRead& e) {
   if (pendingHeaderReads_ > 0) --pendingHeaderReads_;
   for (workspace::HeaderReadResult& r : e.results) {
     workspace::FileEntry* entry = workspace_.find(r.id);
-    if (entry == nullptr || entry->meta != workspace::MetaState::Pending) continue;
+    if (entry == nullptr || entry->meta != workspace::MetaState::Pending || entry->headerBatchId != e.scanId) continue;
     entry->metaRevision = r.revision;
     if (entry->loadFailed && r.revision != entry->loadFailedRevision) entry->loadFailed = false;
     if (r.error.ok()) {
