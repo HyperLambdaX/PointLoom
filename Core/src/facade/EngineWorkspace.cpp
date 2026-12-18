@@ -380,10 +380,6 @@ void Engine::Impl::handleEvent(ScanListed& e) {
 void Engine::Impl::handleEvent(HeadersRead& e) {
   if (e.epoch != workspaceEpoch_) return;
   if (pendingHeaderReads_ > 0) --pendingHeaderReads_;
-  if (e.scanId != scanId_) {
-    markUiChanged();
-    return;
-  }
   for (workspace::HeaderReadResult& r : e.results) {
     workspace::FileEntry* entry = workspace_.find(r.id);
     if (entry == nullptr || entry->meta != workspace::MetaState::Pending) continue;
