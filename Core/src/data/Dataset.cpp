@@ -120,30 +120,34 @@ void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, Fie
       if (f.size == 0 || f.count == 0 || extraOff > rawRecordBytes || fieldBytes > rawRecordBytes - extraOff) break;
       SourcePointField spf;
       spf.name = f.name;
-      spf.typeChar = f.typeChar;
+      spf.typeChar = f.scaled ? 'F' : f.typeChar;
       spf.count = f.count;
       const uint32_t n = std::min<uint32_t>(f.count, 16u);
       for (uint32_t c = 0; c < n; ++c) {
         const uint8_t* ptr = rawRecord + extraOff + uint64_t{c} * f.size;
+        const double sc = (f.scaled && c < 3) ? f.scale[c] : 1.0;
+        const double off = (f.scaled && c < 3) ? f.offset[c] : 0.0;
         if (f.typeChar == 'F') {
           double v = 0.0;
           if (f.size == 4) { float fv = 0; std::memcpy(&fv, ptr, 4); v = fv; }
           else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
-          spf.floats.push_back(v);
+          spf.floats.push_back(f.scaled ? v * sc + off : v);
         } else if (f.typeChar == 'I') {
           int64_t v = 0;
           if (f.size == 1) { int8_t iv = 0; std::memcpy(&iv, ptr, 1); v = iv; }
           else if (f.size == 2) { int16_t iv = 0; std::memcpy(&iv, ptr, 2); v = iv; }
           else if (f.size == 4) { int32_t iv = 0; std::memcpy(&iv, ptr, 4); v = iv; }
           else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
-          spf.signedInts.push_back(v);
+          if (f.scaled) spf.floats.push_back(static_cast<double>(v) * sc + off);
+          else spf.signedInts.push_back(v);
         } else {
           uint64_t v = 0;
           if (f.size == 1) { uint8_t uv = 0; std::memcpy(&uv, ptr, 1); v = uv; }
           else if (f.size == 2) { uint16_t uv = 0; std::memcpy(&uv, ptr, 2); v = uv; }
           else if (f.size == 4) { uint32_t uv = 0; std::memcpy(&uv, ptr, 4); v = uv; }
           else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
-          spf.unsignedInts.push_back(v);
+          if (f.scaled) spf.floats.push_back(static_cast<double>(v) * sc + off);
+          else spf.unsignedInts.push_back(v);
         }
       }
       out.fields.push_back(std::move(spf));
