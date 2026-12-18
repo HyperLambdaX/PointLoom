@@ -40,6 +40,7 @@ struct LasInfo {
   uint8_t pointFormat = 0;  // without the compression bits
   uint16_t recordLength = 0;
   uint16_t standardRecordLength = 0;  // of the point format; the rest is extra bytes
+  uint32_t extraBytesFirstField = 0;  // index into fields[] where extra bytes descriptors start
   bool compressed = false;            // LAZ, judged from the content
   uint16_t fileSourceId = 0;
   uint16_t globalEncoding = 0;

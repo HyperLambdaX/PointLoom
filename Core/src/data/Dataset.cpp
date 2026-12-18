@@ -40,7 +40,7 @@ uint64_t loadAsUInt64(const uint8_t* p, io::ScalarType t) noexcept {
 
 template <typename FieldPtrFn>
 void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, FieldPtrFn&& fieldPtr,
-                        SourcePointRecord& out) {
+                        const uint8_t* rawRecord, size_t rawRecordBytes, SourcePointRecord& out) {
   const io::PcdHeader& layout = header.layout;
   out = SourcePointRecord{};
   out.recordIndex = recordIndex;
@@ -110,6 +110,45 @@ void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, Fie
     const auto& f = layout.fields[static_cast<size_t>(layout.label)];
     out.hasLabel = true;
     out.label = io::loadAsLabel(fieldPtr(layout.label), f.type) & header.labelMask;
+  }
+
+  if (header.isLas() && rawRecord != nullptr && header.las.recordLength > header.las.standardRecordLength) {
+    uint64_t extraOff = header.las.standardRecordLength;
+    for (size_t fi = header.las.extraBytesFirstField; fi < header.las.fields.size(); ++fi) {
+      const io::FieldDescription& f = header.las.fields[fi];
+      const uint64_t fieldBytes = uint64_t{f.size} * uint64_t{f.count};
+      if (f.size == 0 || f.count == 0 || extraOff > rawRecordBytes || fieldBytes > rawRecordBytes - extraOff) break;
+      SourcePointField spf;
+      spf.name = f.name;
+      spf.typeChar = f.typeChar;
+      spf.count = f.count;
+      const uint32_t n = std::min<uint32_t>(f.count, 16u);
+      for (uint32_t c = 0; c < n; ++c) {
+        const uint8_t* ptr = rawRecord + extraOff + uint64_t{c} * f.size;
+        if (f.typeChar == 'F') {
+          double v = 0.0;
+          if (f.size == 4) { float fv = 0; std::memcpy(&fv, ptr, 4); v = fv; }
+          else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
+          spf.floats.push_back(v);
+        } else if (f.typeChar == 'I') {
+          int64_t v = 0;
+          if (f.size == 1) { int8_t iv = 0; std::memcpy(&iv, ptr, 1); v = iv; }
+          else if (f.size == 2) { int16_t iv = 0; std::memcpy(&iv, ptr, 2); v = iv; }
+          else if (f.size == 4) { int32_t iv = 0; std::memcpy(&iv, ptr, 4); v = iv; }
+          else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
+          spf.signedInts.push_back(v);
+        } else {
+          uint64_t v = 0;
+          if (f.size == 1) { uint8_t uv = 0; std::memcpy(&uv, ptr, 1); v = uv; }
+          else if (f.size == 2) { uint16_t uv = 0; std::memcpy(&uv, ptr, 2); v = uv; }
+          else if (f.size == 4) { uint32_t uv = 0; std::memcpy(&uv, ptr, 4); v = uv; }
+          else if (f.size == 8) { std::memcpy(&v, ptr, 8); }
+          spf.unsignedInts.push_back(v);
+        }
+      }
+      out.fields.push_back(std::move(spf));
+      extraOff += fieldBytes;
+    }
   }
 
   for (size_t i = 0; i < layout.fields.size(); ++i) {
@@ -258,7 +297,7 @@ io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& 
     extractPointRecord(
         header_, recordIndex,
         [&](int fieldIndex) noexcept { return record.data() + layout.fields[static_cast<size_t>(fieldIndex)].recordOffset; },
-        out);
+        record.data(), record.size(), out);
     return {};
   }
 
@@ -277,7 +316,7 @@ io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& 
       extractPointRecord(
           header_, recordIndex,
           [&](int fieldIndex) noexcept { return batch.at(fieldIndex, k); },
-          out);
+          nullptr, 0, out);
       found = true;
       break;
     }
