@@ -132,7 +132,6 @@ OpenResult Engine::Impl::addFile(const char* utf8Path, bool overlayInViewport) {
 }
 
 OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport) {
-  (void)overlayInViewport;
   if (shutDown_ || utf8Path == nullptr || *utf8Path == '\0') return OpenResult::Failed;
   if (workspace_.kind() == WorkspaceKind::None) return openFolder(utf8Path);
 
@@ -146,10 +145,11 @@ OpenResult Engine::Impl::addFolder(const char* utf8Path, bool overlayInViewport)
   if (ec) return openError(ec);
 
   const uint32_t groupId = workspace_.addFolderGroup(path);
+  if (overlayInViewport && !overlay()) enterOverlayMode();
   if (walking_) {
-    pendingWalkGroups_.push_back(PendingWalk{groupId, false});
+    pendingWalkGroups_.push_back(PendingWalk{groupId, false, overlayInViewport});
   } else {
-    startWalk(false, groupId);
+    startWalk(false, groupId, overlayInViewport);
   }
   markUiChanged();
   return OpenResult::Opened;
@@ -261,7 +261,7 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
 
 // ---- Scanning -------------------------------------------------------------------
 
-void Engine::Impl::startWalk(bool refresh, uint32_t groupId) {
+void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan) {
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   auto cancel = std::make_shared<std::atomic<bool>>(false);
   scanCancel_ = cancel;
@@ -271,7 +271,7 @@ void Engine::Impl::startWalk(bool refresh, uint32_t groupId) {
   const fs::path root = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
   walking_ = true;
   refreshListing_.clear();
-  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, cancel] {
+  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, overlayOnScan, cancel] {
     workspace::walkFolder(root, *cancel, kListingBatch,
                           [&](std::vector<workspace::ListedFile>&& batch, bool done, bool complete) {
                             ScanListed ev;
@@ -279,6 +279,7 @@ void Engine::Impl::startWalk(bool refresh, uint32_t groupId) {
                             ev.scanId = scanId;
                             ev.groupId = groupId;
                             ev.refresh = refresh;
+                            ev.overlayOnScan = overlayOnScan;
                             ev.done = done;
                             ev.complete = complete;
                             ev.files = std::move(batch);
@@ -342,6 +343,13 @@ void Engine::Impl::handleEvent(ScanListed& e) {
   } else {
     const std::vector<FileId> added = workspace_.addListed(e.files, e.groupId);
     scheduleHeaderReads(added);
+    if (e.overlayOnScan && !added.empty()) {
+      if (!overlay()) enterOverlayMode();
+      for (FileId id : added) {
+        if (displayed_ && id != selected_) pendingOutsideViewCheck_.insert(id);
+        if (id != selected_) setVisible(id, true);
+      }
+    }
   }
 
   // A refresh can supersede the initial listing, including a Browse Enclosing Folder.
@@ -356,7 +364,7 @@ void Engine::Impl::handleEvent(ScanListed& e) {
     if (!pendingWalkGroups_.empty()) {
       const PendingWalk next = pendingWalkGroups_.front();
       pendingWalkGroups_.erase(pendingWalkGroups_.begin());
-      startWalk(next.refresh, next.groupId);
+      startWalk(next.refresh, next.groupId, next.overlayOnScan);
     } else if (folderDirtyDuringWalk_) {
       folderDirtyDuringWalk_ = false;
       if (workspace_.kind() != WorkspaceKind::None) {
