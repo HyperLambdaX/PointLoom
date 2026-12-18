@@ -359,8 +359,7 @@ void Engine::Impl::handleEvent(ScanListed& e) {
           setVisible(id, true);
           if (auto ov = overlayClouds_.find(id); ov != overlayClouds_.end() &&
               pendingOutsideViewCheck_.erase(id) > 0 && viewport_.valid()) {
-            const Bounds3d b = ov->second.robustBounds.empty() ? ov->second.bounds
-                                                                     : ov->second.robustBounds;
+            const Bounds3d b = ov->second.stats.robustBounds;
             if (!boundsVisibleInFrustum(b)) raiseToast(ToastKind::AddedOutsideView);
           }
         }
