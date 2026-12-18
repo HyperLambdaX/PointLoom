@@ -142,7 +142,7 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
         if (rotationMode_ == RotationMode::Trackball && viewport_.valid()) {
           const double cx = (e.x != 0.0 || e.y != 0.0) ? e.x : viewport_.widthPx * 0.5;
           const double cy = (e.x != 0.0 || e.y != 0.0) ? e.y : viewport_.heightPx * 0.5;
-          applyTrackballRotation(cx - e.dx, cy - e.dy, cx, cy);
+          applyTrackballRotation(cx - e.dx * 0.5, cy - e.dy * 0.5, cx + e.dx * 0.5, cy + e.dy * 0.5);
         } else {
           const double radiansPerPx = (kRotateRadiansPerPoint * rotationSensitivity_) / viewport_.backingScale;
           applyRotation(-e.dx * radiansPerPx, -e.dy * radiansPerPx);
