@@ -898,7 +898,7 @@ App 只做界面、系统服务、焦点管理和输入转换，**不包含业�
 - **文件类型声明**：.pcd 没有系统内置的类型。在 `project.yml` 生成的 Info.plist 里声明 imported type（`UTImportedTypeDeclarations`，扩展名 `pcd`，遵循 `public.data`），并在 `CFBundleDocumentTypes` 里声明可以打开 .pcd 文件和文件夹。这样拖到 Dock 图标、Finder 的"打开方式"和 `NSOpenPanel` 的类型过滤才能正常工作。M6 同样声明 .las（`org.asprs.las`，遵循 `public.data`）。.laz 不声明，免得 Finder 的"打开方式"列出一个打不开它的 App。
 - **最近打开**：File ▸ Open Recent 同时记录文件夹和单个文件，保存为 bookmark（`URL.bookmarkData`），不要存纯路径；这样文件夹改名或移动后仍然能找到，以后如果要开沙盒，只需改成 security-scoped bookmark。bookmark 失效或系统拒绝访问（比如用户在"桌面""文稿"或外接硬盘的隐私提示里点了不允许）时，显示错误信息，并把它从最近列表里移除，不能崩溃。
 - **内存**：启动时把物理内存大小传给核心；监听内存压力并转发给核心。
-- **文件夹监听（M7）**：`FolderWatcher` 用 FSEvents（文件级事件，0.2 s 合并延迟，主队列回调）监听 `UiSnapshot::watchedFolders` 中的文件夹分组和单独引用文件的父目录，规则见 8.3 "自动刷新"；关闭监听或工作区变化时停止旧的流。
+- **文件夹监听（M7）**：`FolderWatcher` 用 FSEvents（文件级事件，0.2 s 合并延迟，主队列回调）监听 `UiSnapshot::watchedFolders` 中的文件夹分组和单独引用文件的父目录。Added Files 中的符号链接同时监听链接与目标所在目录，按规范化路径去重。规则见 8.3 "自动刷新"；关闭监听或工作区变化时停止旧的流。
 - **设置窗口（M7，⌘,）**：SwiftUI `Settings` 场景，分 Folder（自动刷新）、Camera（Camera on switch、Smart 阈值、旋转步长、Pivot marker、屏幕外自动拾取）、Performance（内存预算、移动时每帧点数）三组和 Restore Defaults。性能设置说明内存预算对缓存及叠加容量的影响，以及移动结束后恢复绘制全部已加载点的行为。每次改动立即交给核心（`setSettings`，核心钳制后的值显示回来），保存在 `UserDefaults`；Restore Defaults 恢复这些值、Camera on Switch 和自动刷新。托管 App 测试时不读不写。
 - **App 图标（M7）**：`App/Assets.xcassets/AppIcon.appiconset`（Pivot-Edge 设计：白底圆角方形上橙红渐变三维折面与下方圆点，10 个尺寸均提交；矢量源文件保存在 `docs/assets/PointLoom-Pivot-Edge.svg`）。
 - **辅助功能（M7）**：视口是一个 VoiceOver 元素（角色 image，描述 "3D view"，标签写出显示的文件，帮助写出鼠标和按键操作）；HUD 信息面板、色标（色条读作 "Height legend, 0.0 m to 18.3 m"）、Inspector 的每一行各合成一个元素；toast 同时用 VoiceOver 播报；按键提示读成完整的句子；侧边栏行的文字合成一个元素，粗间距、加载中、读取失败的图标都有标签，多云模式的复选框以文件名为标签；侧边栏和 Inspector 开关按状态读作 Show / Hide；工具栏分段控件按 radio group 读出（PR #5）。只在全键盘控制打开时分段控件才能用 Tab 获得焦点（和系统控件一样）。
