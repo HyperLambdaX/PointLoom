@@ -54,9 +54,10 @@ inline constexpr float kRoundPointMinPx = 3.0f;
 /// outlines the silhouettes.
 struct EdlSettings {
   bool enabled = false;
-  float radiusPx = 2.0f;         // distance of the 8 neighbours
-  float strength = 300.0f;       // shade = exp(-strength * mean step)
-  float backgroundStep = 0.004f;  // log2 step counted for a background neighbour
+  float radiusPx = 2.0f;          // distance of the 8 neighbours
+  float strength = 240.0f;        // shade = exp(-strength * mean step)
+  float backgroundStep = 0.003f;  // log2 step counted for a background neighbour
+  float slopeThreshold = 0.003f;  // dead-zone in log2 depth so tilted flat ground stays unshaded
 };
 /// Neighbour distance in points; the core scales it by the backing scale.
 inline constexpr float kEdlRadiusPt = 1.0f;

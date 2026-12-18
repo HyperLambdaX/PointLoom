@@ -198,7 +198,7 @@ struct EdlUniforms {
   float radiusPx;
   float strength;
   float backgroundStep;
-  float pad;
+  float slopeThreshold;
 };
 
 // Drawn over the finished points with straight-alpha blending: black with
@@ -220,7 +220,7 @@ fragment float4 edlFragment(BackgroundOut in [[stage_in]], depth2d<float, access
     // Outside the viewport (a panel, the window edge) is not an edge.
     if (any(q < u.viewMin) || any(q >= u.viewMax)) continue;
     const float neighbour = depth.read(uint2(q));
-    sum += neighbour > 0.0f ? max(0.0f, log2(neighbour) - logCentre) : u.backgroundStep;
+    sum += neighbour > 0.0f ? max(0.0f, log2(neighbour) - logCentre - u.slopeThreshold) : u.backgroundStep;
   }
   const float shade = exp(-u.strength * sum / 8.0f);
   return float4(0.0f, 0.0f, 0.0f, 1.0f - shade);

@@ -432,6 +432,30 @@ TEST_CASE("Eye-Dome Lighting darkens pixels behind nearer points and nothing els
   target.render(renderer, allocator, marked, &overlaid);
   requireColor(overlaid, band, cy, {0, 255, 0}, 0);
 
+  // A gently tilted flat plane (sub-threshold depth step between neighbours)
+  // keeps its colour instead of darkening uniformly.
+  {
+    std::vector<PackedPosition> slope;
+    Attributes green;
+    for (int i = -24; i <= 24; ++i) {
+      for (int j = -24; j <= 24; ++j) {
+        const double depthShift = i * 0.002;  // ~0.0005 log2 step per pixel
+        const Vec3d p = scene.ahead(i * 0.25, j * 0.25, 10.0 + depthShift) - origin;
+        slope.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+        green.rgba.push_back({80, 180, 80, 255});
+      }
+    }
+    DrawCloud slopeCloud = uploadCloud(allocator, scene, origin, slope, green);
+    slopeCloud.colorMode = ColorMode::Rgb;
+    RenderSceneSnapshot slopeSnap = makeSnapshot(scene.cam, scene.vp, 3.0f);
+    slopeSnap.clouds = {slopeCloud};
+    slopeSnap.edl.enabled = true;
+    slopeSnap.edl.radiusPx = 2.0f;
+    Image slopeImg;
+    target.render(renderer, allocator, slopeSnap, &slopeImg);
+    requireColor(slopeImg, 32, 32, {80, 180, 80}, 1);
+  }
+
   // Offset into a larger drawable (panels): the viewport edges stay unshaded
   // and nothing outside the viewport is touched.
   OffscreenTarget window(*context, 96, 80);
