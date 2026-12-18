@@ -293,6 +293,7 @@ void MetalRenderer::encode(const RenderSceneSnapshot& snapshot, const MetalAlloc
     u.radiusPx = std::max(snapshot.edl.radiusPx, 1.0f);
     u.strength = snapshot.edl.strength;
     u.backgroundStep = snapshot.edl.backgroundStep;
+    u.slopeThreshold = snapshot.edl.slopeThreshold;
     encoder->setRenderPipelineState(edlPipeline_.get());
     encoder->setFragmentTexture(depthTexture, 0);
     encoder->setFragmentBytes(&u, sizeof(u), 0);

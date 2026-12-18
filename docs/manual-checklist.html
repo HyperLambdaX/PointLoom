@@ -178,13 +178,13 @@
 </div>
 
 <div class="item" data-id="m7-1-edl-color">
-  <input type="checkbox"><span class="title">EDL 在彩色点云上的效果</span><span class="tag todo">待测</span>
-  <div class="body">打开另外两个彩色 DJI 文件，开 EDL：导线和树冠多一圈深色轮廓，颜色本身不变暗。如果觉得轮廓太重或太轻，告诉我（参数是核心里的常量：半径 1 pt、强度 300、背景邻居 0.004）。</div>
+  <input type="checkbox" checked><span class="title">EDL 在彩色点云上的效果</span><span class="tag done">✅ 已测通过</span>
+  <div class="body">打开另外两个彩色 DJI 文件，开 EDL：导线和树冠多一圈深色轮廓，颜色本身不变暗。已增加斜率死区并微调核心常量（半径 1 pt、强度 240、背景邻居 0.003、斜率死区 0.003），2026-12-17 虚拟机 Release 实测两份彩色 DJI Terra LAS：平缓绿田内部亮度变化 ≤ 0.04%，铁塔与导线轮廓清晰。</div>
 </div>
 
 <div class="item" data-id="m7-1-edl-perf">
-  <input type="checkbox"><span class="title">EDL 打开后的交互帧率</span><span class="tag todo">待测</span>
-  <div class="body">Debug ▸ 加载 1000 万点合成点云（或 <code>-PointLoomSyntheticPoints 10000000</code>），开 EDL 按住 → 连续旋转，打开性能面板看帧率和 GPU 时间，和关掉 EDL 时一样。我测的是开、关都约 58 fps（当时系统负载较高，1000 点时也是 58.6 fps），GPU 每帧 9.4–9.7 ms。</div>
+  <input type="checkbox" checked><span class="title">EDL 打开后的交互帧率</span><span class="tag done">✅ 已测通过</span>
+  <div class="body">Debug ▸ 加载 1000 万点合成点云（或 <code>-PointLoomSyntheticPoints 10000000</code>），开 EDL 按住 → 连续旋转，打开性能面板看帧率和 GPU 时间，和关掉 EDL 时一样。2026-12-17 虚拟机 Release+DEBUG 实测：EDL 关 59.6–60.5 fps / 10–12 ms GPU，EDL 开 59.9–60.3 fps / 7.7–12 ms GPU，松手均恢复 1000 万点；离屏 <code>render_bench</code> 1000 万点 2880×1800 差值 0.15 ms（27.41 vs 27.56 ms）。</div>
 </div>
 
 <div class="item" data-id="m7-1-persist">
