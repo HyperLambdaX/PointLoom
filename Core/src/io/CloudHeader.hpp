@@ -31,6 +31,9 @@ struct FieldDescription {
   uint32_t size = 0;    // bytes per element (0 for a bit field)
   uint32_t count = 1;
   uint32_t bits = 0;    // > 0: a bit field of this many bits
+  bool scaled = false;  // LAS Extra Bytes scale/offset declared
+  double scale[3] = {1.0, 1.0, 1.0};
+  double offset[3] = {0.0, 0.0, 0.0};
 };
 
 /// What only a LAS header tells (SPEC 8.1 "LAS 格式要点", 9.4 Inspector).
