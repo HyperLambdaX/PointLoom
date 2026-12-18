@@ -160,6 +160,8 @@ TEST_CASE("switching files: Smart frames a different area and keeps a nearby one
   writeTestCloud(f.file("3.pcd"), gridCloud(kHere + Vec3d{8.0, 0.0, 0.0}, 11, 11, 1.0));
   writeTestCloud(f.file("4.pcd"), gridCloud(kHere + Vec3d{3000.0, 0.0, 0.0}, 11, 11, 1.0));
   f.openFolder();
+  REQUIRE(f.snap().switchPolicy == SwitchPolicy::AlwaysFrame);
+  f.engine->setSwitchPolicy(SwitchPolicy::Smart);
   REQUIRE(f.snap().switchPolicy == SwitchPolicy::Smart);
 
   SECTION("↓ to a nearby cloud keeps the view, the pivot moves to it") {
@@ -471,4 +473,211 @@ TEST_CASE("the axis gizmo turns with the view", "[overlay]") {
   CHECK(x->y1 == Approx(x->y0).margin(1e-3));
   CHECK(z->y1 < z->y0 - 40.0f);                  // Z up (screen y grows downward)
   CHECK(z->x1 == Approx(z->x0).margin(1e-3));
+}
+
+TEST_CASE("Option+P ResetPivot restores active cloud center without moving the camera",
+          "[engine][pivot][reset]") {
+  ViewFixture f;
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 11, 11, 1.0));
+  writeTestCloud(f.file("b.pcd"), gridCloud(kHere + Vec3d{20.0, 0.0, 0.0}, 11, 11, 1.0));
+  f.openFolder();
+  REQUIRE(f.snap().canResetPivot);
+
+  SECTION("preserves camera pose and projected screen points in Single and Overlay") {
+    const Vec3d manualPivot = kHere + Vec3d{3.0, 4.0, 0.5};
+    f.impl().mutableCamera().pivotWorld = manualPivot;
+    f.impl().mutableCamera().pivotSource = PivotSource::Picked;
+    const CameraState before = f.cam();
+    const Vec3d probe = kHere + Vec3d{2.0, -3.0, 0.0};
+    const ScreenPoint projBefore = camera::project(before, f.impl().viewport(), probe);
+
+    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
+    requireSameView(f.cam(), before);
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    CHECK(f.cam().pivotWorld.x == Approx(kHere.x).margin(1e-6));
+    CHECK(f.cam().pivotWorld.y == Approx(kHere.y).margin(1e-6));
+    const ScreenPoint projAfter = camera::project(f.cam(), f.impl().viewport(), probe);
+    CHECK(projAfter.x == Approx(projBefore.x).margin(1e-6));
+    CHECK(projAfter.y == Approx(projBefore.y).margin(1e-6));
+
+    // Also works in Overlay mode for the active cloud.
+    f.engine->perform(Action::ToggleOverlayMode);
+    f.impl().mutableCamera().pivotWorld = manualPivot;
+    f.impl().mutableCamera().pivotSource = PivotSource::Picked;
+    const CameraState beforeOv = f.cam();
+    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
+    requireSameView(f.cam(), beforeOv);
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    CHECK(f.cam().pivotWorld.x == Approx(kHere.x).margin(1e-6));
+  }
+
+  SECTION("exits P mode and discards stale in-flight pick readback without overwriting reset") {
+    REQUIRE(f.key(Key::P, true, 0, Focus::Viewport));
+    REQUIRE(f.snap().pickingPivot);
+
+    // Click to issue a pick request, render once so the request is submitted, then press Option+P
+    // BEFORE the GPU readback arrives.
+    PointerEvent down{};
+    down.kind = PointerKind::LeftDown;
+    down.x = 600.0f;
+    down.y = 400.0f;
+    f.engine->handlePointer(down);
+    PointerEvent up{};
+    up.kind = PointerKind::LeftUp;
+    up.x = 600.0f;
+    up.y = 400.0f;
+    f.engine->handlePointer(up);
+    const RenderSceneSnapshot snap = f.frame();
+    REQUIRE(snap.picks.size() == 1);
+    const PickRequest req = snap.picks[0];
+
+    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
+    CHECK_FALSE(f.snap().pickingPivot);
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+
+    // Now deliver the stale readback; it must be ignored.
+    PickReadback rb;
+    rb.pickRequestId = req.pickRequestId;
+    rb.viewRequestId = req.viewRequestId;
+    rb.width = req.windowPx;
+    rb.height = req.windowPx;
+    rb.ids.assign(req.windowPx * req.windowPx, 1u);
+    f.impl().pickReadbackDelivered(std::move(rb));
+    f.pump();
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+    CHECK(f.cam().pivotWorld.x == Approx(kHere.x).margin(1e-6));
+  }
+
+  SECTION("stops an active centering animation at the current frame without jumping to its endpoint") {
+    const Vec3d manualPivot = kHere + Vec3d{4.0, 2.0, 0.0};
+    f.impl().mutableCamera().pivotWorld = manualPivot;
+    f.impl().mutableCamera().pivotSource = PivotSource::Picked;
+    // Start a centering animation via Alt+click simulation by moving eye slightly off-center.
+    const Vec3d eyeStart = f.cam().eyeWorld;
+    const Vec3d eyeTarget = camera::centeredEye(f.cam(), manualPivot);
+    REQUIRE(length(eyeTarget - eyeStart) > 0.1);
+    // Pan first so centeredEye differs from current eye, then invoke Option+P mid-animation.
+    f.impl().mutableCamera().eyeWorld = eyeStart + Vec3d{5.0, 0.0, 0.0};
+    const Vec3d beforeEye = f.cam().eyeWorld;
+    REQUIRE(f.key(Key::P, true, static_cast<uint32_t>(Modifier::Alt), Focus::Viewport));
+    CHECK(length(f.cam().eyeWorld - beforeEye) == Approx(0.0).margin(1e-9));
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+  }
+}
+
+TEST_CASE("switch policy: Smart A->B->A has zero drift and default Always Frame centers across 10 roundtrips",
+          "[engine][switch]") {
+  ViewFixture f;
+  // Two nearby clouds in the same area with offset centers (mirrors adjacent DJI Terra blocks).
+  const Vec3d centerA = kHere;
+  const Vec3d centerB = kHere + Vec3d{6.0, 2.0, 0.0};
+  writeTestCloud(f.file("a.pcd"), gridCloud(centerA, 11, 11, 1.0));
+  writeTestCloud(f.file("b.pcd"), gridCloud(centerB, 11, 11, 1.0));
+  f.openFolder();
+  REQUIRE(f.snap().switchPolicy == SwitchPolicy::AlwaysFrame);
+
+  SECTION("Smart A->B->A with fixed viewport and no camera movement returns A to identical projection") {
+    f.engine->setSwitchPolicy(SwitchPolicy::Smart);
+    f.engine->perform(Action::FitActive);
+    const CameraState camAtA = f.cam();
+    const ScreenPoint projABefore = camera::project(camAtA, f.impl().viewport(), centerA);
+
+    f.select("b.pcd");
+    CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
+    requireSameView(f.cam(), camAtA);
+
+    f.select("a.pcd");
+    CHECK(f.snap().hud.toast.kind == ToastKind::KeptView);
+    requireSameView(f.cam(), camAtA);
+    const ScreenPoint projAAfter = camera::project(f.cam(), f.impl().viewport(), centerA);
+    CHECK(projAAfter.x == Approx(projABefore.x).margin(1e-6));
+    CHECK(projAAfter.y == Approx(projABefore.y).margin(1e-6));
+  }
+
+  SECTION("Always Frame A->B->A across 10 roundtrips keeps active robust center within 1 physical px") {
+    const Viewport vp = f.impl().viewport();
+    const double yaw0 = f.cam().yaw;
+    const double pitch0 = f.cam().pitch;
+    for (int i = 0; i < 10; ++i) {
+      f.select("b.pcd");
+      CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+      const ScreenPoint pb = camera::project(f.cam(), vp, centerB);
+      CHECK(std::fabs(pb.x - vp.widthPx * 0.5) <= 1.0);
+      CHECK(std::fabs(pb.y - vp.heightPx * 0.5) <= 1.0);
+      CHECK(f.cam().yaw == Approx(yaw0).margin(1e-6));
+      CHECK(f.cam().pitch == Approx(pitch0).margin(1e-6));
+
+      f.select("a.pcd");
+      CHECK(f.snap().hud.toast.kind == ToastKind::Framed);
+      const ScreenPoint pa = camera::project(f.cam(), vp, centerA);
+      CHECK(std::fabs(pa.x - vp.widthPx * 0.5) <= 1.0);
+      CHECK(std::fabs(pa.y - vp.heightPx * 0.5) <= 1.0);
+      CHECK(f.cam().yaw == Approx(yaw0).margin(1e-6));
+      CHECK(f.cam().pitch == Approx(pitch0).margin(1e-6));
+    }
+  }
+}
+
+TEST_CASE("viewport drop of external cloud preserves active cloud, manual Picked pivot, and camera after async load",
+          "[engine][workspace][overlay]") {
+  ViewFixture f;
+  const std::filesystem::path rawDir = f.dir.path() / "raw";
+  const std::filesystem::path extDir = f.dir.path() / "results";
+  std::filesystem::create_directories(rawDir);
+  std::filesystem::create_directories(extDir);
+  writeTestCloud(rawDir / "a.pcd", gridCloud(kHere, 11, 11, 1.0));
+  writeTestCloud(rawDir / "b.pcd", gridCloud(kHere + Vec3d{10.0, 0.0, 0.0}, 11, 11, 1.0));
+  writeTestCloud(extDir / "c.pcd", gridCloud(kHere + Vec3d{2.0, 0.0, 0.0}, 11, 11, 1.0));
+  writeTestCloud(extDir / "far.pcd", gridCloud(kHere + Vec3d{5000.0, 0.0, 0.0}, 11, 11, 1.0));
+
+  REQUIRE(f.engine->openFolder(rawDir.string().c_str()) == OpenResult::Opened);
+  f.pump();
+  const FileId idA = f.idOf("a.pcd");
+  REQUIRE(idA != 0);
+  REQUIRE(f.snap().hud.displayed == idA);
+
+  // Set a manual Picked pivot and zoomed camera on A.
+  const Vec3d manualPivot = kHere + Vec3d{1.5, -2.0, 0.5};
+  f.impl().mutableCamera().pivotWorld = manualPivot;
+  f.impl().mutableCamera().pivotSource = PivotSource::Picked;
+  f.impl().mutableCamera().eyeWorld = manualPivot + Vec3d{0.0, -6.0, 2.5};
+  const CameraState camBefore = f.cam();
+
+  // Drop external C onto the 3D viewport.
+  REQUIRE(f.engine->addFile((extDir / "c.pcd").string().c_str(), /*overlayInViewport=*/true) == OpenResult::Opened);
+  f.pump();
+
+  FileId idC = 0;
+  for (const FileRow& r : f.engine->fileRows()) {
+    if (r.name == "c.pcd") idC = r.id;
+  }
+  REQUIRE(idC != 0);
+  CHECK(f.snap().mode == DisplayMode::Overlay);
+  CHECK(f.snap().hud.displayed == idA);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+  CHECK(f.cam().pivotWorld.x == manualPivot.x);
+  CHECK(f.cam().pivotWorld.y == manualPivot.y);
+  CHECK(f.cam().pivotWorld.z == manualPivot.z);
+  requireSameView(f.cam(), camBefore);
+
+  // External cloud outside the current view raises toast without moving camera or pivot.
+  REQUIRE(f.engine->addFile((extDir / "far.pcd").string().c_str(), /*overlayInViewport=*/true) == OpenResult::Opened);
+  f.pump();
+  CHECK(f.snap().hud.displayed == idA);
+  CHECK(f.cam().pivotSource == PivotSource::Picked);
+  requireSameView(f.cam(), camBefore);
+  CHECK(f.snap().hud.toast.kind == ToastKind::AddedOutsideView);
+
+  // User explicitly clicks C: C becomes active, camera stays, pivot updates to C's robust center.
+  f.engine->selectFile(idC, false);
+  f.pump();
+  CHECK(f.snap().hud.displayed == idC);
+  requireSameView(f.cam(), camBefore);
+  CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+  CHECK(f.cam().pivotWorld.x == Approx(kHere.x + 2.0).margin(1e-6));
+
+  // Missing file drop does not disturb workspace or camera.
+  CHECK(f.engine->addFile((extDir / "missing.pcd").string().c_str(), true) == OpenResult::NotFound);
+  CHECK(f.snap().hud.displayed == idC);
+  requireSameView(f.cam(), camBefore);
 }

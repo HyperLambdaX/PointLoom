@@ -42,6 +42,7 @@ std::optional<Action> mapKey(Key key, uint32_t modifiers, const KeyContext& cont
     case Key::P:
       if (m == 0) return Action::PickPivot;
       if (m == kShift) return Action::PivotAtScreenCenter;
+      if (m == kAlt) return Action::ResetPivot;
       return std::nullopt;
     case Key::Digit1:
     case Key::Digit2:

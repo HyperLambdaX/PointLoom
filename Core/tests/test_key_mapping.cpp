@@ -42,6 +42,7 @@ TEST_CASE("Key mapping table", "[input][keys]") {
       {Key::O, 0, Action::ToggleOverlayMode},
       {Key::P, 0, Action::PickPivot},
       {Key::P, kShift, Action::PivotAtScreenCenter},
+      {Key::P, kAlt, Action::ResetPivot},
       {Key::Digit1, 0, Action::ColorHeight},
       {Key::Digit2, 0, Action::ColorIntensity},
       {Key::Digit3, 0, Action::ColorRgb},
