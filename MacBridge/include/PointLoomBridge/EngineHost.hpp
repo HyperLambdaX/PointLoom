@@ -47,6 +47,10 @@ class SWIFT_SHARED_REFERENCE(PLEngineHostRetain, PLEngineHostRelease) EngineHost
   // ---- Facade (forwarded to pointloom::Engine, see Facade.hpp) -------------
   pointloom::OpenResult openFolder(const char* utf8Path) noexcept;
   pointloom::OpenResult openFile(const char* utf8Path) noexcept;
+  pointloom::OpenResult addFile(const char* utf8Path, bool overlayInViewport) noexcept;
+  pointloom::OpenResult addFolder(const char* utf8Path, bool overlayInViewport) noexcept;
+  void removeFile(pointloom::FileId id) noexcept;
+  void clearWorkspace() noexcept;
   void setQuery(const char* utf8) noexcept;
   void selectFile(pointloom::FileId id, bool fitActive) noexcept;
   void setVisible(pointloom::FileId id, bool visible) noexcept;

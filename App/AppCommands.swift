@@ -27,6 +27,15 @@ struct AppCommands: Commands {
                     .disabled(recents.items.isEmpty)
             }
             Divider()
+            Button("Add Files…") { opener.showAddFilesPanel() }
+            Button("Add Folder…") { opener.showAddFolderPanel() }
+            Button("Remove from Workspace") {
+                if model.selectedFile != 0 { model.removeFile(model.selectedFile) }
+            }
+            .disabled(model.selectedFile == 0)
+            Button("Clear Workspace") { model.clearWorkspace() }
+                .disabled(!model.menuState.hasWorkspace)
+            Divider()
             // ⇧⌘↑ goes through the KeyboardRouter, so no shortcut is registered here.
             Button("Browse Enclosing Folder") { model.perform(.BrowseEnclosingFolder) }
                 .disabled(!model.menuState.canBrowseEnclosingFolder)

@@ -352,6 +352,7 @@ enum Formatting {
         case .NoLabels: return "This file has no labels"
         case .NotEnoughMemory: return "Not enough memory · hide other clouds first"
         case .CloudsHidden: return "Not enough memory · some clouds were left hidden"
+        case .AddedOutsideView: return "Added cloud is outside the current view. Press ⇧F to fit all."
         default: return nil
         }
     }

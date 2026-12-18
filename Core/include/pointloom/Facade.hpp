@@ -195,6 +195,7 @@ enum class ToastKind : uint8_t {
   NoLabels,
   NotEnoughMemory,      // overlay mode: a display toggle was refused; hide other clouds first (SPEC 8.8)
   CloudsHidden,         // entering overlay mode: some clouds did not fit and were left hidden
+  AddedOutsideView,     // a cloud added via viewport drop lies outside the current view
 };
 
 /// A short-lived notice. `serial` changes every time a toast is raised, so the
@@ -225,6 +226,9 @@ struct AxisUnitInfo {
 /// not change the rows (UiSnapshot::rowsRevision stays).
 struct FileRow {
   FileId id = 0;
+  /// Source group (0 = Added Files, >= 1 = folder group in order added).
+  uint32_t groupId = 0;
+  std::string groupName;
   std::string name;
   std::string subfolder;
   uint64_t pointCount = 0;
@@ -523,6 +527,8 @@ struct UiSnapshot {
   std::string workspaceName;  // folder or file name, for the window title
   /// The folder to watch for changes: the open folder, or the folder of the open file.
   std::string workspaceFolder;
+  /// Every folder root in the workspace (primary + any added folders) for multi-folder watching.
+  std::vector<std::string> watchedFolders;
   uint32_t totalFiles = 0;    // files in the workspace
   uint32_t matchingFiles = 0; // files matching the search (the navigation list)
   bool scanning = false;      // listing or header reads still running
@@ -574,6 +580,16 @@ class Engine {
   /// file. Paths are UTF-8. Returns Opened once the workspace was replaced.
   OpenResult openFolder(const char* utf8Path) noexcept;
   OpenResult openFile(const char* utf8Path) noexcept;
+  /// Appends a file to the current workspace (or opens it when empty).
+  /// When `overlayInViewport` is true and a workspace is already open, enters
+  /// Overlay mode while keeping the current view and makes the added file visible.
+  OpenResult addFile(const char* utf8Path, bool overlayInViewport) noexcept;
+  /// Appends a folder as a new group in the current workspace (or opens it when empty).
+  OpenResult addFolder(const char* utf8Path, bool overlayInViewport) noexcept;
+  /// Removes a file reference from the workspace (never modifies disk).
+  void removeFile(FileId id) noexcept;
+  /// Clears the workspace back to the empty state (never modifies disk).
+  void clearWorkspace() noexcept;
   /// Search text; keywords separated by spaces must all occur in the path.
   void setQuery(const char* utf8) noexcept;
   /// A click on a list row; a double-click passes fitActive = true.

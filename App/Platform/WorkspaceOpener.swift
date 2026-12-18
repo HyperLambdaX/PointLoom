@@ -41,6 +41,77 @@ final class WorkspaceOpener {
         open(url)
     }
 
+    enum DropZone {
+        case emptyHome
+        case sidebar
+        case viewport
+    }
+
+    func showAddFilesPanel() {
+        model.releaseAllInputs()
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        let filter = PointCloudPanelFilter()
+        panel.delegate = filter
+        let response = panel.runModal()
+        panel.delegate = nil
+        guard response == .OK, !panel.urls.isEmpty else { return }
+        handleDrop(panel.urls, zone: .sidebar)
+    }
+
+    func showAddFolderPanel() {
+        model.releaseAllInputs()
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        handleDrop([url], zone: .sidebar)
+    }
+
+    /// Handles one or more dropped URLs according to the drop zone and whether
+    /// a workspace is already open.
+    @discardableResult
+    func handleDrop(_ urls: [URL], zone: DropZone) -> Bool {
+        let valid = urls.compactMap { url in OpenTargets.target(for: url).map { (url, $0) } }
+        guard !valid.isEmpty else {
+            if let first = urls.first {
+                showAlert(message: "“\(first.lastPathComponent)” isn’t a folder or a point cloud file.")
+            }
+            return false
+        }
+        var anyOpened = false
+        let overlay = zone == .viewport
+        for (idx, (url, target)) in valid.enumerated() {
+            let shouldReplace = !model.contentState.hasWorkspace && idx == 0
+            let result: pointloom.OpenResult
+            let isFolder: Bool
+            switch target {
+            case .folder(let folder):
+                result = shouldReplace
+                    ? model.openFolder(path: folder.path)
+                    : model.addFolder(path: folder.path, overlayInViewport: overlay)
+                isFolder = true
+            case .file(let file):
+                result = shouldReplace
+                    ? model.openFile(path: file.path)
+                    : model.addFile(path: file.path, overlayInViewport: overlay)
+                isFolder = false
+            }
+            if result == .Opened {
+                anyOpened = true
+                if shouldReplace { recents.add(url, isFolder: isFolder) }
+            } else {
+                showOpenError(result, name: url.lastPathComponent)
+            }
+        }
+        return anyOpened
+    }
+
     /// Opens a folder as a folder and a point cloud file as a single file.
     @discardableResult
     func open(_ url: URL) -> Bool {

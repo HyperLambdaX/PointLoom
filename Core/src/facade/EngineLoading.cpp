@@ -615,8 +615,13 @@ void Engine::Impl::completePublish(uint64_t jobId) {
     showCloud(std::move(cloud), cam, false);
   } else if (isVisible(cloud.file) && cloud.file != selected_) {
     // A visible cloud that is not the active one: drawn at once, the camera stays (SPEC 8.8).
+    const FileId addedId = cloud.file;
+    const Bounds3d addedBounds = cloud.stats.robustBounds;
     releaseOverlayCloud(cloud.file, false);
     overlayClouds_.insert_or_assign(cloud.file, std::move(cloud));
+    if (pendingOutsideViewCheck_.erase(addedId) > 0 && viewport_.valid() && !boundsVisibleInFrustum(addedBounds)) {
+      raiseToast(ToastKind::AddedOutsideView);
+    }
     requestRedraw();
   } else if (cacheable(cloud)) {
     cacheCloud(std::move(cloud), false);

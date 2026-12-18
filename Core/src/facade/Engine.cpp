@@ -52,6 +52,22 @@ OpenResult Engine::openFile(const char* utf8Path) noexcept {
   return guarded(*impl_, OpenResult::Failed, [&] { return impl_->openFile(utf8Path); });
 }
 
+OpenResult Engine::addFile(const char* utf8Path, bool overlayInViewport) noexcept {
+  return guarded(*impl_, OpenResult::Failed, [&] { return impl_->addFile(utf8Path, overlayInViewport); });
+}
+
+OpenResult Engine::addFolder(const char* utf8Path, bool overlayInViewport) noexcept {
+  return guarded(*impl_, OpenResult::Failed, [&] { return impl_->addFolder(utf8Path, overlayInViewport); });
+}
+
+void Engine::removeFile(FileId id) noexcept {
+  guardedVoid(*impl_, [&] { impl_->removeFile(id); });
+}
+
+void Engine::clearWorkspace() noexcept {
+  guardedVoid(*impl_, [&] { impl_->clearWorkspace(); });
+}
+
 void Engine::setQuery(const char* utf8) noexcept {
   guardedVoid(*impl_, [&] { impl_->setQuery(utf8 != nullptr ? utf8 : ""); });
 }
