@@ -79,7 +79,7 @@ struct EdlUniforms {
   float radiusPx;
   float strength;
   float backgroundStep;
-  float pad;
+  float slopeThreshold;
 };
 static_assert(sizeof(EdlUniforms) == 32);
 static_assert(offsetof(EdlUniforms, radiusPx) == 16);

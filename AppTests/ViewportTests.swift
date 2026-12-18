@@ -167,6 +167,10 @@ final class ViewportTests: XCTestCase {
         // A click must not keep the focus: ← / → rotate the view (SPEC 8.5).
         XCTAssertEqual(control.acceptsFirstResponder, NSApp.isFullKeyboardAccessEnabled)
         XCTAssertEqual(control.canBecomeKeyView, NSApp.isFullKeyboardAccessEnabled)
+        // Exposed to VoiceOver as a radio group with its segments as children.
+        XCTAssertTrue(control.isAccessibilityElement())
+        XCTAssertEqual(control.accessibilityRole(), .radioGroup)
+        XCTAssertEqual(control.accessibilityChildren()?.count, 5)
 
         control.triggerSegment(1)
         XCTAssertEqual(model.snapshot.colorMode, .Intensity)
