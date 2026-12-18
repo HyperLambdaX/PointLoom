@@ -290,4 +290,18 @@ final class LasUiTests: XCTestCase {
         XCTAssertEqual(Formatting.legendAccessibilityLabel(legend), "Height legend, 0.0 m to 18.3 m")
         XCTAssertTrue(Formatting.keyHintsAccessibilityLabel.contains("left and right arrows rotate"))
     }
+
+    func testSubMillimetreCoordinatesShowFourDecimalPlaces() {
+        XCTAssertEqual(Formatting.coordinateDigits(sourceQuantizationMetres: 0.0001), 4)
+        XCTAssertEqual(Formatting.coordinateDigits(sourceQuantizationMetres: 0.0005), 4)
+        XCTAssertEqual(Formatting.coordinateDigits(sourceQuantizationMetres: 0.001), 3)
+        XCTAssertEqual(Formatting.coordinateDigits(sourceQuantizationMetres: 0.0), 3)
+
+        var a = pointloom.Vec3d()
+        a.x = 500000.1230; a.y = 3500000.5670; a.z = 42.1000
+        var b = pointloom.Vec3d()
+        b.x = 500000.1234; b.y = 3500000.5678; b.z = 42.1004
+        XCTAssertEqual(Formatting.coordinates(a, fractionDigits: 4), "500000.1230, 3500000.5670, 42.1000")
+        XCTAssertEqual(Formatting.coordinates(b, fractionDigits: 4), "500000.1234, 3500000.5678, 42.1004")
+    }
 }

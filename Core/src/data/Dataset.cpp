@@ -1,6 +1,10 @@
 #include "data/Dataset.hpp"
 
+#include <limits>
 #include <utility>
+
+#include "io/FileAccess.hpp"
+#include "io/Scalar.hpp"
 
 namespace pointloom {
 
@@ -13,6 +17,134 @@ int coordinateAxis(const io::PcdHeader& layout, size_t field) noexcept {
 }
 
 double axisValue(const Vec3d& v, int axis) noexcept { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+
+int64_t loadAsInt64(const uint8_t* p, io::ScalarType t) noexcept {
+  switch (t) {
+    case io::ScalarType::Int8: return io::loadUnaligned<int8_t>(p);
+    case io::ScalarType::Int16: return io::loadUnaligned<int16_t>(p);
+    case io::ScalarType::Int32: return io::loadUnaligned<int32_t>(p);
+    case io::ScalarType::Int64: return io::loadUnaligned<int64_t>(p);
+    default: return 0;
+  }
+}
+
+uint64_t loadAsUInt64(const uint8_t* p, io::ScalarType t) noexcept {
+  switch (t) {
+    case io::ScalarType::UInt8: return io::loadUnaligned<uint8_t>(p);
+    case io::ScalarType::UInt16: return io::loadUnaligned<uint16_t>(p);
+    case io::ScalarType::UInt32: return io::loadUnaligned<uint32_t>(p);
+    case io::ScalarType::UInt64: return io::loadUnaligned<uint64_t>(p);
+    default: return 0;
+  }
+}
+
+template <typename FieldPtrFn>
+void extractPointRecord(const io::CloudHeader& header, uint64_t recordIndex, FieldPtrFn&& fieldPtr,
+                        SourcePointRecord& out) {
+  const io::PcdHeader& layout = header.layout;
+  out = SourcePointRecord{};
+  out.recordIndex = recordIndex;
+
+  const Vec3d scale = header.scaled ? header.scale : Vec3d{1.0, 1.0, 1.0};
+  const Vec3d offset = header.scaled ? header.offset : Vec3d{};
+  const io::ScalarType xt = layout.fields[static_cast<size_t>(layout.x)].type;
+  const io::ScalarType yt = layout.fields[static_cast<size_t>(layout.y)].type;
+  const io::ScalarType zt = layout.fields[static_cast<size_t>(layout.z)].type;
+  out.position = Vec3d{
+      io::loadAsDouble(fieldPtr(layout.x), xt) * scale.x + offset.x,
+      io::loadAsDouble(fieldPtr(layout.y), yt) * scale.y + offset.y,
+      io::loadAsDouble(fieldPtr(layout.z), zt) * scale.z + offset.z,
+  };
+
+  if (layout.hasIntensity()) {
+    const auto& f = layout.fields[static_cast<size_t>(layout.intensity)];
+    out.hasIntensity = true;
+    out.intensity = io::loadAsDouble(fieldPtr(layout.intensity), f.type);
+  }
+
+  switch (layout.colorSource) {
+    case io::ColorSource::Rgba:
+    case io::ColorSource::Rgb: {
+      const Rgba8 c = io::unpackArgb(io::loadUnaligned<uint32_t>(fieldPtr(layout.color)),
+                                     layout.colorSource == io::ColorSource::Rgba);
+      out.hasColor = true;
+      out.r = c.r;
+      out.g = c.g;
+      out.b = c.b;
+      break;
+    }
+    case io::ColorSource::SeparateRgb: {
+      const auto& rf = layout.fields[static_cast<size_t>(layout.red)];
+      const auto& gf = layout.fields[static_cast<size_t>(layout.green)];
+      const auto& bf = layout.fields[static_cast<size_t>(layout.blue)];
+      auto toByte = [](const uint8_t* p, const io::PcdField& f) -> uint8_t {
+        if (f.type == io::ScalarType::UInt8) return io::loadUnaligned<uint8_t>(p);
+        const double v = io::loadAsDouble(p, f.type);
+        const double scaled = (io::isFloatType(f.type) && v >= 0.0 && v <= 1.0) ? v * 255.0 : v;
+        if (!std::isfinite(scaled) || scaled <= 0.0) return 0;
+        if (scaled >= 255.0) return 255;
+        return static_cast<uint8_t>(scaled + 0.5);
+      };
+      out.hasColor = true;
+      out.r = toByte(fieldPtr(layout.red), rf);
+      out.g = toByte(fieldPtr(layout.green), gf);
+      out.b = toByte(fieldPtr(layout.blue), bf);
+      break;
+    }
+    case io::ColorSource::Rgb16: {
+      const uint16_t r16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.red));
+      const uint16_t g16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.green));
+      const uint16_t b16 = io::loadUnaligned<uint16_t>(fieldPtr(layout.blue));
+      const bool wide = (r16 | g16 | b16) > 255u;
+      out.hasColor = true;
+      out.r = static_cast<uint8_t>(wide ? (r16 >> 8) : r16);
+      out.g = static_cast<uint8_t>(wide ? (g16 >> 8) : g16);
+      out.b = static_cast<uint8_t>(wide ? (b16 >> 8) : b16);
+      break;
+    }
+    case io::ColorSource::None:
+      break;
+  }
+
+  if (layout.hasLabel()) {
+    const auto& f = layout.fields[static_cast<size_t>(layout.label)];
+    out.hasLabel = true;
+    out.label = io::loadAsLabel(fieldPtr(layout.label), f.type) & header.labelMask;
+  }
+
+  for (size_t i = 0; i < layout.fields.size(); ++i) {
+    const io::PcdField& f = layout.fields[i];
+    if (f.isPadding() || f.count == 0) continue;
+    const int idx = static_cast<int>(i);
+    if (idx == layout.x || idx == layout.y || idx == layout.z || idx == layout.intensity ||
+        idx == layout.color || idx == layout.red || idx == layout.green || idx == layout.blue ||
+        idx == layout.label) {
+      continue;
+    }
+    SourcePointField sf;
+    sf.name = f.name;
+    sf.typeChar = f.typeChar;
+    sf.count = f.count;
+    const uint8_t* base = fieldPtr(idx);
+    if (io::isFloatType(f.type)) {
+      sf.floats.reserve(f.count);
+      for (uint32_t c = 0; c < f.count; ++c) {
+        sf.floats.push_back(io::loadAsDouble(base + uint64_t{c} * f.size, f.type));
+      }
+    } else if (io::isSignedInteger(f.type)) {
+      sf.signedInts.reserve(f.count);
+      for (uint32_t c = 0; c < f.count; ++c) {
+        sf.signedInts.push_back(loadAsInt64(base + uint64_t{c} * f.size, f.type));
+      }
+    } else {
+      sf.unsignedInts.reserve(f.count);
+      for (uint32_t c = 0; c < f.count; ++c) {
+        sf.unsignedInts.push_back(loadAsUInt64(base + uint64_t{c} * f.size, f.type));
+      }
+    }
+    out.fields.push_back(std::move(sf));
+  }
+}
 
 }  // namespace
 
@@ -86,6 +218,73 @@ io::ReadError Dataset::readPositions(const std::vector<uint64_t>& records, std::
   }
   if (!reader.error().ok()) return reader.error();
   return reader.finish();
+}
+
+io::ReadError Dataset::readPointRecord(uint64_t recordIndex, SourcePointRecord& out,
+                                       const io::ReadControl& control) const {
+  const io::PcdHeader& layout = header_.layout;
+  if (recordIndex >= layout.pointCount) {
+    return io::ReadError::make(io::ReadErrorCode::Internal, "recordIndex");
+  }
+  if (header_.compressed()) return io::ReadError::make(io::ReadErrorCode::LazUnsupported);
+
+  // Fast path: uncompressed binary LAS or binary PCD reads only the single
+  // record via pread() without scanning the file.
+  if (header_.format == io::CloudFormat::Las || layout.format == io::PcdDataFormat::Binary) {
+    if (layout.recordBytes == 0 ||
+        recordIndex > (std::numeric_limits<uint64_t>::max() - layout.dataOffset) / layout.recordBytes) {
+      return io::ReadError::make(io::ReadErrorCode::Internal, "record offset overflow");
+    }
+    const uint64_t offset = layout.dataOffset + recordIndex * layout.recordBytes;
+    io::ReadError err;
+    const io::FileRevision before = io::statRevision(path_, err);
+    if (!err.ok()) return err;
+    if (before != header_.revision()) return io::ReadError::make(io::ReadErrorCode::Stale);
+    if (offset + layout.recordBytes > before.size) {
+      return io::ReadError::make(io::ReadErrorCode::Truncated);
+    }
+
+    io::ReadOnlyFile file;
+    if (err = file.open(path_); !err.ok()) return err;
+    std::vector<uint8_t> record(static_cast<size_t>(layout.recordBytes));
+    const size_t got = file.readAt(offset, record.data(), record.size(), err);
+    if (!err.ok()) return err;
+    if (got != record.size()) return io::ReadError::make(io::ReadErrorCode::Truncated);
+
+    const io::FileRevision after = io::statRevision(path_, err);
+    if (!err.ok()) return err;
+    if (after != header_.revision()) return io::ReadError::make(io::ReadErrorCode::Stale);
+
+    extractPointRecord(
+        header_, recordIndex,
+        [&](int fieldIndex) noexcept { return record.data() + layout.fields[static_cast<size_t>(fieldIndex)].recordOffset; },
+        out);
+    return {};
+  }
+
+  // Fallback for ASCII and binary_compressed PCD: stream until recordIndex.
+  std::vector<bool> needed(layout.fields.size(), false);
+  for (size_t i = 0; i < layout.fields.size(); ++i) {
+    if (!layout.fields[i].isPadding() && layout.fields[i].count > 0) needed[i] = true;
+  }
+  io::RecordReader reader(layout, std::move(needed), control);
+  if (io::ReadError e = reader.open(path_); !e.ok()) return e;
+  io::RecordBatch batch;
+  bool found = false;
+  while (reader.next(batch)) {
+    if (recordIndex >= batch.first && recordIndex < batch.first + batch.count) {
+      const auto k = static_cast<size_t>(recordIndex - batch.first);
+      extractPointRecord(
+          header_, recordIndex,
+          [&](int fieldIndex) noexcept { return batch.at(fieldIndex, k); },
+          out);
+      found = true;
+      break;
+    }
+  }
+  if (!reader.error().ok()) return reader.error();
+  if (io::ReadError e = reader.finish(); !e.ok()) return e;
+  return found ? io::ReadError{} : io::ReadError::make(io::ReadErrorCode::Truncated);
 }
 
 }  // namespace pointloom

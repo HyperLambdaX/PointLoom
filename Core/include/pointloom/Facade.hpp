@@ -452,6 +452,48 @@ struct InspectorInfo {
   LoadTimings timings;
 };
 
+/// One extra/custom attribute of a picked source point (Point Inspector).
+struct PickedPointField {
+  std::string name;
+  ScalarKind kind = ScalarKind::Float;
+  uint32_t count = 1;
+  std::vector<double> floats;
+  std::vector<int64_t> signedInts;
+  std::vector<uint64_t> unsignedInts;
+};
+
+/// Structured metadata for the last user-picked point (P / ⌥-click / M).
+struct PickedPointInfo {
+  bool valid = false;
+  FileId file = 0;
+  std::string fileName;
+  bool isLas = false;
+  uint64_t displayIndex = 0;
+  bool hasSourceIndex = false;
+  uint64_t sourceIndex = 0;
+  /// Display-reconstructed coordinates (origin + local float32), available immediately.
+  Vec3d displayWorld;
+  /// Exact source-precision coordinates from the file (valid when sourceLoaded == true).
+  Vec3d sourceWorld;
+  bool sourceLoading = false;
+  bool sourceLoaded = false;
+  bool sourceUnavailable = false;
+  double sourceQuantization = 0.0;  // metres
+  AxisUnitInfo horizontalUnit;
+  AxisUnitInfo verticalUnit;
+  bool geographic = false;
+  bool hasIntensity = false;
+  double intensity = 0.0;
+  bool hasColor = false;
+  uint8_t r = 0;
+  uint8_t g = 0;
+  uint8_t b = 0;
+  bool hasLabel = false;
+  uint32_t label = 0;
+  /// Non-XYZ, non-standard extra/custom fields read from the source record.
+  std::vector<PickedPointField> fields;
+};
+
 struct PerfInfo {
   uint64_t visibleLoadedPoints = 0;  // all drawn clouds before applying the interaction budget
   uint64_t lastFramePoints = 0;    // points drawn by the last frame (the point budget while moving)
@@ -498,6 +540,7 @@ struct UiSnapshot {
   SwitchPolicy switchPolicy = SwitchPolicy::Smart;
   HudInfo hud;
   LegendInfo legend;
+  PickedPointInfo pickedPoint;
   InspectorInfo inspector;
   PerfInfo perf;
   bool hasData = false;

@@ -345,7 +345,8 @@ enum Formatting {
         case .FramedOutOfView: return "Framed · out of view"
         case .NoPointHere: return "No point here"
         case .PivotSet:
-            return "Pivot · \(coordinates(hud.pivotWorld, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit))"
+            let digits = coordinateDigits(sourceQuantizationMetres: Double(hud.sourceQuantization))
+            return "Pivot · \(coordinates(hud.pivotWorld, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit, fractionDigits: digits))"
         case .NoIntensity: return "This file has no intensity"
         case .NoColors: return "This file has no colors"
         case .NoLabels: return "This file has no labels"
@@ -410,15 +411,23 @@ enum Formatting {
     /// Display-reconstructed coordinates, millimetre resolution (degrees to
     /// 1e-7, about 1 cm), without grouping (UTM values are read digit by
     /// digit). Metres are not labelled; other units are.
+    /// Decimal places for linear coordinates: 4 (0.1 mm) when the source
+    /// quantization is at most 0.5 mm (e.g. DJI Terra 0.1 mm LAS), else 3 (1 mm).
+    static func coordinateDigits(sourceQuantizationMetres: Double) -> Int {
+        (sourceQuantizationMetres > 0 && sourceQuantizationMetres <= 0.0005) ? 4 : 3
+    }
+
     static func coordinates(_ p: pointloom.Vec3d, horizontal: pointloom.AxisUnitInfo = .init(),
-                            vertical: pointloom.AxisUnitInfo = .init()) -> String {
-        let z = String(format: "%.3f", unsignedZero(p.z, digits: 3))
+                            vertical: pointloom.AxisUnitInfo = .init(), fractionDigits: Int = 3) -> String {
+        let d = max(0, min(fractionDigits, 7))
+        let fmt = "%.\(d)f"
+        let z = String(format: fmt, unsignedZero(p.z, digits: d))
         if horizontal.kind == .Degree {
             let zUnit = unitSymbol(vertical)
             return String(format: "%.7f°, %.7f°, ", unsignedZero(p.x, digits: 7), unsignedZero(p.y, digits: 7))
                 + "\(z) \(zUnit)"
         }
-        let xy = String(format: "%.3f, %.3f", unsignedZero(p.x, digits: 3), unsignedZero(p.y, digits: 3))
+        let xy = String(format: "\(fmt), \(fmt)", unsignedZero(p.x, digits: d), unsignedZero(p.y, digits: d))
         let h = unitSymbol(horizontal), v = unitSymbol(vertical)
         if h == "m" && v == "m" { return "\(xy), \(z)" }
         if h == v { return "\(xy), \(z) \(h)" }
