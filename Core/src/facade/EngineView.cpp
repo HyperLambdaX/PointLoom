@@ -222,13 +222,13 @@ LabelPalette Engine::Impl::labelPaletteFor(const DisplayCloud& cloud) const noex
 }
 
 bool Engine::Impl::frameBounds(const Bounds3d& bounds, PivotSource source) {
+  discardPendingPick();
   settleCamera();
   if (!camera::fitBounds(camera_, viewport_, bounds, source)) {
     raiseToast(ToastKind::NoPoints);
     return false;
   }
   fittedBounds_ = bounds;
-  pivotInspectId_ = 0;
   showPivotMarker();
   markUiChanged();
   requestRedraw();
@@ -250,12 +250,8 @@ void Engine::Impl::resetPivot() {
   if (!canResetPivot()) return;
   // Freeze the last drawn pose. Advancing to the event time would move it another frame.
   centering_.reset();
-  // Drop camera work without replaying deferred motion. An accepted point's
-  // source record belongs to the Inspector and can finish independently.
   pickingPivot_ = false;
-  pick_.reset();
-  timers_.cancel(TimerKind::PickTimeout);
-  deferred_.reset();
+  discardPendingPick();
   setPivot(displayed_->stats.robustBounds.center(), PivotSource::ActiveCenter);
   raiseToast(ToastKind::PivotReset);
 }
@@ -408,6 +404,11 @@ UiSnapshot Engine::Impl::snapshot() const {
     s.workspaceFolder = workspace_.root().string();
     for (const auto& g : workspace_.groups()) {
       if (!g.isAddedFiles && !g.root.empty()) s.watchedFolders.push_back(g.root.string());
+    }
+    for (const auto& parent : workspace_.addedFileParents()) {
+      if (std::find(s.watchedFolders.begin(), s.watchedFolders.end(), parent) == s.watchedFolders.end()) {
+        s.watchedFolders.push_back(parent);
+      }
     }
   }
   if (workspace_.kind() == WorkspaceKind::Folder) {

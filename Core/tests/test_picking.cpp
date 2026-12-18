@@ -292,7 +292,54 @@ TEST_CASE("picking at 1e7 restores the point's coordinates in double", "[pick][e
   requireNear(f.cam().pivotWorld, target, 1e-5);  // origin (double) + local (float, |local| < 11 m)
 }
 
-TEST_CASE("Reset Pivot freezes the drawn frame and only cancels camera work", "[pick][engine][reset]") {
+TEST_CASE("framing supersedes an unanswered pick including its centering animation", "[pick][interaction-review]") {
+  PickFixture f;
+  const ScreenPoint screen = f.project(f.point(15, 7));
+  REQUIRE(f.key(Key::P));
+  f.click(screen.x, screen.y, kAlt);
+  const auto sent = f.frame(false);
+  REQUIRE(sent.picks.size() == 1);
+  auto answer = renderPickWindow(sent, sent.picks.front(), [&](AllocationId id) {
+    return static_cast<const PackedPosition*>(f.heap.data(id));
+  });
+  SECTION("F") { REQUIRE(f.key(Key::F)); }
+  SECTION("Option F") { REQUIRE(f.key(Key::F, true, kAlt)); }
+  SECTION("R") { REQUIRE(f.key(Key::R)); }
+  SECTION("Shift F") { REQUIRE(f.key(Key::F, true, static_cast<uint32_t>(Modifier::Shift))); }
+  const auto framed = f.frame(false);
+  const auto source = f.cam().pivotSource;
+  CHECK_FALSE(f.impl().pickPending());
+  deliverPickReadback(*f.engine, std::move(answer));
+  f.pump();
+  CHECK_FALSE(f.snap().pickedPoint.valid);
+  CHECK(f.cam().pivotSource == source);
+  requireNear(f.cam().pivotWorld, kHere, 1e-9);
+  f.clock.advance(0.3);
+  requireSameView(framed, f.frame());
+}
+
+TEST_CASE("framing discards the motion waiting on an automatic pick", "[pick][interaction-review]") {
+  PickFixture f;
+  auto& cam = f.impl().mutableCamera();
+  cam.pivotWorld = cam.eyeWorld - camera::forward(cam);
+  f.scroll(1.0f);
+  REQUIRE(f.impl().awaitingAutoPick());
+  const auto sent = f.frame(false);
+  REQUIRE(sent.picks.size() == 1);
+  SECTION("F") { REQUIRE(f.key(Key::F)); }
+  SECTION("R") { REQUIRE(f.key(Key::R)); }
+  SECTION("Shift F") { REQUIRE(f.key(Key::F, true, static_cast<uint32_t>(Modifier::Shift))); }
+  CHECK_FALSE(f.impl().awaitingAutoPick());
+  const auto framed = f.frame(false);
+  deliverPickReadback(*f.engine, renderPickWindow(sent, sent.picks.front(), [&](AllocationId id) {
+                        return static_cast<const PackedPosition*>(f.heap.data(id));
+                      }));
+  f.pump();
+  f.settleTimers();
+  requireSameView(framed, f.frame());
+}
+
+TEST_CASE("Reset Pivot freezes the drawn frame and only cancels camera work", "[pick][engine][reset][interaction-review]") {
   PickFixture f;
   const Vec3d center = f.cam().pivotWorld;
   const Vec3d target = f.point(15, 7);
@@ -321,6 +368,17 @@ TEST_CASE("Reset Pivot freezes the drawn frame and only cancels camera work", "[
     REQUIRE(f.snap().pickedPoint.sourceLoaded);
     requireNear(f.snap().pickedPoint.sourceWorld, target, 1e-6);
   }
+  SECTION("a missing source ends the Inspector read after reset") {
+    f.click(screen.x, screen.y);
+    f.frame();
+    REQUIRE(f.snap().pickedPoint.sourceLoading);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    REQUIRE(std::filesystem::remove(f.file("a.pcd")));
+    f.pump();
+    CHECK_FALSE(f.snap().pickedPoint.sourceLoading);
+    CHECK_FALSE(f.snap().pickedPoint.sourceLoaded);
+    CHECK(f.snap().pickedPoint.sourceUnavailable);
+  }
   SECTION("a delayed record cannot move a newer automatic pivot after reset") {
     f.click(screen.x, screen.y);
     f.frame();
@@ -343,6 +401,7 @@ TEST_CASE("Reset Pivot freezes the drawn frame and only cancels camera work", "[
     f.clock.advance(0.080);
     const auto drawn = f.frame();
     REQUIRE(std::abs(f.project(target).x - screen.x) > 1.0);
+    REQUIRE(std::abs(f.project(target).x - 800.0) > 1.0);
     f.clock.advance(0.016);
     REQUIRE(f.key(Key::P, true, kAlt));
     requireSameView(drawn, f.frame());

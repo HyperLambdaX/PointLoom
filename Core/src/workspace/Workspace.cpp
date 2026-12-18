@@ -25,10 +25,19 @@ std::string folderDisplayName(const std::filesystem::path& root) {
 
 }  // namespace
 
+bool FileEntry::updateRevision(io::FileRevision revision) {
+  const bool reappeared = meta == MetaState::Failed && metaError.code == io::ReadErrorCode::NotFound;
+  if (!reappeared && revision == io::FileRevision{fileBytes, listedMtimeNs}) return false;
+  fileBytes = revision.size;
+  listedMtimeNs = revision.mtimeNs;
+  return true;
+}
+
 void Workspace::reset(WorkspaceKind kind, std::filesystem::path root) {
   kind_ = kind;
   root_ = std::move(root);
   groups_.clear();
+  addedFileParents_.clear();
   nextGroupId_ = 1;
   if (kind != WorkspaceKind::None && !root_.empty()) {
     WorkspaceGroup g;
@@ -67,6 +76,7 @@ uint32_t Workspace::groupOrder(uint32_t groupId) const noexcept {
 
 uint32_t Workspace::addFolderGroup(std::filesystem::path root) {
   const std::string key = canonicalKey(root);
+  if (kind_ == WorkspaceKind::SingleFile) kind_ = WorkspaceKind::Folder;
   for (const auto& g : groups_) {
     if (!g.isAddedFiles && g.canonicalRoot == key) return g.id;
   }
@@ -78,7 +88,6 @@ uint32_t Workspace::addFolderGroup(std::filesystem::path root) {
   g.isAddedFiles = false;
   auto addedIt = std::find_if(groups_.begin(), groups_.end(), [](const WorkspaceGroup& x) { return x.isAddedFiles; });
   groups_.insert(addedIt, std::move(g));
-  if (kind_ == WorkspaceKind::SingleFile) kind_ = WorkspaceKind::Folder;
   touch();
   return nextGroupId_ - 1;
 }
@@ -87,6 +96,24 @@ FileId Workspace::idForCanonicalPath(const std::filesystem::path& fullPath) cons
   const auto it = idByCanonicalPath_.find(canonicalKey(fullPath));
   if (it == idByCanonicalPath_.end()) return 0;
   return indexById_.count(it->second) != 0 ? it->second : 0;
+}
+
+FileId Workspace::retargetAddedFile(FileEntry& entry, const std::string& target) {
+  const auto owner = idByCanonicalPath_.find(target);
+  // Stat results arrive one at a time. During a swap the previous owner
+  // may already point elsewhere, with its own result still in the queue.
+  if (owner != idByCanonicalPath_.end()) {
+    const auto* other = find(owner->second);
+    if (other && canonicalKey(other->fullPath) == target) return other->id;
+  }
+  const auto previous = idByCanonicalPath_.find(entry.canonicalPath);
+  if (previous != idByCanonicalPath_.end() && previous->second == entry.id) {
+    idByCanonicalPath_.erase(previous);
+  }
+  entry.canonicalPath = target;
+  idByCanonicalPath_[target] = entry.id;
+  updateAddedFileParents();
+  return entry.id;
 }
 
 FileEntry Workspace::makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath) {
@@ -128,6 +155,7 @@ FileId Workspace::addExternalFile(const ListedFile& listed, std::filesystem::pat
     groups_.push_back(std::move(g));
   }
   files_.push_back(makeEntry(listed, 0, fullPath));
+  updateAddedFileParents();
   const FileId id = files_.back().id;
   indexById_[id] = files_.size() - 1;
   rebuild();
@@ -178,12 +206,7 @@ Workspace::MergeResult Workspace::mergeListing(const std::vector<ListedFile>& co
     const FileId known = idForCanonicalPath(full);
     if (known != 0 && indexById_.count(known) != 0) {
       FileEntry& e = files_[indexById_[known]];
-      const bool reappeared = e.meta == MetaState::Failed && e.metaError.code == io::ReadErrorCode::NotFound;
-      if (reappeared || e.fileBytes != f.size || e.listedMtimeNs != f.mtimeNs) {
-        e.fileBytes = f.size;
-        e.listedMtimeNs = f.mtimeNs;
-        r.changed.push_back(e.id);
-      }
+      if (e.updateRevision({f.size, f.mtimeNs})) r.changed.push_back(e.id);
       continue;
     }
     files_.push_back(makeEntry(f, groupId, full));
@@ -208,7 +231,9 @@ void Workspace::remove(FileId id, bool userExcluded) {
   if (userExcluded && !files_[it->second].canonicalPath.empty()) {
     excludedCanonicalPaths_.insert(files_[it->second].canonicalPath);
   }
+  const bool addedFile = files_[it->second].groupId == 0;
   files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(it->second));
+  if (addedFile) updateAddedFileParents();
   pruneEmptyAddedGroup();
   rebuild();
 }
@@ -267,6 +292,22 @@ FileId Workspace::replacementFor(FileId removed, const std::vector<FileId>& oldN
     if (present(*it)) return *it;
   }
   return stillPresent.empty() ? 0 : stillPresent.front();
+}
+
+void Workspace::updateAddedFileParents() {
+  addedFileParents_.clear();
+  std::unordered_set<std::string> parents;
+  for (const auto& entry : files_) {
+    if (entry.groupId != 0) continue;
+    const auto parent = entry.fullPath.parent_path();
+    if (!parent.empty() && parents.insert(canonicalKey(parent)).second) {
+      addedFileParents_.push_back(parent.string());
+    }
+    // A symlink target may be written in a different directory. Compare
+    // canonical parents so aliases such as /var and /private/var count once.
+    const auto target = std::filesystem::path(entry.canonicalPath).parent_path().string();
+    if (!target.empty() && parents.insert(target).second) addedFileParents_.push_back(target);
+  }
 }
 
 void Workspace::rebuild() {

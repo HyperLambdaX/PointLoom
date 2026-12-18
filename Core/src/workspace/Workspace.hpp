@@ -41,6 +41,7 @@ struct FileEntry {
   std::string subfolder;     // relative directory; empty at the top level
   uint64_t fileBytes = 0;    // size when listed
   int64_t listedMtimeNs = 0;
+  bool updateRevision(io::FileRevision revision);
 
   MetaState meta = MetaState::Pending;
   uint64_t headerBatchId = 0;
@@ -69,6 +70,7 @@ class Workspace {
   const std::vector<FileEntry>& files() const noexcept { return files_; }
 
   const std::vector<WorkspaceGroup>& groups() const noexcept { return groups_; }
+  const std::vector<std::string>& addedFileParents() const noexcept { return addedFileParents_; }
   const WorkspaceGroup* findGroup(uint32_t groupId) const noexcept;
   /// Adds a folder group (or returns the existing group id for the same canonical path).
   uint32_t addFolderGroup(std::filesystem::path root);
@@ -76,6 +78,8 @@ class Workspace {
   FileId addExternalFile(const ListedFile& listed, std::filesystem::path fullPath, bool* existedOut = nullptr);
   /// Canonical path lookup across all groups.
   FileId idForCanonicalPath(const std::filesystem::path& fullPath) const;
+  /// Returns the existing owner if another row already references the new target.
+  FileId retargetAddedFile(FileEntry& entry, const std::string& target);
 
   /// Adds listed files that are not known yet (keeps the natural order).
   /// Returns the new entries' ids.
@@ -128,10 +132,12 @@ class Workspace {
   FileEntry makeEntry(const ListedFile& listed, uint32_t groupId, const std::filesystem::path& fullPath);
   uint32_t groupOrder(uint32_t groupId) const noexcept;
   void pruneEmptyAddedGroup();
+  void updateAddedFileParents();
 
   WorkspaceKind kind_ = WorkspaceKind::None;
   std::filesystem::path root_;
   std::vector<WorkspaceGroup> groups_;
+  std::vector<std::string> addedFileParents_;
   uint32_t nextGroupId_ = 1;
   std::vector<FileEntry> files_;  // grouped, then natural order of relativePath
   std::unordered_map<FileId, size_t> indexById_;

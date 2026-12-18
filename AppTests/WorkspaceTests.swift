@@ -216,7 +216,9 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(model.listState.overlay)
         XCTAssertEqual(Set(model.rows.map(\.fullPath)), Set([raw1.path, wire.path, pylon.path]))
 
-        // Adding a second folder updates watchedFolders to include both roots.
+        // Individual references watch their parent once, even before adding it as a folder.
+        XCTAssertEqual(Set(model.watchedFolders), Set([rawDir.path, resDir.path]))
+        XCTAssertEqual(model.watchedFolders.count, 2)
         XCTAssertEqual(model.addFolder(path: resDir.path, overlayInViewport: false), .Opened)
         XCTAssertEqual(model.watchedFolders.count, 2)
     }

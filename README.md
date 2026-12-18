@@ -56,7 +56,7 @@ next to the message about PointLoom.
 | Key | Action |
 |---|---|
 | ⌘O / ⇧⌘O | Open a folder / a point cloud file |
-| ⌘R | Reload the folder |
+| ⌘R | Refresh all folder groups and individually opened or added files |
 | ↑ / ↓ | Previous / next file (overlay mode: previous / next visible cloud) |
 | ⌘↑ / ⌘↓ | Switch files and keep the view |
 | ⇧⌘↑ | Browse the folder of the open file |
@@ -78,6 +78,17 @@ Drag to rotate, right-drag or Shift-drag to pan, scroll to zoom, and
 double-click a point to make it the pivot. On a trackpad, swipe with two
 fingers to rotate (with Shift to pan) and pinch to zoom. With two-finger
 secondary click enabled, press down with two fingers and drag to pan.
+
+Drop a file on the sidebar to add it to **Added Files**, or on the viewport
+to overlay it. Dropping the same path again checks for changes and keeps
+the active cloud and view. Automatic refresh and **⌘R** check each file's
+size and modification time. They reload changed layers and remove deleted
+ones. Opening a single file and adding another folder keeps the original
+file's siblings out of the list.
+
+**F**, **⌥F**, **⇧F** and **R** discard pending picks and deferred motion.
+**⌥P** stops centring at the last drawn frame. The Inspector can finish
+reading an accepted point's source coordinates without moving the pivot.
 
 ## Building
 

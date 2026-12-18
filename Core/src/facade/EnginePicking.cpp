@@ -141,6 +141,15 @@ void Engine::Impl::handleEvent(PickReadbackEvent& e) {
   finishPick(p, found ? &point : nullptr, found ? hitCloud : nullptr, hitDisplayIndex);
 }
 
+// Explicit camera commands supersede the pick and its gesture. Unlike a
+// timeout, they must not resolve an automatic pick by replaying motion.
+void Engine::Impl::discardPendingPick() noexcept {
+  pick_.reset();
+  timers_.cancel(TimerKind::PickTimeout);
+  deferred_.reset();
+  pivotInspectId_ = 0;  // an accepted record can still finish for the Inspector
+}
+
 void Engine::Impl::abandonPick() noexcept {
   if (!pick_) return;
   const PickPurpose purpose = pick_->purpose;
