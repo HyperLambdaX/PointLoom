@@ -230,7 +230,7 @@ struct Engine::Impl final : BackendEventSink {
   OpenResult openFile(const char* utf8Path);
   OpenResult addFile(const char* utf8Path, bool overlayInViewport);
   OpenResult addFolder(const char* utf8Path, bool overlayInViewport);
-  void removeFile(FileId id, bool userExcluded = true);
+  void removeFile(FileId id, bool userExcluded = true, FileId duplicateOwner = 0);
   void clearWorkspace();
   void setQuery(const char* utf8);
   void selectFile(FileId id, bool fitActive);
