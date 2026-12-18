@@ -489,7 +489,13 @@ FileId Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision r
   if (targetChanged) {
     const FileId owner = workspace_.retargetAddedFile(entry, target);
     if (owner != id) {
+      // Coalescing duplicate paths must preserve the visible layer. Release
+      // the old cloud before checking the budget for a hidden replacement.
+      const bool showOwner = overlay() && isVisible(id) && selected_ != id;
+      if (overlayVisible_.count(id)) overlayVisible_.insert(owner);
+      if (selected_ == id) navigate(owner, SwitchCamera::KeepView, /*debounce=*/false);
       removeFile(id, /*userExcluded=*/false);
+      if (showOwner) setVisible(owner, true);
       return owner;
     }
     // Different targets can have identical sizes and modification times.
