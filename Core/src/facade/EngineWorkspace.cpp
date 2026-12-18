@@ -358,7 +358,7 @@ void Engine::Impl::applyRefresh(const std::vector<workspace::ListedFile>& listin
       const bool alreadyAtListed = job != nullptr && job->header &&
                                    job->header->revision().size == e->fileBytes &&
                                    job->header->revision().mtimeNs == e->listedMtimeNs;
-      if (!alreadyAtListed) requestLoad(selected_, SwitchCamera::Policy, true);
+      if (!alreadyAtListed) requestLoad(selected_, job != nullptr ? job->camera : SwitchCamera::Policy, true);
     }
   }
   workspace_.touch();
