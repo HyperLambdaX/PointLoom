@@ -20,14 +20,110 @@ Vec3d forward(double yaw, double pitch) noexcept {
   return {cp * std::cos(yaw), cp * std::sin(yaw), std::sin(pitch)};
 }
 
-Vec3d forward(const CameraState& cam) noexcept { return forward(cam.yaw, cam.pitch); }
+namespace {
+
+Quatd quatNormalize(Quatd q) noexcept {
+  const double len = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+  if (len <= 1e-15 || !std::isfinite(len)) return Quatd{};
+  return Quatd{q.w / len, q.x / len, q.y / len, q.z / len};
+}
+
+Quatd quatMul(Quatd a, Quatd b) noexcept {
+  return Quatd{
+      a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+      a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+  };
+}
+
+Quatd quatFromAxisAngle(Vec3d axis, double angle) noexcept {
+  const double len = length(axis);
+  if (len <= 1e-15 || !std::isfinite(angle) || std::fabs(angle) <= 1e-15) return Quatd{};
+  const Vec3d u = axis / len;
+  const double half = angle * 0.5;
+  const double s = std::sin(half);
+  return Quatd{std::cos(half), u.x * s, u.y * s, u.z * s};
+}
+
+Vec3d quatRotate(Quatd q, Vec3d v) noexcept {
+  const Vec3d qv{q.x, q.y, q.z};
+  const Vec3d t = cross(qv, v) * 2.0;
+  return v + t * q.w + cross(qv, t);
+}
+
+Quatd quatFromBasis(Vec3d r, Vec3d u, Vec3d back) noexcept {
+  // Columns of rotation matrix R_c2w are (r, u, back).
+  const double m00 = r.x, m01 = u.x, m02 = back.x;
+  const double m10 = r.y, m11 = u.y, m12 = back.y;
+  const double m20 = r.z, m21 = u.z, m22 = back.z;
+  const double tr = m00 + m11 + m22;
+  Quatd q;
+  if (tr > 0.0) {
+    const double s = std::sqrt(tr + 1.0) * 2.0;
+    q.w = 0.25 * s;
+    q.x = (m21 - m12) / s;
+    q.y = (m02 - m20) / s;
+    q.z = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const double s = std::sqrt(1.0 + m00 - m11 - m22) * 2.0;
+    q.w = (m21 - m12) / s;
+    q.x = 0.25 * s;
+    q.y = (m01 + m10) / s;
+    q.z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const double s = std::sqrt(1.0 + m11 - m00 - m22) * 2.0;
+    q.w = (m02 - m20) / s;
+    q.x = (m01 + m10) / s;
+    q.y = 0.25 * s;
+    q.z = (m12 + m21) / s;
+  } else {
+    const double s = std::sqrt(1.0 + m22 - m00 - m11) * 2.0;
+    q.w = (m10 - m01) / s;
+    q.x = (m02 + m20) / s;
+    q.y = (m12 + m21) / s;
+    q.z = 0.25 * s;
+  }
+  return quatNormalize(q);
+}
+
+void updateEulerFromForward(CameraState& cam) noexcept {
+  const Vec3d f = quatRotate(cam.orientation, Vec3d{0.0, 0.0, -1.0});
+  const double z = std::clamp(f.z, -1.0, 1.0);
+  cam.pitch = std::asin(z);
+  const double horiz = std::hypot(f.x, f.y);
+  if (horiz > 1e-9) cam.yaw = wrapAngle(std::atan2(f.y, f.x));
+}
+
+Vec3d projectToTrackball(double x, double y, const Viewport& vp) noexcept {
+  const double r = std::max(1.0, 0.4 * std::min(vp.widthPx, vp.heightPx));
+  const double nx = (x - vp.widthPx * 0.5) / r;
+  const double ny = (vp.heightPx * 0.5 - y) / r;  // +Y up in view space
+  const double d2 = nx * nx + ny * ny;
+  // Smooth sphere-to-hyperbolic-sheet transition at d^2 = 0.5 (Holroyd/Shoemake).
+  const double nz = (d2 <= 0.5) ? std::sqrt(1.0 - d2) : (0.5 / std::sqrt(d2));
+  const Vec3d v{nx, ny, nz};
+  const double len = length(v);
+  return len > 1e-15 ? (v / len) : Vec3d{0.0, 0.0, 1.0};
+}
+
+}  // namespace
+
+Vec3d forward(const CameraState& cam) noexcept {
+  if (cam.freeOrientation) return quatRotate(cam.orientation, Vec3d{0.0, 0.0, -1.0});
+  return forward(cam.yaw, cam.pitch);
+}
 
 Vec3d right(const CameraState& cam) noexcept {
+  if (cam.freeOrientation) return quatRotate(cam.orientation, Vec3d{1.0, 0.0, 0.0});
   // normalize(forward x Z); independent of pitch because there is no roll.
   return {std::sin(cam.yaw), -std::cos(cam.yaw), 0.0};
 }
 
-Vec3d up(const CameraState& cam) noexcept { return cross(right(cam), forward(cam)); }
+Vec3d up(const CameraState& cam) noexcept {
+  if (cam.freeOrientation) return quatRotate(cam.orientation, Vec3d{0.0, 1.0, 0.0});
+  return cross(right(cam), forward(cam));
+}
 
 Mat3d viewRotation(const CameraState& cam) noexcept {
   const Vec3d r = right(cam);
@@ -73,6 +169,7 @@ bool isInFrustum(const CameraState& cam, const Viewport& viewport, Vec3d world) 
 }
 
 void rotate(CameraState& cam, double dYaw, double dPitch) noexcept {
+  if (cam.freeOrientation) syncToTurntable(cam);
   const double newPitch = std::clamp(cam.pitch + dPitch, -kMaxPitch, kMaxPitch);
   const double appliedPitch = newPitch - cam.pitch;
 
@@ -83,6 +180,56 @@ void rotate(CameraState& cam, double dYaw, double dPitch) noexcept {
   cam.eyeWorld = cam.pivotWorld + offset;
   cam.pitch = newPitch;
   cam.yaw = wrapAngle(cam.yaw + dYaw);
+}
+
+void rotateWorldZ(CameraState& cam, double dYaw) noexcept {
+  if (!std::isfinite(dYaw) || std::fabs(dYaw) <= 1e-15) return;
+  Vec3d offset = cam.eyeWorld - cam.pivotWorld;
+  offset = rotateAroundAxis(offset, Vec3d{0.0, 0.0, 1.0}, dYaw);
+  cam.eyeWorld = cam.pivotWorld + offset;
+  if (cam.freeOrientation) {
+    const Quatd qz = quatFromAxisAngle(Vec3d{0.0, 0.0, 1.0}, dYaw);
+    cam.orientation = quatNormalize(quatMul(qz, cam.orientation));
+    updateEulerFromForward(cam);
+  } else {
+    cam.yaw = wrapAngle(cam.yaw + dYaw);
+  }
+}
+
+void rotateTrackball(CameraState& cam, const Viewport& viewport,
+                     double prevX, double prevY, double currX, double currY,
+                     double sensitivity) noexcept {
+  if (!viewport.valid() || !std::isfinite(sensitivity) || sensitivity <= 0.0) return;
+  if (!cam.freeOrientation) {
+    const Vec3d r = right(cam);
+    const Vec3d u = up(cam);
+    const Vec3d f = forward(cam);
+    cam.orientation = quatFromBasis(r, u, Vec3d{-f.x, -f.y, -f.z});
+    cam.freeOrientation = true;
+  }
+  const Vec3d v1 = projectToTrackball(prevX, prevY, viewport);
+  const Vec3d v2 = projectToTrackball(currX, currY, viewport);
+  const Vec3d axisCam = cross(v2, v1);  // inverse of scene rotation v1 -> v2
+  const double sinAngle = length(axisCam);
+  if (sinAngle <= 1e-12) return;
+  const double cosAngle = std::clamp(dot(v1, v2), -1.0, 1.0);
+  const double angle = std::atan2(sinAngle, cosAngle) * sensitivity;
+  if (std::fabs(angle) <= 1e-15) return;
+
+  const Vec3d axisWorld = quatRotate(cam.orientation, axisCam / sinAngle);
+  const Quatd qDeltaWorld = quatFromAxisAngle(axisWorld, angle);
+  cam.orientation = quatNormalize(quatMul(qDeltaWorld, cam.orientation));
+  const Vec3d offset = cam.eyeWorld - cam.pivotWorld;
+  cam.eyeWorld = cam.pivotWorld + quatRotate(qDeltaWorld, offset);
+  updateEulerFromForward(cam);
+}
+
+void syncToTurntable(CameraState& cam) noexcept {
+  if (!cam.freeOrientation) return;
+  updateEulerFromForward(cam);
+  cam.pitch = std::clamp(cam.pitch, -kMaxPitch, kMaxPitch);
+  cam.freeOrientation = false;
+  cam.orientation = Quatd{};
 }
 
 void pan(CameraState& cam, const Viewport& viewport, double dxPx, double dyPx,
@@ -162,6 +309,8 @@ void resetOrientation(CameraState& cam, std::optional<double> principalYaw,
     const Vec3d size = robustBounds.size();
     axis = size.x >= size.y ? 0.0 : kPi * 0.5;
   }
+  cam.freeOrientation = false;
+  cam.orientation = Quatd{};
   cam.yaw = yawForHorizontalAxis(axis);
   cam.pitch = kDefaultPitch;
 }

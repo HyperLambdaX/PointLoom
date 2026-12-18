@@ -358,7 +358,7 @@ void Engine::Impl::advanceAnimations(double t) {
     const double dt = std::clamp(t - hold_->lastAdvanceAt, 0.0, kMaxAnimationStepSeconds);
     hold_->lastAdvanceAt = t;
     const double direction = hold_->key == Key::Right ? -1.0 : 1.0;  // like dragging right / left
-    if (dt > 0.0) applyRotation(direction * kHoldRotationRadiansPerSecond * dt, 0.0);
+    if (dt > 0.0) applyWorldZRotation(direction * kHoldRotationRadiansPerSecond * dt);
   }
 }
 

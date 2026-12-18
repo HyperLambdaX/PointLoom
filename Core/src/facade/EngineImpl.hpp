@@ -313,7 +313,12 @@ struct Engine::Impl final : BackendEventSink {
   struct DeferredMotion {
     double yaw = 0.0;
     double pitch = 0.0;
+    double worldZYaw = 0.0;
     double zoom = 1.0;
+    struct TrackballStep {
+      double prevX = 0.0, prevY = 0.0, currX = 0.0, currY = 0.0;
+    };
+    std::vector<TrackballStep> trackballSteps;
   };
   /// A mouse button that is down: a click until it moves more than 3 px.
   struct Press {
@@ -322,6 +327,10 @@ struct Engine::Impl final : BackendEventSink {
     DragMode mode = DragMode::None;
     double pendingDx = 0.0;  // movement before the drag threshold
     double pendingDy = 0.0;
+    double startX = 0.0;
+    double startY = 0.0;
+    double lastX = 0.0;
+    double lastY = 0.0;
     bool dragging = false;
     int32_t clickCount = 1;
   };
@@ -527,9 +536,11 @@ struct Engine::Impl final : BackendEventSink {
   /// A rotation or zoom gesture begins: auto-pick first when the pivot is off screen.
   void beginRotateOrZoom();
   void applyRotation(double dYaw, double dPitch);
+  void applyWorldZRotation(double dYaw);
+  void applyTrackballRotation(double prevX, double prevY, double currX, double currY);
   void applyZoom(double scale);
   void applyPan(double dxPx, double dyPx);
-  void applyDrag(double dxPx, double dyPx);
+  void applyDrag(double prevX, double prevY, double currX, double currY, double dxPx, double dyPx);
 
   // Picking (EnginePicking.cpp)
   void requestPick(PickPurpose purpose, int32_t xPx, int32_t yPx, bool center);
@@ -641,6 +652,8 @@ struct Engine::Impl final : BackendEventSink {
   double arrowStepRadians_ = degToRad(5.0);  // SPEC 8.5: a press turns 5 degrees (Settings)
   bool pivotMarkerAlways_ = false;
   bool autoPickOffscreen_ = true;
+  RotationMode rotationMode_ = RotationMode::Trackball;
+  double rotationSensitivity_ = 1.0;
   uint64_t physicalMemoryBytes_ = 0;
 
   // Picking

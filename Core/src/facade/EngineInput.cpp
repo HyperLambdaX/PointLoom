@@ -54,7 +54,7 @@ bool Engine::Impl::handleArrowKey(const KeyEvent& event, Focus focus) {
   hold_ = ArrowHold{event.key, false, 0.0};
   timers_.schedule(TimerKind::RotateHold, now() + kArrowHoldSeconds);
   const double direction = event.key == Key::Right ? -1.0 : 1.0;  // like dragging right / left
-  applyRotation(direction * arrowStepRadians_, 0.0);
+  applyWorldZRotation(direction * arrowStepRadians_);
   return true;
 }
 
@@ -75,6 +75,10 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
       press_.left = true;
       press_.mode = hasModifier(e.modifiers, Modifier::Shift) ? DragMode::Pan : DragMode::Rotate;
       press_.clickCount = e.clickCount;
+      press_.startX = e.x;
+      press_.startY = e.y;
+      press_.lastX = e.x;
+      press_.lastY = e.y;
       if (press_.mode == DragMode::Rotate) beginRotateOrZoom();  // "按下鼠标" starts a rotation
       break;
     case PointerKind::RightDown:
@@ -92,9 +96,17 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
         press_.pendingDy += e.dy;
         if (std::hypot(press_.pendingDx, press_.pendingDy) <= kDragThresholdPx) break;  // still a click
         press_.dragging = true;
-        applyDrag(press_.pendingDx, press_.pendingDy);
+        const double currX = (e.x != 0.0 || e.y != 0.0) ? e.x : (press_.startX + press_.pendingDx);
+        const double currY = (e.x != 0.0 || e.y != 0.0) ? e.y : (press_.startY + press_.pendingDy);
+        applyDrag(press_.startX, press_.startY, currX, currY, press_.pendingDx, press_.pendingDy);
+        press_.lastX = currX;
+        press_.lastY = currY;
       } else {
-        applyDrag(e.dx, e.dy);
+        const double currX = (e.x != 0.0 || e.y != 0.0) ? e.x : (press_.lastX + e.dx);
+        const double currY = (e.x != 0.0 || e.y != 0.0) ? e.y : (press_.lastY + e.dy);
+        applyDrag(press_.lastX, press_.lastY, currX, currY, e.dx, e.dy);
+        press_.lastX = currX;
+        press_.lastY = currY;
       }
       break;
     case PointerKind::LeftUp: {
@@ -126,9 +138,15 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
       }
       if (newGesture) beginRotateOrZoom();
       if (e.precise) {
-        // Trackpad: a two-finger slide rotates.
-        const double radiansPerPx = kRotateRadiansPerPoint / viewport_.backingScale;
-        applyRotation(-e.dx * radiansPerPx, -e.dy * radiansPerPx);
+        // Trackpad: a two-finger slide rotates in the active Rotation Mode.
+        if (rotationMode_ == RotationMode::Trackball && viewport_.valid()) {
+          const double cx = (e.x != 0.0 || e.y != 0.0) ? e.x : viewport_.widthPx * 0.5;
+          const double cy = (e.x != 0.0 || e.y != 0.0) ? e.y : viewport_.heightPx * 0.5;
+          applyTrackballRotation(cx - e.dx, cy - e.dy, cx, cy);
+        } else {
+          const double radiansPerPx = (kRotateRadiansPerPoint * rotationSensitivity_) / viewport_.backingScale;
+          applyRotation(-e.dx * radiansPerPx, -e.dy * radiansPerPx);
+        }
       } else {
         applyZoom(std::exp(-static_cast<double>(e.dy) * kWheelZoomPerLine));
       }
@@ -188,6 +206,24 @@ void Engine::Impl::applyRotation(double dYaw, double dPitch) {
   noteInteraction();
 }
 
+void Engine::Impl::applyWorldZRotation(double dYaw) {
+  if (deferred_) {
+    deferred_->worldZYaw += dYaw;
+    return;
+  }
+  camera::rotateWorldZ(camera_, dYaw);
+  noteInteraction();
+}
+
+void Engine::Impl::applyTrackballRotation(double prevX, double prevY, double currX, double currY) {
+  if (deferred_) {
+    deferred_->trackballSteps.push_back(DeferredMotion::TrackballStep{prevX, prevY, currX, currY});
+    return;
+  }
+  camera::rotateTrackball(camera_, viewport_, prevX, prevY, currX, currY, rotationSensitivity_);
+  noteInteraction();
+}
+
 void Engine::Impl::applyZoom(double scale) {
   if (!std::isfinite(scale) || scale <= 0.0) return;
   if (deferred_) {
@@ -205,10 +241,14 @@ void Engine::Impl::applyPan(double dxPx, double dyPx) {
   noteInteraction();
 }
 
-void Engine::Impl::applyDrag(double dxPx, double dyPx) {
+void Engine::Impl::applyDrag(double prevX, double prevY, double currX, double currY, double dxPx, double dyPx) {
   if (press_.mode == DragMode::Rotate) {
-    const double radiansPerPx = kRotateRadiansPerPoint / viewport_.backingScale;
-    applyRotation(-dxPx * radiansPerPx, -dyPx * radiansPerPx);
+    if (rotationMode_ == RotationMode::Trackball && viewport_.valid()) {
+      applyTrackballRotation(prevX, prevY, currX, currY);
+    } else {
+      const double radiansPerPx = (kRotateRadiansPerPoint * rotationSensitivity_) / viewport_.backingScale;
+      applyRotation(-dxPx * radiansPerPx, -dyPx * radiansPerPx);
+    }
   } else if (press_.mode == DragMode::Pan) {
     applyPan(dxPx, dyPx);
   }

@@ -1152,3 +1152,4 @@ ASCII 格式的 PCD 不要求达到这些目标，但必须显示进度，并且
 | 2026-12-17 | M7 第 3 阶段：9.2 App 图标（`scripts/make_app_icon.swift` 生成 `AppIcon.appiconset`，`project.yml` 设 `ASSETCATALOG_COMPILER_APPICON_NAME`）；9.2 辅助功能：视口作为一个命名的 VoiceOver 元素，HUD、色标、Inspector 行合成元素，toast 播报，按键提示、侧边栏状态图标和面板开关有标签 | SPEC 第 11 节 M7；维护者 2026-12-17 确认的计划 | 9.2、第 11 节；M7 | App 测试全部通过（新增视口元素和色标标签的测试）；VoiceOver 走查列入手动清单 | 否 |
 | 2026-12-17 | M7 第 4 阶段：第 13 节 LICENSE 用 MIT；构建时把 `LICENSE.txt` 和 `ThirdPartyNotices.txt` 放进 App 的 Resources，Help 菜单打开；`scripts/package_release.sh` 打包 Release zip；README 改写（功能、下载和首次打开、快捷键、构建、打包、许可证）；偏好只在和默认值不同时写入 | SPEC 第 11、13 节 M7；维护者 2026-12-17 选定 MIT | 第 11、13 节；M7 | App 测试全部通过；打包脚本实际跑通，zip 解压后能启动；干净克隆按 README 构建和测试通过 | 否 |
 | 2026-12-17 | LICENSE 的版权人写 "HyperLambdaX"；0.1.0 暂不发布；PR #6–#10 合进 `main`，已合并的分支全部删除 | 维护者决定 | 第 13 节；M7 | 只改文字 | 否 |
+| 2026-12-18 | 新增 `RotationMode`（默认 `Trackball`，可选 `Turntable`）与 `Rotation Sensitivity` 设置（ADR-024）；`←` / `→` 始终绕世界 Z 轴旋转 |
