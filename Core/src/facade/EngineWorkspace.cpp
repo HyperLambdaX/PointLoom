@@ -475,8 +475,14 @@ void Engine::Impl::invalidateFile(FileId id) {
 
 void Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision revision) {
   if (!entry.updateRevision(revision)) {
-    if (entry.id == selected_ && cancelledStatus_ && !readyOnScreen(entry.id) && requested_ == 0) {
-      navigate(entry.id, SwitchCamera::Policy, /*debounce=*/false);
+    if (entry.id == selected_ && cancelledStatus_ && requested_ == 0) {
+      // The listing may already describe the replacement while the last
+      // displayed revision still predates the cancelled reload.
+      if (displayed_ && displayed_->file == entry.id) {
+        reloadChangedFiles({});
+      } else {
+        navigate(entry.id, SwitchCamera::Policy, /*debounce=*/false);
+      }
     }
     return;
   }

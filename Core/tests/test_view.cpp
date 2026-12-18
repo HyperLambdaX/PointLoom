@@ -739,6 +739,28 @@ TEST_CASE("a pending viewport folder drop respects a later switch to Single", "[
   CHECK(f.frame().clouds.size() == 1);
 }
 
+TEST_CASE("Reload retries a cancelled single-file replacement", "[workspace][interaction-review]") {
+  ViewFixture f;
+  const auto path = f.file("only.pcd");
+  writeTestCloud(path, gridCloud(kHere, 3, 3, 1.0));
+  REQUIRE(f.engine->openFile(path.string().c_str()) == OpenResult::Opened);
+  f.pump();
+  const auto active = f.snap().hud.selected;
+  const auto before = f.cam();
+  writeTestCloud(path, gridCloud(kHere, 5, 5, 1.0));
+  f.engine->perform(Action::ReloadFolder);
+  REQUIRE(f.io.runNext());
+  f.engine->processPendingEvents();
+  REQUIRE(f.snap().hud.requested == active);
+  f.engine->perform(Action::CancelLoad);
+  f.pump();
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.snap().hud.displayed == active);
+  CHECK(f.snap().hud.sourcePointCount == 25);
+  requireSameView(f.cam(), before);
+}
+
 TEST_CASE("Reload checks individually opened files without scanning their siblings", "[workspace][interaction-review]") {
   ViewFixture f;
   TempDir results;
