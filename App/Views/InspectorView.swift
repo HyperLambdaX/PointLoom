@@ -297,7 +297,7 @@ struct InspectorView: View {
                 let p = s.pickedPoint
                 let coord = p.sourceLoaded ? p.sourceWorld : p.displayWorld
                 let isDegrees = p.horizontalUnit.kind == .Degree
-                let isAngular = isDegrees || p.horizontalUnit.kind == .Grad
+                let isAngular = isDegrees || p.geographic
                 let digits = isAngular ? 7 : Formatting.coordinateDigits(sourceQuantizationMetres: p.sourceQuantization)
                 let fmt = "%.\(digits)f"
                 let xs = String(format: fmt, Formatting.unsignedZero(coord.x, digits: digits))
