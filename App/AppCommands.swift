@@ -69,11 +69,13 @@ struct AppCommands: Commands {
             Button("Reset View") { model.perform(.ResetView) }
                 .disabled(!s.hasData)
             Divider()
-            // P / ⇧P go through the KeyboardRouter, so no shortcuts here (ADR-017).
+            // P / ⇧P / ⌥P go through the KeyboardRouter, so no shortcuts here (ADR-017).
             Button(s.pickingPivot ? "Stop Picking Pivot" : "Pick Pivot") { model.perform(.PickPivot) }
                 .disabled(!s.hasData)
             Button("Pivot at Screen Center") { model.perform(.PivotAtScreenCenter) }
                 .disabled(!s.hasData)
+            Button("Reset Pivot") { model.perform(.ResetPivot) }
+                .disabled(!s.canResetPivot)
             Picker("Camera on Switch", selection: switchPolicy) {
                 Text("Smart").tag(pointloom.SwitchPolicy.Smart.rawValue)
                 Text("Always Frame").tag(pointloom.SwitchPolicy.AlwaysFrame.rawValue)

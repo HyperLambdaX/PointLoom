@@ -178,6 +178,7 @@ private struct Canvas: View, Animatable {
     let interfaceScheme: ColorScheme
     let canvasScheme: ColorScheme
     @State private var dragStart: CGFloat?
+    @State private var sidebarDropTargeted = false
     var sidebarProgress: CGFloat
     var inspectorProgress: CGFloat
 
@@ -228,12 +229,18 @@ private struct Canvas: View, Animatable {
             }
             .overlay(alignment: .leading) {
                 if sidebarVisible {
-                    SidebarView(model: model, reselect: reselect, searchFocus: searchFocus, onDropUrls: { urls in
-                        guard urls.contains(where: { opener.canOpen($0) }) else { return false }
-                        return opener.handleDrop(urls, zone: .sidebar)
-                    })
+                    SidebarView(model: model, reselect: reselect, searchFocus: searchFocus)
                         .listStyle(.sidebar)
                         .scrollContentBackground(.hidden)
+                        .overlay {
+                            if sidebarDropTargeted {
+                                DropHighlight(title: state.hasWorkspace ? "Add to Workspace" : "Open")
+                            }
+                        }
+                        .dropDestination(for: URL.self) { urls, _ in
+                            guard urls.contains(where: { opener.canOpen($0) }) else { return false }
+                            return opener.handleDrop(urls, zone: .sidebar)
+                        } isTargeted: { sidebarDropTargeted = $0 }
                         .floatingPanel(width: sidebarWidth, top: titleHeight - Panel.margin, scheme: interfaceScheme)
                         .overlay(alignment: .trailing) { resizeHandle }
                         .padding([.vertical, .leading], Panel.margin)
@@ -273,11 +280,8 @@ private struct Canvas: View, Animatable {
                 LoadProgressOverlay(model: model)
             }
             HudView(model: model, sidebarVisible: sidebarVisible)
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.accentColor, lineWidth: 3)
-                    .padding(6)
-                    .allowsHitTesting(false)
+            if dropTargeted && !sidebarDropTargeted {
+                DropHighlight(title: state.hasWorkspace ? "Add & Overlay" : "Open")
             }
         }
         // Let the canvas shrink independently of the legend and key hints.
@@ -293,6 +297,24 @@ private struct Canvas: View, Animatable {
             .allowsHitTesting(false)
         }
         .environment(\.colorScheme, canvasScheme)
+    }
+}
+
+private struct DropHighlight: View {
+    let title: String
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Color.accentColor, lineWidth: 2)
+            .padding(5)
+            .overlay {
+                Text(title)
+                    .font(.headline)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .allowsHitTesting(false)
     }
 }
 

@@ -209,6 +209,7 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
   const bool canReadSource = hasSourceIdx && entry != nullptr && entry->header && !entry->header->compressed();
   const uint64_t inspectId = nextPickInspectId_++;
   activePickInspectId_ = inspectId;
+  pivotInspectId_ = inspectId;
 
   if (!canReadSource) {
     info.sourceUnavailable = true;
@@ -290,7 +291,7 @@ void Engine::Impl::handleEvent(PointRecordReadEvent& e) {
   }
   // Refine the active picked pivot to full source precision so the HUD and
   // Point Inspector show the exact same coordinates.
-  if (camera_.pivotSource == PivotSource::Picked || camera_.pivotSource == PivotSource::ScreenCenter) {
+  if (e.inspectId == pivotInspectId_) {
     camera_.pivotWorld = rec.position;
   }
   markUiChanged();

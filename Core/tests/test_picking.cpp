@@ -292,6 +292,67 @@ TEST_CASE("picking at 1e7 restores the point's coordinates in double", "[pick][e
   requireNear(f.cam().pivotWorld, target, 1e-5);  // origin (double) + local (float, |local| < 11 m)
 }
 
+TEST_CASE("Reset Pivot freezes the drawn frame and only cancels camera work", "[pick][engine][reset]") {
+  PickFixture f;
+  const Vec3d center = f.cam().pivotWorld;
+  const Vec3d target = f.point(15, 7);
+  const ScreenPoint screen = f.project(target);
+  REQUIRE(f.key(Key::P));
+
+  SECTION("a submitted click cannot replace the reset pivot") {
+    f.click(screen.x, screen.y);
+    const auto sent = f.frame(false);
+    REQUIRE(sent.picks.size() == 1);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    CHECK_FALSE(f.snap().pickingPivot);
+    deliverPickReadback(*f.engine, renderPickWindow(sent, sent.picks.front(), [&](AllocationId id) {
+                          return static_cast<const PackedPosition*>(f.heap.data(id));
+                        }));
+    f.pump();
+    CHECK_FALSE(f.snap().pickedPoint.valid);
+  }
+  SECTION("an accepted point still gets its exact record") {
+    f.click(screen.x, screen.y);
+    f.frame();
+    REQUIRE(f.snap().pickedPoint.sourceLoading);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    f.pump();
+    CHECK_FALSE(f.snap().pickedPoint.sourceLoading);
+    REQUIRE(f.snap().pickedPoint.sourceLoaded);
+    requireNear(f.snap().pickedPoint.sourceWorld, target, 1e-6);
+  }
+  SECTION("a delayed record cannot move a newer automatic pivot after reset") {
+    f.click(screen.x, screen.y);
+    f.frame();
+    REQUIRE(f.snap().pickedPoint.sourceLoading);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    auto& cam = f.impl().mutableCamera();
+    cam.pivotWorld = cam.eyeWorld - camera::forward(cam);
+    f.scroll(1.0f);
+    REQUIRE(f.impl().awaitingAutoPick());
+    f.frame();
+    REQUIRE(f.cam().pivotSource == PivotSource::ScreenCenter);
+    f.pump();
+    CHECK(f.snap().pickedPoint.sourceLoaded);
+    requireNear(f.cam().pivotWorld, center, 1e-6);
+    return;
+  }
+  SECTION("reset between animation frames leaves the last drawn pose intact") {
+    f.click(screen.x, screen.y, kAlt);
+    f.frame();
+    f.clock.advance(0.080);
+    const auto drawn = f.frame();
+    REQUIRE(std::abs(f.project(target).x - screen.x) > 1.0);
+    f.clock.advance(0.016);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    requireSameView(drawn, f.frame());
+    f.clock.advance(0.3);
+    requireSameView(drawn, f.frame());
+  }
+  CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+  requireNear(f.cam().pivotWorld, center, 1e-9);
+}
+
 // ---- Automatic pick when the pivot is off screen -------------------------------------------
 
 TEST_CASE("a rotation that starts with the pivot off screen picks the screen centre first", "[pick][engine][auto]") {
@@ -302,6 +363,16 @@ TEST_CASE("a rotation that starts with the pivot off screen picks the screen cen
   cam.pivotWorld = cam.eyeWorld - camera::forward(cam) * 30.0;
   const CameraState before = f.cam();
 
+  SECTION("reset drops deferred motion without replay on timeout") {
+    f.scroll(1.0f);
+    REQUIRE(f.impl().awaitingAutoPick());
+    const auto drawn = f.frame(false);
+    REQUIRE(f.key(Key::P, true, kAlt));
+    CHECK_FALSE(f.impl().awaitingAutoPick());
+    f.settleTimers();
+    requireSameView(drawn, f.frame());
+    CHECK(f.cam().pivotSource == PivotSource::ActiveCenter);
+  }
   SECTION("mouse drag: the motion waits for the pick, then turns around the new pivot") {
     f.pointer(PointerKind::LeftDown, 800, 500);
     CHECK(f.impl().awaitingAutoPick());

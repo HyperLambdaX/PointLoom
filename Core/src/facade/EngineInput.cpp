@@ -87,6 +87,10 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
       press_.active = true;
       press_.left = false;
       press_.mode = DragMode::Pan;
+      press_.startX = e.x;
+      press_.startY = e.y;
+      press_.lastX = e.x;
+      press_.lastY = e.y;
       break;
     case PointerKind::LeftDrag:
     case PointerKind::RightDrag:

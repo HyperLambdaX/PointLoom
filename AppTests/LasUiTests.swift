@@ -11,6 +11,25 @@ import XCTest
 final class LasUiTests: XCTestCase {
     private var folders: [URL] = []
 
+    func testCopyXYZWaitsForTheSourceAndLabelsFallbackPrecision() throws {
+        var snapshot = pointloom.UiSnapshot()
+        snapshot.pickedPoint.valid = true
+        snapshot.pickedPoint.sourceLoading = true
+        snapshot.pickedPoint.displayWorld.x = 10
+        snapshot.pickedPoint.sourceWorld.x = 20
+        let reading = try XCTUnwrap(InspectorView.Info(snapshot).pickedPoint)
+        XCTAssertNil(reading.copyText)
+        snapshot.pickedPoint.sourceLoading = false
+        snapshot.pickedPoint.sourceUnavailable = true
+        let fallback = try XCTUnwrap(InspectorView.Info(snapshot).pickedPoint)
+        XCTAssertEqual(fallback.precisionNote, "Display precision only (float32)")
+        XCTAssertTrue(try XCTUnwrap(fallback.copyText).hasPrefix("10."))
+        snapshot.pickedPoint.sourceUnavailable = false
+        snapshot.pickedPoint.sourceLoaded = true
+        let exact = try XCTUnwrap(InspectorView.Info(snapshot).pickedPoint)
+        XCTAssertTrue(try XCTUnwrap(exact.copyText).hasPrefix("20."))
+    }
+
     override func tearDown() {
         folders.forEach { try? FileManager.default.removeItem(at: $0) }
         folders.removeAll()

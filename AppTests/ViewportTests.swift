@@ -278,4 +278,41 @@ final class ViewportTests: XCTestCase {
         }
         return data
     }
+
+    /// rightMouseDragged uses consecutive canvas pixel positions so pan
+    /// follows the cursor even when NSEvent.deltaX / deltaY disagree or are zero.
+    func testRightMouseDragPansFromCanvasPositionDelta() throws {
+        let model = EngineModel(physicalMemory: 16 << 30)
+        defer { model.shutdown() }
+        guard model.hasMetal else { throw XCTSkip("no Metal device") }
+        let window = show(ViewportView(model: model))
+        let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
+        model.loadSyntheticCloud(points: 2_000)
+        XCTAssertTrue(spin { model.snapshot.hasData && model.snapshot.hud.status == .Idle })
+        let beforePivot = model.snapshot.hud.pivotWorld
+
+        let p0 = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let p1 = view.convert(NSPoint(x: view.bounds.midX + 40, y: view.bounds.midY + 20), to: nil)
+        let down = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: p0, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let drag = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDragged, location: p1, modifierFlags: [], timestamp: 0.02,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        let up = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseUp, location: p1, modifierFlags: [], timestamp: 0.04,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 3, clickCount: 1, pressure: 0))
+
+        let framesBefore = view.framesDrawn
+        let beforeCamera = model.cameraDigest()
+        view.rightMouseDown(with: down)
+        view.rightMouseDragged(with: drag)
+        view.rightMouseUp(with: up)
+        XCTAssertNotEqual(model.cameraDigest(), beforeCamera)
+        XCTAssertTrue(spin { view.framesDrawn > framesBefore }, "position-delta right drag triggers a pan redraw even with zero NSEvent.deltaX/deltaY")
+        let afterPivot = model.snapshot.hud.pivotWorld
+        XCTAssertEqual(afterPivot.x, beforePivot.x, accuracy: 1e-9, "pan must keep pivot world coordinates fixed")
+        XCTAssertEqual(afterPivot.y, beforePivot.y, accuracy: 1e-9)
+        XCTAssertEqual(afterPivot.z, beforePivot.z, accuracy: 1e-9)
+    }
 }

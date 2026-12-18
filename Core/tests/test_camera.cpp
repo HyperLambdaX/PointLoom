@@ -338,3 +338,40 @@ TEST_CASE("Trackball rotation keeps pivot screen-fixed and drags upper-half top-
   CHECK(cam.pivotWorld.y == Approx(pivotBeforeSync.y));
   CHECK(cam.pivotWorld.z == Approx(pivotBeforeSync.z));
 }
+
+TEST_CASE("pan follows cursor (+40, -20) px in Turntable and rolled Trackball at 1x and 2x",
+          "[camera][pan]") {
+  for (double scale : {1.0, 2.0}) {
+    const Viewport vp{1200.0 * scale, 800.0 * scale, scale};
+    for (bool rolledTrackball : {false, true}) {
+      CameraState cam;
+      cam.pivotWorld = Vec3d{100.0, 200.0, 50.0};
+      cam.eyeWorld = cam.pivotWorld + Vec3d{0.0, -30.0, 12.0};
+      cam.yaw = degToRad(90.0);
+      cam.pitch = degToRad(-20.0);
+      if (rolledTrackball) {
+        // Rotate into a rolled Trackball orientation.
+        camera::rotateTrackball(cam, vp, vp.widthPx * 0.25, vp.heightPx * 0.2,
+                                vp.widthPx * 0.75, vp.heightPx * 0.35);
+        camera::rotateTrackball(cam, vp, vp.widthPx * 0.6, vp.heightPx * 0.75,
+                                vp.widthPx * 0.3, vp.heightPx * 0.25);
+        REQUIRE(cam.freeOrientation);
+      }
+      // Pick a reference point at the exact depth of the pivot.
+      const Vec3d refWorld = cam.pivotWorld + camera::right(cam) * 3.0 + camera::up(cam) * 2.0;
+      const Vec3d pivotBefore = cam.pivotWorld;
+      const ScreenPoint before = camera::project(cam, vp, refWorld);
+      REQUIRE(before.inFront);
+
+      camera::pan(cam, vp, 40.0, -20.0, 30.0);
+
+      const ScreenPoint after = camera::project(cam, vp, refWorld);
+      REQUIRE(after.inFront);
+      CHECK(after.x - before.x == Approx(40.0).margin(0.05));
+      CHECK(after.y - before.y == Approx(-20.0).margin(0.05));
+      CHECK(cam.pivotWorld.x == pivotBefore.x);
+      CHECK(cam.pivotWorld.y == pivotBefore.y);
+      CHECK(cam.pivotWorld.z == pivotBefore.z);
+    }
+  }
+}

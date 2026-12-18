@@ -23,6 +23,7 @@ struct FileItem: Identifiable, Equatable {
     let id: UInt64
     var groupId: UInt32 = 1
     var groupName: String = ""
+    var fullPath = ""
     let name: String
     let subfolder: String
     let pointCount: UInt64
@@ -67,13 +68,14 @@ struct MenuState: Equatable {
     var hasWorkspace = false
     var canBrowseEnclosingFolder = false
     var pickingPivot = false
+    var canResetPivot = false
     var loading = false
     var colorMode: UInt8 = 0    // pointloom.ColorMode raw value
     var hasIntensity = false
     var hasColors = false
     var hasLabels = false
     var labelPalette: UInt8 = pointloom.LabelPalette.Automatic.rawValue
-    var switchPolicy: UInt8 = 0
+    var switchPolicy: UInt8 = pointloom.SwitchPolicy.AlwaysFrame.rawValue
     var eyeDomeLighting = false
     var hudVisible = true
     var inspectorVisible = false
@@ -85,7 +87,7 @@ struct MenuState: Equatable {
 struct ToolbarState: Equatable {
     var colorMode = ColorModeControl.State()
     var pointSize = 2
-    var switchPolicy: UInt8 = 0
+    var switchPolicy: UInt8 = pointloom.SwitchPolicy.AlwaysFrame.rawValue
     var eyeDomeLighting = false
     var overlay = false
 }
@@ -371,7 +373,7 @@ final class EngineModel {
     func restoreDefaultSettings() {
         applySettings(defaultSettings)
         for key in PreferenceKey.settings { preferences?.removeObject(forKey: key) }
-        setSwitchPolicy(.Smart)
+        setSwitchPolicy(.AlwaysFrame)
         folderWatching = true
     }
 
@@ -473,7 +475,7 @@ final class EngineModel {
         }
         store(toolbar.pointSize, PreferenceKey.pointSize, default: 2)
         store(toolbar.eyeDomeLighting ? 1 : 0, PreferenceKey.eyeDomeLighting, default: 0)
-        store(Int(toolbar.switchPolicy), PreferenceKey.switchPolicy, default: Int(pointloom.SwitchPolicy.Smart.rawValue))
+        store(Int(toolbar.switchPolicy), PreferenceKey.switchPolicy, default: Int(pointloom.SwitchPolicy.AlwaysFrame.rawValue))
     }
 
     func setLabelPalette(_ palette: pointloom.LabelPalette) {
@@ -650,6 +652,7 @@ final class EngineModel {
                     id: row.id,
                     groupId: row.groupId,
                     groupName: String(row.groupName),
+                    fullPath: String(row.fullPath),
                     name: String(row.name),
                     subfolder: String(row.subfolder),
                     pointCount: row.pointCount,
@@ -693,6 +696,7 @@ final class EngineModel {
         menu.hasWorkspace = s.workspaceKind != .None
         menu.canBrowseEnclosingFolder = s.canBrowseEnclosingFolder
         menu.pickingPivot = s.pickingPivot
+        menu.canResetPivot = s.canResetPivot
         menu.loading = s.hud.status == .Loading
         menu.colorMode = s.colorMode.rawValue
         menu.hasIntensity = s.hasIntensity

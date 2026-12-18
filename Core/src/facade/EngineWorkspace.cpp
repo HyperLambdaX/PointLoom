@@ -212,6 +212,7 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   pickingPivot_ = false;
   pickedPoint_ = {};
   activePickInspectId_ = 0;
+  pivotInspectId_ = 0;
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   scanCancel_.reset();
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
@@ -742,6 +743,7 @@ std::vector<FileRow> Engine::Impl::fileRows() const {
     row.groupId = e->groupId;
     row.groupName = e->groupName;
     row.name = e->name;
+    row.fullPath = workspace_.absolutePath(*e).string();
     row.subfolder = e->subfolder;
     row.pointCount = e->header ? e->header->pointCount() : 0;
     row.fileBytes = e->fileBytes;

@@ -47,14 +47,8 @@ struct HudView: View {
                         Spacer(minLength: 0)
                         if hintsVisible && snapshot.workspaceKind != .None {
                             ViewThatFits(in: .horizontal) {
-                                Text("↑↓ Switch · ←→ Rotate · F Fit · R Reset · P Pivot · 1–5 Color · O Overlay · H Hide HUD")
-                                    .accessibilityLabel(Formatting.keyHintsAccessibilityLabel)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .floatingGlass()
-                                    .padding(.leading, 8)
+                                hints("↑↓ Switch · ←→ Rotate · F Fit Active · R Reset View · P Pick Pivot · ⌥P Reset Pivot · 1–5 Color · O Overlay · H Hide HUD")
+                                hints("F Fit Active · P Pick Pivot · ⌥P Reset Pivot")
                                 Color.clear.frame(width: 0, height: 0)
                             }
                             .transition(.opacity)
@@ -70,6 +64,17 @@ struct HudView: View {
         .onAppear { showHints() }
     }
 
+    private func hints(_ text: String) -> some View {
+        Text(text)
+            .accessibilityLabel(Formatting.keyHintsAccessibilityLabel)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .floatingGlass()
+            .padding(.leading, 8)
+    }
+
     /// Key hints fade out after 3 seconds without switching files.
     private func showHints() {
         hintGeneration += 1
@@ -82,7 +87,7 @@ struct HudView: View {
     }
 }
 
-/// Avoid repeating the file identity while it is visible in the sidebar.
+/// Overlay keeps the active name visible alongside the number of checked clouds.
 struct HudInfoPanel: View {
     let model: EngineModel
     var sidebarVisible = false
@@ -97,7 +102,17 @@ struct HudInfoPanel: View {
         let lines = Formatting.hudLines(snapshot, compact: compact)
         if snapshot.hudVisible && (!name.isEmpty || !lines.isEmpty || hud.alignmentNotVerified) {
             VStack(alignment: .leading, spacing: 2) {
-                if !compact && !name.isEmpty {
+                if snapshot.mode == .Overlay && hud.visibleCount > 0 {
+                    HStack {
+                        if !name.isEmpty {
+                            Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
+                        }
+                        Text("\(hud.visibleCount) visible")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                } else if !compact && !name.isEmpty {
                     Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
@@ -247,7 +262,8 @@ struct HudTopRow: Layout {
 enum Formatting {
     /// The key hints, spelled out for VoiceOver.
     static let keyHintsAccessibilityLabel = "Keys: up and down arrows switch files, left and right arrows rotate, "
-        + "F fits the view, R resets it, P picks a pivot, 1 to 5 choose the color, O toggles overlay, H hides the HUD"
+        + "F fits the active cloud, R resets the view, P picks a pivot, Option P resets the pivot, "
+        + "1 to 5 choose the color, O toggles overlay, H hides the HUD"
 
     /// The colour bar for VoiceOver: "Height legend, 0.0 m to 18.3 m".
     static func legendAccessibilityLabel(_ legend: LegendView.Data) -> String {
@@ -344,6 +360,7 @@ enum Formatting {
         case .FramedDifferentArea: return "Framed · different area"
         case .FramedOutOfView: return "Framed · out of view"
         case .NoPointHere: return "No point here"
+        case .PivotReset: return "Pivot reset to active cloud center"
         case .PivotSet:
             let digits = coordinateDigits(sourceQuantizationMetres: Double(hud.sourceQuantization))
             return "Pivot · \(coordinates(hud.pivotWorld, horizontal: hud.horizontalUnit, vertical: hud.verticalUnit, fractionDigits: digits))"

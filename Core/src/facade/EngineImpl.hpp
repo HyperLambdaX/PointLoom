@@ -525,6 +525,8 @@ struct Engine::Impl final : BackendEventSink {
   LabelPalette labelPaletteFor(const DisplayCloud& cloud) const noexcept;
   bool frameBounds(const Bounds3d& bounds, PivotSource source);
   void resetView();
+  bool canResetPivot() const noexcept;
+  void resetPivot();
   double activeRadius() const noexcept;
   double panFallbackDepth() const noexcept;
   /// The clouds the next frame draws (single mode: the one on screen).
@@ -679,7 +681,7 @@ struct Engine::Impl final : BackendEventSink {
   std::optional<CenterAnimation> centering_;
   double markerHoldUntil_ = -1.0e9;  // the pivot marker is fully visible until then
   bool markerFading_ = false;
-  SwitchPolicy switchPolicy_ = SwitchPolicy::Smart;
+  SwitchPolicy switchPolicy_ = SwitchPolicy::AlwaysFrame;
   double smartThreshold_ = camera::kDefaultSmartThreshold;
   double arrowStepRadians_ = degToRad(5.0);  // SPEC 8.5: a press turns 5 degrees (Settings)
   bool pivotMarkerAlways_ = false;
@@ -697,6 +699,7 @@ struct Engine::Impl final : BackendEventSink {
   PickedPointInfo pickedPoint_;
   uint64_t nextPickInspectId_ = 1;
   uint64_t activePickInspectId_ = 0;
+  uint64_t pivotInspectId_ = 0;  // only this record may refine the current pivot
 
   // Presentation state
   /// The mode the user chose; each cloud falls back when it lacks the

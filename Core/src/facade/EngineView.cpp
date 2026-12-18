@@ -228,6 +228,7 @@ bool Engine::Impl::frameBounds(const Bounds3d& bounds, PivotSource source) {
     return false;
   }
   fittedBounds_ = bounds;
+  pivotInspectId_ = 0;
   showPivotMarker();
   markUiChanged();
   requestRedraw();
@@ -241,7 +242,26 @@ void Engine::Impl::resetView() {
   fitActive(false);
 }
 
+bool Engine::Impl::canResetPivot() const noexcept {
+  return displayed_.has_value() && displayed_->file == selected_ && !displayed_->stats.robustBounds.empty();
+}
+
+void Engine::Impl::resetPivot() {
+  if (!canResetPivot()) return;
+  // Freeze the last drawn pose. Advancing to the event time would move it another frame.
+  centering_.reset();
+  // Drop camera work without replaying deferred motion. An accepted point's
+  // source record belongs to the Inspector and can finish independently.
+  pickingPivot_ = false;
+  pick_.reset();
+  timers_.cancel(TimerKind::PickTimeout);
+  deferred_.reset();
+  setPivot(displayed_->stats.robustBounds.center(), PivotSource::ActiveCenter);
+  raiseToast(ToastKind::PivotReset);
+}
+
 void Engine::Impl::setPivot(Vec3d pivot, PivotSource source) {
+  pivotInspectId_ = 0;
   // Changing the active file only moves the pivot. Keep any automatic
   // framing of the scene until the user chooses a pivot or moves the camera.
   if (source != PivotSource::ActiveCenter) fittedBounds_ = {};
@@ -412,6 +432,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   s.labelPalette = labelPalette_;
   s.eyeDomeLighting = eyeDomeLighting_;
   s.pickingPivot = pickingPivot_;
+  s.canResetPivot = canResetPivot();
 
   HudInfo& hud = s.hud;
   hud.selected = selected_;
@@ -425,6 +446,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   hud.displayedRemoved = hud.displayed != 0 && workspace_.find(hud.displayed) == nullptr;
   hud.index = workspace_.navigationIndex(selected_) + 1;
   hud.total = static_cast<int32_t>(workspace_.navigation().size());
+  hud.visibleCount = static_cast<uint32_t>(visible_.size());
   hud.alignmentNotVerified = overlay() && visible_.size() >= 2;
   if (overlay() && selected_ == 0 && visible_.empty() && workspace_.fileCount() > 0 && !syntheticLoading_ &&
       !displayed_) {
