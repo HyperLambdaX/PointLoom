@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "data/CloudStats.hpp"
+#include "data/Dataset.hpp"
 #include "data/IndexMap.hpp"
 #include "data/SyntheticCloud.hpp"
 #include "io/CloudDecoder.hpp"
@@ -183,6 +184,14 @@ struct PickReadbackEvent {
   PickReadback readback;
 };
 
+/// Single source record read back for the Point Inspector.
+struct PointRecordReadEvent {
+  uint64_t epoch = 0;
+  uint64_t inspectId = 0;
+  SourcePointRecord record;
+  io::ReadError error;
+};
+
 /// A frame reached the screen (time read from the engine's clock when the
 /// backend reported it).
 struct FramePresentedEvent {
@@ -193,7 +202,7 @@ struct FramePresentedEvent {
 
 using CoreEvent = std::variant<GenerationFinished, AllocationPublishedEvent, AllocationReleasedEvent, ScanListed,
                                HeadersRead, LoadHeaderRead, LoadFinished, ShrinkFinished, StatChecked,
-                               PickReadbackEvent, FramePresentedEvent>;
+                               PickReadbackEvent, PointRecordReadEvent, FramePresentedEvent>;
 
 // ---- Engine implementation --------------------------------------------------
 
@@ -294,6 +303,8 @@ struct Engine::Impl final : BackendEventSink {
     AllocationId positions = 0;
     Vec3d origin;
     const PackedPosition* data = nullptr;
+    FileId file = 0;
+    std::string sourceName;
   };
   struct PendingPick {
     uint64_t id = 0;
@@ -536,9 +547,11 @@ struct Engine::Impl final : BackendEventSink {
   /// Puts the pending pick into the frame being built.
   void submitPick(RenderSceneSnapshot& snap);
   void handleEvent(PickReadbackEvent& event);
+  void handleEvent(PointRecordReadEvent& event);
   /// Drops the pending pick; an auto-pick falls back to a point on the view line.
   void abandonPick() noexcept;
-  void finishPick(const PendingPick& pick, const Vec3d* point);
+  void finishPick(const PendingPick& pick, const Vec3d* point, const DisplayCloud* hitCloud, uint64_t displayIndex);
+  void startPointRecordRead(const DisplayCloud& cloud, uint64_t displayIndex, const Vec3d& displayWorld);
   void resolveAutoPick(const Vec3d* point);
   /// SPEC 8.7 levels 3-4: a point on the view line at the distance of the
   /// visible cloud's robust centre (when it is in view), else of the old pivot.
@@ -649,6 +662,9 @@ struct Engine::Impl final : BackendEventSink {
   std::optional<PendingPick> pick_;
   uint64_t nextPickId_ = 1;
   std::optional<DeferredMotion> deferred_;
+  PickedPointInfo pickedPoint_;
+  uint64_t nextPickInspectId_ = 1;
+  uint64_t activePickInspectId_ = 0;
 
   // Presentation state
   /// The mode the user chose; each cloud falls back when it lacks the

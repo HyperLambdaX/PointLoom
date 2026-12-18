@@ -405,3 +405,26 @@ TEST_CASE("with automatic picking off, a rotation turns around the off-screen pi
   requireNear(f.cam().pivotWorld, pivot, 1e-9);
   f.pointer(PointerKind::LeftUp, 840, 500);
 }
+
+TEST_CASE("picking a point reads back its source record for the Point Inspector", "[pick][engine][dataset]") {
+  PickFixture f;
+  REQUIRE_FALSE(f.snap().pickedPoint.valid);
+  CHECK(f.key(Key::P));
+  const Vec3d target = f.point(10, 5);
+  const ScreenPoint s = f.project(target);
+  f.click(s.x, s.y);
+  f.frame();
+  // Immediately available at display precision while the single-record IO job runs.
+  REQUIRE(f.snap().pickedPoint.valid);
+  CHECK(f.snap().pickedPoint.fileName == "a.pcd");
+  CHECK(f.snap().pickedPoint.hasSourceIndex);
+  CHECK(f.snap().pickedPoint.sourceLoading);
+  // Pump the background single-record readback.
+  f.pump();
+  const PickedPointInfo& pp = f.snap().pickedPoint;
+  CHECK(pp.sourceLoaded);
+  CHECK_FALSE(pp.sourceLoading);
+  CHECK_FALSE(pp.sourceUnavailable);
+  requireNear(pp.sourceWorld, target, 1e-6);
+  requireNear(pp.sourceWorld, f.cam().pivotWorld, 1e-9);
+}

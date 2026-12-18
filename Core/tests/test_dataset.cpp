@@ -135,5 +135,42 @@ TEST_CASE("Dataset re-reads any field at full precision", "[dataset]") {
     CHECK(dataset.readFieldAsDouble(6, 0, values.data()).code == ReadErrorCode::Stale);
     std::vector<Vec3d> positions;
     CHECK(dataset.readPositions({1, 2}, positions).code == ReadErrorCode::Stale);
+    SourcePointRecord staleRec;
+    CHECK(dataset.readPointRecord(4, staleRec).code == ReadErrorCode::Stale);
+  }
+}
+
+TEST_CASE("Dataset::readPointRecord returns full-precision XYZ and custom fields across formats",
+          "[dataset][pick]") {
+  TempDir dir;
+  ReferenceCloud ref;
+  for (PcdDataFormat format : {PcdDataFormat::Binary, PcdDataFormat::Ascii, PcdDataFormat::BinaryCompressed}) {
+    PcdSpec spec;
+    spec.format = format;
+    spec.width = 64;
+    spec.fields = {{"x", 'F', 4, 1},      {"y", 'F', 4, 1},      {"z", 'F', 4, 1},
+                   {"_", 'U', 1, 4},      {"normal", 'F', 4, 3}, {"timestamp", 'F', 8, 1},
+                   {"intensity", 'U', 2, 1}};
+    const auto path = dir.file("point_record.pcd");
+    writePcd(path, spec, ref.valueFn(spec));
+    PcdHeader header;
+    REQUIRE(readPcdHeader(path, header).ok());
+    const Dataset dataset(path, io::CloudHeader::fromPcd(header), 0.0);
+
+    SourcePointRecord rec;
+    REQUIRE(dataset.readPointRecord(17, rec).ok());
+    CHECK(rec.recordIndex == 17);
+    CHECK(rec.position.x == Catch::Approx(refX(17)));
+    CHECK(rec.position.y == Catch::Approx(refY(17)));
+    CHECK(rec.position.z == Catch::Approx(refZ(17)));
+    REQUIRE(rec.hasIntensity);
+    CHECK(rec.intensity == Catch::Approx(refIntensity(17)));
+    REQUIRE(rec.fields.size() == 2);
+    CHECK(rec.fields[0].name == "normal");
+    REQUIRE(rec.fields[0].floats.size() == 3);
+    CHECK(rec.fields[0].floats[2] == Catch::Approx(0.125 * static_cast<double>(17 % 8)));
+    CHECK(rec.fields[1].name == "timestamp");
+    REQUIRE(rec.fields[1].floats.size() == 1);
+    CHECK(rec.fields[1].floats[0] == Catch::Approx(1700000000.0 + 0.5 * 17.0));
   }
 }

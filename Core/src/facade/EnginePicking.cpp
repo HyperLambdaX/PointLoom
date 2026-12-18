@@ -70,7 +70,7 @@ void Engine::Impl::submitPick(RenderSceneSnapshot& snap) {
     const DrawCloud& c = snap.clouds[i];
     if (c.pickPointCount == 0) continue;
     p.ranges.push_back(PickRange{c.pickIdBase, c.pickPointCount, c.positions, drawn[i]->stats.origin,
-                                 drawn[i]->positionData});
+                                 drawn[i]->positionData, drawn[i]->file, drawn[i]->sourceName});
   }
   if (p.ranges.empty()) return;
   PickRequest r;
@@ -103,22 +103,30 @@ void Engine::Impl::handleEvent(PickReadbackEvent& e) {
   // Global pick id -> display-reconstructed coordinates (origin + local, double).
   // A cloud replaced since the frame cannot be resolved.
   const std::vector<const DisplayCloud*> drawn = drawnClouds();
-  auto pointOf = [&](uint32_t id, Vec3d* out) {
+  auto resolveId = [&](uint32_t id, Vec3d* out, const DisplayCloud** outCloud, uint64_t* outDisplayIndex) {
     for (const PickRange& r : p.ranges) {
       if (id < r.first || id - r.first >= r.count) continue;
-      bool stillDrawn = false;
-      for (const DisplayCloud* c : drawn) stillDrawn = stillDrawn || c->positions == r.positions;
-      if (!stillDrawn || r.data == nullptr) return false;
-      const PackedPosition& local = r.data[id - r.first];
+      const DisplayCloud* matched = nullptr;
+      for (const DisplayCloud* c : drawn) {
+        if (c->positions == r.positions) {
+          matched = c;
+          break;
+        }
+      }
+      if (matched == nullptr || r.data == nullptr) return false;
+      const uint64_t localIndex = id - r.first;
+      const PackedPosition& local = r.data[localIndex];
       *out = Vec3d{r.origin.x + static_cast<double>(local.x), r.origin.y + static_cast<double>(local.y),
                    r.origin.z + static_cast<double>(local.z)};
+      if (outCloud) *outCloud = matched;
+      if (outDisplayIndex) *outDisplayIndex = localIndex;
       return true;
     }
     return false;
   };
   auto depthOf = [&](uint32_t id) {
     Vec3d w;
-    return pointOf(id, &w) ? dot(w - p.eye, p.forward) : std::numeric_limits<double>::infinity();
+    return resolveId(id, &w, nullptr, nullptr) ? dot(w - p.eye, p.forward) : std::numeric_limits<double>::infinity();
   };
   const auto ox = static_cast<int32_t>(rb.originXPx);
   const auto oy = static_cast<int32_t>(rb.originYPx);
@@ -127,8 +135,10 @@ void Engine::Impl::handleEvent(PickReadbackEvent& e) {
           ? render::selectPickHitInnerFirst(rb.ids, ox, oy, rb.width, rb.height, p.xPx, p.yPx, kPickWindowPx, depthOf)
           : render::selectPickHit(rb.ids, ox, oy, rb.width, rb.height, p.xPx, p.yPx, depthOf);
   Vec3d point;
-  const bool found = hit && pointOf(hit->id, &point);
-  finishPick(p, found ? &point : nullptr);
+  const DisplayCloud* hitCloud = nullptr;
+  uint64_t hitDisplayIndex = 0;
+  const bool found = hit && resolveId(hit->id, &point, &hitCloud, &hitDisplayIndex);
+  finishPick(p, found ? &point : nullptr, found ? hitCloud : nullptr, hitDisplayIndex);
 }
 
 void Engine::Impl::abandonPick() noexcept {
@@ -144,7 +154,8 @@ void Engine::Impl::abandonPick() noexcept {
   }
 }
 
-void Engine::Impl::finishPick(const PendingPick& p, const Vec3d* point) {
+void Engine::Impl::finishPick(const PendingPick& p, const Vec3d* point, const DisplayCloud* hitCloud,
+                              uint64_t displayIndex) {
   lastPickMs_ = (now() - pickRequestedAt_) * 1000.0;
   markUiChanged();
   if (p.purpose == PickPurpose::Auto) {
@@ -157,9 +168,116 @@ void Engine::Impl::finishPick(const PendingPick& p, const Vec3d* point) {
   }
   // The image does not move; with ⌥ the point then glides to the screen centre.
   setPivot(*point, p.purpose == PickPurpose::ScreenCenter ? PivotSource::ScreenCenter : PivotSource::Picked);
+  if (hitCloud != nullptr) startPointRecordRead(*hitCloud, displayIndex, *point);
   if (p.center) startCenterAnimation();
   if (p.purpose == PickPurpose::Click) pickingPivot_ = false;
   raiseToast(ToastKind::PivotSet);
+  markUiChanged();
+}
+
+namespace {
+
+ScalarKind toPickedScalarKind(char typeChar) noexcept {
+  if (typeChar == 'I') return ScalarKind::Signed;
+  if (typeChar == 'U') return ScalarKind::Unsigned;
+  return ScalarKind::Float;
+}
+
+}  // namespace
+
+void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t displayIndex, const Vec3d& displayWorld) {
+  PickedPointInfo info;
+  info.valid = true;
+  info.file = cloud.file;
+  info.fileName = cloud.sourceName;
+  info.isLas = cloud.format == io::CloudFormat::Las;
+  info.displayIndex = displayIndex;
+  info.displayWorld = displayWorld;
+  info.sourceWorld = displayWorld;
+  info.sourceQuantization = cloud.stats.sourceQuantization;
+  info.horizontalUnit = toAxisUnitInfo(cloud.horizontalUnit);
+  info.verticalUnit = toAxisUnitInfo(cloud.verticalUnit);
+  info.geographic = cloud.geographic;
+
+  const bool hasSourceIdx = displayIndex < cloud.indexMap.displayCount();
+  if (hasSourceIdx) {
+    info.hasSourceIndex = true;
+    info.sourceIndex = cloud.indexMap.sourceRecord(displayIndex);
+  }
+
+  const workspace::FileEntry* entry = cloud.file != 0 ? workspace_.find(cloud.file) : nullptr;
+  const bool canReadSource = hasSourceIdx && entry != nullptr && entry->header && !entry->header->compressed();
+  const uint64_t inspectId = nextPickInspectId_++;
+  activePickInspectId_ = inspectId;
+
+  if (!canReadSource) {
+    info.sourceUnavailable = true;
+    pickedPoint_ = std::move(info);
+    return;
+  }
+
+  info.sourceLoading = true;
+  pickedPoint_ = std::move(info);
+
+  const uint64_t epoch = workspaceEpoch_;
+  const std::filesystem::path path = workspace_.absolutePath(*entry);
+  io::CloudHeader header = *entry->header;
+  header.layout.revision = cloud.revision;
+  const double quantization = cloud.stats.sourceQuantization;
+  const uint64_t sourceIndex = pickedPoint_.sourceIndex;
+  const bool submitted = io_->submit([this, epoch, inspectId, path, header = std::move(header), quantization,
+                                      sourceIndex]() mutable {
+    Dataset ds(std::move(path), std::move(header), quantization);
+    PointRecordReadEvent ev;
+    ev.epoch = epoch;
+    ev.inspectId = inspectId;
+    ev.error = ds.readPointRecord(sourceIndex, ev.record);
+    events_.push(std::move(ev));
+    notifier_.signalPendingWork();
+  });
+  if (!submitted) {
+    pickedPoint_.sourceLoading = false;
+    pickedPoint_.sourceUnavailable = true;
+  }
+}
+
+void Engine::Impl::handleEvent(PointRecordReadEvent& e) {
+  if (e.epoch != workspaceEpoch_ || e.inspectId != activePickInspectId_ || !pickedPoint_.valid) return;
+  pickedPoint_.sourceLoading = false;
+  if (!e.error.ok()) {
+    pickedPoint_.sourceUnavailable = true;
+    markUiChanged();
+    return;
+  }
+  const SourcePointRecord& rec = e.record;
+  pickedPoint_.sourceLoaded = true;
+  pickedPoint_.sourceUnavailable = false;
+  pickedPoint_.sourceWorld = rec.position;
+  pickedPoint_.hasIntensity = rec.hasIntensity;
+  pickedPoint_.intensity = rec.intensity;
+  pickedPoint_.hasColor = rec.hasColor;
+  pickedPoint_.r = rec.r;
+  pickedPoint_.g = rec.g;
+  pickedPoint_.b = rec.b;
+  pickedPoint_.hasLabel = rec.hasLabel;
+  pickedPoint_.label = rec.label;
+  pickedPoint_.fields.clear();
+  pickedPoint_.fields.reserve(rec.fields.size());
+  for (const SourcePointField& sf : rec.fields) {
+    PickedPointField f;
+    f.name = sf.name;
+    f.kind = toPickedScalarKind(sf.typeChar);
+    f.count = sf.count;
+    f.floats = sf.floats;
+    f.signedInts = sf.signedInts;
+    f.unsignedInts = sf.unsignedInts;
+    pickedPoint_.fields.push_back(std::move(f));
+  }
+  // Refine the active picked pivot to full source precision so the HUD and
+  // Point Inspector show the exact same coordinates.
+  if (camera_.pivotSource == PivotSource::Picked || camera_.pivotSource == PivotSource::ScreenCenter) {
+    camera_.pivotWorld = rec.position;
+  }
   markUiChanged();
 }
 

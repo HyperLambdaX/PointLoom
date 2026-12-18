@@ -88,6 +88,8 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   ++viewRequestId_;
   abandonPick();
   pickingPivot_ = false;
+  pickedPoint_ = {};
+  activePickInspectId_ = 0;
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   scanCancel_.reset();
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);

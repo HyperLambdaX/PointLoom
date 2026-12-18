@@ -1,3 +1,4 @@
+import AppKit
 import PointLoomBridge
 import SwiftUI
 
@@ -87,6 +88,56 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 16) {
                 DisplaySettings(model: model)
                     .frame(minHeight: 28)
+                if let picked = info.pickedPoint {
+                    group("Picked Point") {
+                        row("File", picked.fileName.isEmpty ? "—" : picked.fileName)
+                        row(picked.indexLabel, picked.indexValue)
+                        row("X", picked.x)
+                        row("Y", picked.y)
+                        row("Z", picked.z)
+                        HStack {
+                            if let note = picked.precisionNote {
+                                Text(note)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(picked.copyText, forType: .string)
+                            } label: {
+                                Label("Copy XYZ", systemImage: "doc.on.doc")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        .padding(.vertical, 4)
+                        if let intensity = picked.intensity { row("Intensity", intensity) }
+                        if let rgb = picked.rgb {
+                            HStack(alignment: .center, spacing: 6) {
+                                Text("RGB")
+                                Spacer(minLength: 0)
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color(red: Double(rgb.r) / 255.0,
+                                                green: Double(rgb.g) / 255.0,
+                                                blue: Double(rgb.b) / 255.0))
+                                    .frame(width: 12, height: 12)
+                                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(.primary.opacity(0.25), lineWidth: 0.5))
+                                Text("\(rgb.r), \(rgb.g), \(rgb.b)")
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(minHeight: 28)
+                            .overlay(alignment: .bottom) { Divider().opacity(0.55) }
+                            .accessibilityElement(children: .combine)
+                        }
+                        if let label = picked.label { row("Label", label) }
+                        ForEach(picked.extraFields, id: \.self) { field in
+                            row(field.name, field.detail)
+                        }
+                    }
+                }
                 group("File") {
                     row("Name", info.name.isEmpty ? "—" : info.name)
                     row("Format", info.format)
@@ -197,6 +248,28 @@ struct InspectorView: View {
             let detail: String
         }
 
+        struct PickedRgb: Equatable {
+            let r: UInt8
+            let g: UInt8
+            let b: UInt8
+        }
+
+        struct PickedPoint {
+            let fileName: String
+            let indexLabel: String
+            let indexValue: String
+            let x: String
+            let y: String
+            let z: String
+            let copyText: String
+            let precisionNote: String?
+            let intensity: String?
+            let rgb: PickedRgb?
+            let label: String?
+            let extraFields: [Field]
+        }
+
+        var pickedPoint: PickedPoint?
         var name = ""
         var format = "—"
         var headerWarnings: [String] = []
@@ -220,6 +293,57 @@ struct InspectorView: View {
         var timings: [(String, String)] = []
 
         init(_ s: pointloom.UiSnapshot) {
+            if s.pickedPoint.valid {
+                let p = s.pickedPoint
+                let coord = p.sourceLoaded ? p.sourceWorld : p.displayWorld
+                let digits = p.geographic ? 7 : Formatting.coordinateDigits(sourceQuantizationMetres: p.sourceQuantization)
+                let fmt = "%.\(digits)f"
+                let xs = String(format: fmt, Formatting.unsignedZero(coord.x, digits: digits))
+                let ys = String(format: fmt, Formatting.unsignedZero(coord.y, digits: digits))
+                let zDigits = p.geographic ? 4 : digits
+                let zs = String(format: "%.\(zDigits)f", Formatting.unsignedZero(coord.z, digits: zDigits))
+                let hUnit = Formatting.unitSymbol(p.horizontalUnit)
+                let vUnit = Formatting.unitSymbol(p.verticalUnit)
+                let xDisp = p.geographic ? "\(xs)°" : (hUnit == "m" ? xs : "\(xs) \(hUnit)")
+                let yDisp = p.geographic ? "\(ys)°" : (hUnit == "m" ? ys : "\(ys) \(hUnit)")
+                let zDisp = vUnit == "m" ? zs : "\(zs) \(vUnit)"
+                let note: String? = p.sourceLoading
+                    ? "Reading source record…"
+                    : (p.sourceLoaded ? "Source precision" : "Display precision (float32)")
+                let idxLabel = p.hasSourceIndex ? "Source Index" : "Display Index"
+                let idxVal = "#\((p.hasSourceIndex ? p.sourceIndex : p.displayIndex).formatted(.number))"
+                let intensityStr: String? = p.hasIntensity
+                    ? p.intensity.formatted(.number.precision(.fractionLength(0...4)))
+                    : nil
+                let rgbVal: PickedRgb? = p.hasColor ? PickedRgb(r: p.r, g: p.g, b: p.b) : nil
+                let labelStr: String? = p.hasLabel ? Info.formatPickedLabel(p.label, isLas: p.isLas) : nil
+                let extras: [Field] = p.fields.map { f in
+                    let val: String
+                    switch f.kind {
+                    case .Float:
+                        val = f.floats.map { $0.formatted(.number.precision(.fractionLength(0...6))) }.joined(separator: ", ")
+                    case .Signed:
+                        val = f.signedInts.map { String($0) }.joined(separator: ", ")
+                    case .Unsigned:
+                        val = f.unsignedInts.map { String($0) }.joined(separator: ", ")
+                    @unknown default:
+                        val = "—"
+                    }
+                    return Field(name: String(f.name), detail: val.isEmpty ? "—" : val)
+                }
+                pickedPoint = PickedPoint(
+                    fileName: String(p.fileName),
+                    indexLabel: idxLabel,
+                    indexValue: idxVal,
+                    x: xDisp, y: yDisp, z: zDisp,
+                    copyText: "\(xs), \(ys), \(zs)",
+                    precisionNote: note,
+                    intensity: intensityStr,
+                    rgb: rgbVal,
+                    label: labelStr,
+                    extraFields: extras
+                )
+            }
             let i = s.inspector
             let h = i.horizontalUnit, v = i.verticalUnit
             name = String(i.name)
@@ -332,6 +456,11 @@ struct InspectorView: View {
         /// "LAS 1.4 · Point Format 7", "LAZ 1.4 · Point Format 6".
         static func lasFormat(_ l: pointloom.LasHeaderInfo) -> String {
             "\(l.compressed ? "LAZ" : "LAS") \(l.versionMajor).\(l.versionMinor) · Point Format \(l.pointFormat)"
+        }
+
+        private static func formatPickedLabel(_ value: UInt32, isLas: Bool) -> String {
+            guard isLas, let name = Formatting.asprsClassName(value) else { return "\(value)" }
+            return "\(value) (\(name))"
         }
 
         static func triple(_ v: pointloom.Vec3d) -> String {
