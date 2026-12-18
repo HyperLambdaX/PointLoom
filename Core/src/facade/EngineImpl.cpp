@@ -425,7 +425,15 @@ void Engine::Impl::setSettings(const ViewerSettings& in) {
 
 void Engine::Impl::notifyFolderChanged() {
   if (workspace_.kind() == WorkspaceKind::None) return;
-  timers_.schedule(TimerKind::FolderRefresh, now() + kFolderRefreshSettleSeconds);
+  if (walking_) {
+    folderDirtyDuringWalk_ = true;
+    return;
+  }
+  const double t = now();
+  if (!folderDirtySince_) folderDirtySince_ = t;
+  const double deadline = std::min(t + kFolderRefreshSettleSeconds,
+                                   *folderDirtySince_ + kFolderRefreshMaxWaitSeconds);
+  timers_.schedule(TimerKind::FolderRefresh, deadline);
 }
 
 void Engine::Impl::handleEvent(GenerationFinished& event) {
