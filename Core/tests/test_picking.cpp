@@ -567,10 +567,11 @@ TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the 
   spec.format = io::PcdDataFormat::BinaryCompressed;
   spec.width = points.size();
   spec.fields = {{"x", 'F', 8}, {"y", 'F', 8}, {"z", 'F', 8}, {"intensity", 'F', 4}};
-  writePcd(f.file("a.pcd"), spec, [&](uint64_t i, size_t field, uint32_t) {
+  auto fieldValue = [&](uint64_t i, size_t field, uint32_t) {
     const auto& p = points[i].xyz;
     return field == 0 ? p.x : field == 1 ? p.y : field == 2 ? p.z : static_cast<double>(i);
-  });
+  };
+  writePcd(f.file("a.pcd"), spec, fieldValue);
   f.openFolder();
   const auto& header = *f.impl().workspace().find(f.idOf("a.pcd"))->header;
   const uint64_t need = uint64_t{header.layout.compressedBytes} + header.layout.uncompressedBytes;
@@ -681,6 +682,48 @@ TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the 
       CHECK_FALSE(f.impl().loadInFlight());
       CHECK(f.snap().hud.failure == FileError::ExceedsMemoryBudget);
     }
+  }
+  SECTION("an overlay load waiting for a pick cannot get stuck behind a smaller cloud") {
+    const bool requestLarge = GENERATE(false, true);
+    CAPTURE(requestLarge);
+    f.engine->debugSetCacheEnabled(false);
+    std::filesystem::copy_file(f.file("a.pcd"), f.file("b.pcd"));
+    spec.width = 130;
+    writePcd(f.file("c.pcd"), spec, fieldValue);
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    REQUIRE(f.key(Key::O));
+    f.pump();
+    const auto large = f.idOf("b.pcd");
+    const auto small = f.idOf("c.pcd");
+    // B fits exactly after A's read finishes. C can start earlier, but its
+    // resident buffers would then leave B too little room to ever start.
+    const auto peak = io::estimateDecodePeakBytes(header, io::planDecode(header));
+    f.impl().setMemoryBudget(ledger.usedBytes() + peak);
+    pick(110);
+    f.clock.advance(1.0);
+    if (requestLarge) f.engine->selectFile(large, false);
+    else f.engine->setVisible(large, true);
+    REQUIRE(f.impl().loadInFlight());
+    REQUIRE(f.decode.pending() == 0);
+    REQUIRE(ledger.reservedBytes() == need);
+    if (requestLarge) f.engine->setVisible(small, true);
+    else f.engine->selectFile(small, false);
+    CHECK(ledger.committedBytes() <= ledger.budget());
+    f.pump();
+    const auto hud = f.snap().hud;
+    const auto& visible = f.impl().visibleFiles();
+    CHECK_FALSE(f.impl().loadInFlight());
+    CHECK(hud.requested == 0);
+    CHECK(hud.status == LoadStatus::Idle);
+    CHECK(hud.selected == (requestLarge ? large : small));
+    CHECK(hud.displayed == hud.selected);
+    CHECK(visible.contains(f.idOf("a.pcd")));
+    CHECK(visible.contains(small));
+    CHECK(visible.contains(large) == requestLarge);
+    CHECK(f.frame().clouds.size() == visible.size());
+    if (!requestLarge) CHECK(hud.toast.kind == ToastKind::NotEnoughMemory);
+    CHECK(ledger.committedBytes() <= ledger.budget());
   }
   SECTION("a reselected file changing on disk invalidates pending point reads") {
     pick(110);

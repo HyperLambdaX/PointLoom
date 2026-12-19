@@ -211,7 +211,7 @@ LoadJob* Engine::Impl::startJob(FileId file, LoadJob::Role role, int rank, Switc
   // prefetch only uses scanned headers.
   if (!reload && !entry->loadFailed && entry->meta == workspace::MetaState::Ready && entry->header) {
     job.header = entry->header;
-    admit(job);
+    if (admit(job)) tryStartWaiting();
   } else if (role == LoadJob::Role::Prefetch) {
     retireJob(id);
   } else {
@@ -311,8 +311,7 @@ bool Engine::Impl::admit(LoadJob& job) {
     }
   }
   job.phase = LoadJob::Phase::WaitingForMemory;
-  tryStartWaiting();
-  return findJob(id) != nullptr;
+  return true;
 }
 
 void Engine::Impl::setMemoryBudget(uint64_t bytes) {
@@ -326,19 +325,31 @@ void Engine::Impl::setMemoryBudget(uint64_t bytes) {
   reconsider(requestJob());
   reconsider(visibleJob());
   reconsider(prefetchJob());
+  tryStartWaiting();
 }
 
 void Engine::Impl::tryStartWaiting() {
   for (const LoadJob::Role role : {LoadJob::Role::Request, LoadJob::Role::Prefetch, LoadJob::Role::Visible}) {
-    std::vector<uint64_t> ready;
+    std::vector<uint64_t> waiting;
     for (const auto& job : jobs_) {
       if (job->cancelled || job->role != role || job->phase != LoadJob::Phase::WaitingForMemory) continue;
-      if (ledger_.committedBytes() + job->peakBytes > ledger_.budget()) continue;
-      ready.push_back(job->id);
+      waiting.push_back(job->id);
     }
-    for (uint64_t id : ready) {
+    for (uint64_t id : waiting) {
       LoadJob* job = findJob(id);
-      if (job != nullptr && ledger_.committedBytes() + job->peakBytes <= ledger_.budget()) startDecode(*job);
+      if (!job || job->cancelled || job->phase != LoadJob::Phase::WaitingForMemory) continue;
+      auto fits = [&] { return job->peakBytes <= saturatingSub(ledger_.budget(), ledger_.committedBytes()); };
+      if (!fits()) {
+        // A higher-priority request may have become resident while this job
+        // waited for a pick. Once no more memory is due back, its old plan
+        // can never start. Recompute it or report the refusal now.
+        if (transientBytes() || std::any_of(jobs_.begin(), jobs_.end(), [](const auto& other) {
+              return other->running() || other->phase == LoadJob::Phase::Publishing;
+            })) return;
+        if (!admit(*job)) continue;
+        if (!fits()) return;  // wait for the evicted buffers to be released
+      }
+      startDecode(*job);
     }
   }
 }
@@ -431,7 +442,7 @@ void Engine::Impl::handleEvent(LoadHeaderRead& e) {
     return;
   }
   job->header = std::move(r.header);
-  admit(*job);
+  if (admit(*job)) tryStartWaiting();
 }
 
 void Engine::Impl::handleEvent(LoadFinished& e) {
