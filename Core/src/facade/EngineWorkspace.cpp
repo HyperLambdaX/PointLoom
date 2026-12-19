@@ -297,16 +297,16 @@ void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan)
   const workspace::WorkspaceGroup* grp = workspace_.findGroup(groupId);
   const fs::path root = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
   walking_ = true;
+  refreshing_ = refresh;
   overlayOnScan_ = overlayOnScan;
   refreshListing_.clear();
-  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, cancel] {
+  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, cancel] {
     workspace::walkFolder(root, *cancel, kListingBatch,
                           [&](std::vector<workspace::ListedFile>&& batch, bool done, bool complete) {
                             ScanListed ev;
                             ev.epoch = epoch;
                             ev.scanId = scanId;
                             ev.groupId = groupId;
-                            ev.refresh = refresh;
                             ev.done = done;
                             ev.complete = complete;
                             ev.files = std::move(batch);
@@ -358,7 +358,7 @@ void Engine::Impl::scheduleHeaderReads(const std::vector<FileId>& ids) {
 
 void Engine::Impl::handleEvent(ScanListed& e) {
   if (e.epoch != workspaceEpoch_ || e.scanId != scanId_) return;
-  if (e.refresh) {
+  if (refreshing_) {
     refreshListing_.insert(refreshListing_.end(), std::make_move_iterator(e.files.begin()),
                            std::make_move_iterator(e.files.end()));
     if (!e.done) return;
@@ -456,10 +456,10 @@ void Engine::Impl::reloadFolder() {
       if (entry.groupId == 0) startStatCheck(entry.id, true);
     }
   }
-  // A refresh can replace earlier refreshes, but must not cancel or replay a
-  // viewport drop: only the drop's own batches should enable their layers.
+  // Keep drops in order without replaying them. A queued drop must not keep
+  // an obsolete refresh alive: restart that listing before processing the drop.
   std::erase_if(pendingWalkGroups_, [](const PendingWalk& walk) { return walk.refresh; });
-  const bool finishDropsFirst = walking_ && (overlayOnScan_ || !pendingWalkGroups_.empty());
+  const bool finishDropsFirst = walking_ && !refreshing_ && (overlayOnScan_ || !pendingWalkGroups_.empty());
   uint32_t firstGroup = 0;
   for (const auto& g : workspace_.groups()) {
     if (g.isAddedFiles || (g.id == 1 && !singleFileName_.empty())) continue;
