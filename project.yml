@@ -94,6 +94,7 @@ targets:
         CFBundleVersion: "1"
         CFBundleDevelopmentRegion: en
         LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: "Copyright © 2026 HyperLambdaX"
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSPrincipalClass: NSApplication
         NSHighResolutionCapable: true
