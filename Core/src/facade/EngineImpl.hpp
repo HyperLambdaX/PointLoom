@@ -418,10 +418,10 @@ struct Engine::Impl final : BackendEventSink {
   /// uses the scanned header and is admitted at once (or not at all).
   LoadJob* startJob(FileId file, LoadJob::Role role, int rank, SwitchCamera camera, bool reload);
   void startHeaderPhase(LoadJob& job);
-  /// SPEC 8.4: reserve the decode's peak, evicting cached clouds or loading a
-  /// subset as allowed. False if the job was dropped (prefetch that does not
-  /// fit, or a file over budget).
+  /// SPEC 8.4: plan a decode against resident memory, evicting cached clouds
+  /// or choosing a subset as allowed. False if the job was dropped.
   bool admit(LoadJob& job);
+  /// Reserve the planned peak and start decoding only when it actually fits.
   void tryStartWaiting();
   void startDecode(LoadJob& job);
   void beginPublish(LoadJob& job);
