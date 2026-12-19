@@ -28,6 +28,21 @@ xcodebuild test -project PointLoom.xcodeproj -scheme PointLoom -destination 'pla
 The app tests open windows and send events to them, so leave the Mac alone
 while they run.
 
+The core also builds and tests on its own, without Metal:
+`cmake -S Core -B build-core-only && cmake --build build-core-only -j &&
+ctest --test-dir build-core-only --output-on-failure`. Regenerating the test
+fixtures needs extra tools; see `Core/tests/fixtures/README.md`.
+
+## Packaging
+
+`scripts/package_dmg.sh` builds the Release app, signs it ad hoc and writes a
+disk image and its SHA-256 file to `dist/`. Images built this way end in
+`-adhoc.dmg`. Published images come from the release workflow
+(`.github/workflows/release.yml`), which runs on a version tag; pushing a
+`ci/release-*` branch builds a release candidate the same way.
+`scripts/package_dmg.sh --notarize` signs with a Developer ID and notarizes
+the image; releases do not use it yet.
+
 ## Ground rules
 
 - `PointLoomCore` is plain C++20 with no Apple SDK, no GPU API and no Swift.
