@@ -25,6 +25,42 @@ final class SidebarTests: XCTestCase {
         super.tearDown()
     }
 
+    func testCollapsingOneSourceKeepsOtherSourcesAndSelectionOnRefresh() throws {
+        let raw = try makeFolder(), results = try makeFolder()
+        let added = try makeFolder().appendingPathComponent("extra.pcd")
+        try binaryPCD(count: 3).write(to: raw.appendingPathComponent("scan.pcd"))
+        try binaryPCD(count: 5).write(to: results.appendingPathComponent("scan.pcd"))
+        try binaryPCD(count: 7).write(to: added)
+        let model = openFolder(raw)
+        defer { model.shutdown() }
+        let first = model.selectedFile
+        let sidebar = try showSidebar(model)
+        defer { sidebar.reselect.uninstall() }
+        XCTAssertEqual(model.addFolder(path: results.path, overlayInViewport: false), .Opened)
+        XCTAssertEqual(model.addFile(path: added.path, overlayInViewport: false), .Opened)
+        // Three expanded groups, one file each, including two with the same name.
+        guard spin(timeout: 5, until: { sidebar.reselect.table?.numberOfRows == 6 }) else {
+            return XCTFail("Expected three expanded groups, got \(sidebar.reselect.table?.numberOfRows ?? -1) rows")
+        }
+        let outline = try XCTUnwrap(sidebar.reselect.table as? NSOutlineView)
+        let group = try XCTUnwrap(outline.item(atRow: 2))
+        XCTAssertTrue(outline.isItemExpanded(group))
+        outline.collapseItem(group)
+        XCTAssertTrue(spin(timeout: 5) { outline.numberOfRows == 5 })
+        try binaryPCD(count: 4).write(to: raw.appendingPathComponent("second.pcd"))
+        model.perform(.ReloadFolder)
+        XCTAssertTrue(spin(timeout: 5) {
+            !model.snapshot.scanning && model.rows.count == 4 && outline.numberOfRows == 6
+        })
+        let moved = try XCTUnwrap(outline.item(atRow: 3))
+        XCTAssertFalse(outline.isItemExpanded(moved))
+        outline.expandItem(moved)
+        XCTAssertTrue(spin(timeout: 5) { outline.numberOfRows == 7 })
+        XCTAssertEqual(model.selectedFile, first)
+        XCTAssertEqual(model.snapshot.hud.displayed, first)
+        XCTAssertEqual(model.rows.filter { $0.groupName == "Added Files" }.map(\.fullPath), [added.path])
+    }
+
     func testClickOnTheSelectedRowReloadsAFileChangedOnDisk() throws {
         let folder = try makeFolder()
         try binaryPCD(count: 3).write(to: folder.appendingPathComponent("a.pcd"))

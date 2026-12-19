@@ -1,9 +1,9 @@
 import CoreServices
 import Foundation
 
-/// Watches the open workspace's folder with FSEvents (SPEC 8.3, M7) and tells
-/// the core, which waits for 0.3 s without another change and then refreshes
-/// by the ⌘R rules. Nothing here takes the focus or moves the camera. Events
+/// Watches the workspace's folders with FSEvents (SPEC 8.3, M7). The core
+/// schedules a refresh by the ⌘R rules after 0.3 s of quiet or 2 s of changes.
+/// Nothing here takes the focus or moves the camera. Events
 /// arrive on the main queue; only point clouds, folders and dropped-event
 /// notices count, so log files written next to the clouds do not refresh.
 @MainActor

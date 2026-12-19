@@ -144,7 +144,6 @@ struct ScanListed {
   uint64_t scanId = 0;
   uint32_t groupId = 1;
   bool refresh = false;
-  bool overlayOnScan = false;
   bool done = false;
   bool complete = true;
   std::vector<workspace::ListedFile> files;
@@ -615,6 +614,7 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t headerBatchId_ = 0;
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;
+  bool overlayOnScan_ = false;  // the current walk is a viewport drop
   struct PendingWalk {
     uint32_t groupId = 1;
     bool refresh = false;
