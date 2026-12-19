@@ -143,8 +143,6 @@ struct ScanListed {
   uint64_t epoch = 0;
   uint64_t scanId = 0;
   uint32_t groupId = 1;
-  bool refresh = false;
-  bool overlayOnScan = false;
   bool done = false;
   bool complete = true;
   std::vector<workspace::ListedFile> files;
@@ -290,7 +288,7 @@ struct Engine::Impl final : BackendEventSink {
   const loading::CloudCache& cache() const noexcept { return cache_; }
   const std::vector<std::unique_ptr<LoadJob>>& jobs() const noexcept { return jobs_; }
   LoadState loadStateOf(FileId file) const;
-  void setMemoryBudget(uint64_t bytes) noexcept { ledger_.setBudget(bytes); }
+  void setMemoryBudget(uint64_t bytes);
   void setPointBudget(uint64_t points) noexcept { pointBudget_ = points; }
   bool pickingPivot() const noexcept { return pickingPivot_; }
   bool pickPending() const noexcept { return pick_.has_value(); }
@@ -419,10 +417,10 @@ struct Engine::Impl final : BackendEventSink {
   /// uses the scanned header and is admitted at once (or not at all).
   LoadJob* startJob(FileId file, LoadJob::Role role, int rank, SwitchCamera camera, bool reload);
   void startHeaderPhase(LoadJob& job);
-  /// SPEC 8.4: reserve the decode's peak, evicting cached clouds or loading a
-  /// subset as allowed. False if the job was dropped (prefetch that does not
-  /// fit, or a file over budget).
+  /// SPEC 8.4: plan a decode against resident memory, evicting cached clouds
+  /// or choosing a subset as allowed. False if the job was dropped.
   bool admit(LoadJob& job);
+  /// Reserve the planned peak and start decoding only when it actually fits.
   void tryStartWaiting();
   void startDecode(LoadJob& job);
   void beginPublish(LoadJob& job);
@@ -438,7 +436,7 @@ struct Engine::Impl final : BackendEventSink {
   void retireJob(uint64_t id) noexcept;
   void jobEnded();
   uint64_t jobBytes(const LoadJob& job) const noexcept;
-  /// Memory that is on its way out: released allocations and cancelled jobs.
+  /// Released allocations, cancelled jobs and temporary point inspection buffers.
   uint64_t transientBytes() const noexcept;
   uint64_t cloudBytes(const DisplayCloud& cloud) const noexcept;
   /// The selection moved to `target`: requests for other files become
@@ -579,6 +577,9 @@ struct Engine::Impl final : BackendEventSink {
   void discardPendingPick() noexcept;
   void finishPick(const PendingPick& pick, const Vec3d* point, const DisplayCloud* hitCloud, uint64_t displayIndex);
   void startPointRecordRead(const DisplayCloud& cloud, uint64_t displayIndex, const Vec3d& displayWorld);
+  void submitPointRecordRead(Dataset dataset, int lasRgbShift);
+  void cancelCompressedRead() noexcept;
+  void invalidatePickedPoint(FileId file) noexcept;
   void resolveAutoPick(const Vec3d* point);
   /// SPEC 8.7 levels 3-4: a point on the view line at the distance of the
   /// visible cloud's robust centre (when it is in view), else of the old pivot.
@@ -612,6 +613,8 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t headerBatchId_ = 0;
   std::shared_ptr<std::atomic<bool>> scanCancel_;
   bool walking_ = false;
+  bool refreshing_ = false;  // the current walk can be superseded by a newer refresh
+  bool overlayOnScan_ = false;  // the current walk is a viewport drop
   struct PendingWalk {
     uint32_t groupId = 1;
     bool refresh = false;
@@ -702,9 +705,13 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t nextPickId_ = 1;
   std::optional<DeferredMotion> deferred_;
   PickedPointInfo pickedPoint_;
-  uint64_t nextPickInspectId_ = 1;
   uint64_t activePickInspectId_ = 0;
   uint64_t pivotInspectId_ = 0;  // only this record may refine the current pivot
+  // One LZF read can hold the entire compressed file and its decoded planes.
+  // Keep its reservation until completion and coalesce later picks to the newest.
+  uint64_t compressedReadId_ = 0;
+  std::shared_ptr<std::atomic<bool>> compressedReadCancel_;
+  std::optional<Dataset> queuedCompressedRead_;
 
   // Presentation state
   /// The mode the user chose; each cloud falls back when it lacks the

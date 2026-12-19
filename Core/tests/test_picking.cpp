@@ -558,3 +558,204 @@ TEST_CASE("picking a point reads back its source record for the Point Inspector"
   requireNear(pp.sourceWorld, target, 1e-6);
   requireNear(pp.sourceWorld, f.cam().pivotWorld, 1e-9);
 }
+
+TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the last pick",
+          "[pick][engine][compressed][memory]") {
+  ViewFixture f;
+  const auto points = gridCloud(kHere, 21, 11, 1.0);
+  PcdSpec spec;
+  spec.format = io::PcdDataFormat::BinaryCompressed;
+  spec.width = points.size();
+  spec.fields = {{"x", 'F', 8}, {"y", 'F', 8}, {"z", 'F', 8}, {"intensity", 'F', 4}};
+  auto fieldValue = [&](uint64_t i, size_t field, uint32_t) {
+    const auto& p = points[i].xyz;
+    return field == 0 ? p.x : field == 1 ? p.y : field == 2 ? p.z : static_cast<double>(i);
+  };
+  writePcd(f.file("a.pcd"), spec, fieldValue);
+  f.openFolder();
+  const auto& header = *f.impl().workspace().find(f.idOf("a.pcd"))->header;
+  const uint64_t need = uint64_t{header.layout.compressedBytes} + header.layout.uncompressedBytes;
+  const auto& ledger = f.impl().ledger();
+  REQUIRE(need > 0);
+  REQUIRE(ledger.reservedBytes() == 0);
+  const uint64_t budget = ledger.usedBytes() + need;
+  f.impl().setMemoryBudget(budget);
+  auto pick = [&](size_t i) {
+    const auto s = f.project(points[i].xyz);
+    f.click(s.x, s.y, 0, 2);
+    f.frame();
+    REQUIRE(f.snap().pickedPoint.sourceIndex == i);
+  };
+
+  SECTION("a burst fits even with room for exactly one read") {
+    for (size_t i = 110; i <= 120; ++i) {
+      pick(i);
+      CHECK(f.snap().pickedPoint.sourceLoading);
+      CHECK(f.io.pending() == 1);
+      CHECK(ledger.reservedBytes() == need);
+      CHECK(ledger.committedBytes() == budget);
+    }
+    REQUIRE(f.io.runNext());
+    CHECK(ledger.reservedBytes() == need);  // still owned until the main thread drains completion
+    f.engine->processPendingEvents();
+    CHECK(f.io.pending() == 1);
+    CHECK(ledger.reservedBytes() == need);
+    CHECK(f.snap().pickedPoint.sourceLoading);
+    f.pump();
+    const auto pp = f.snap().pickedPoint;
+    REQUIRE(pp.sourceLoaded);
+    CHECK(pp.hasIntensity);
+    CHECK(pp.intensity == 120);
+    requireNear(pp.sourceWorld, points[120].xyz, 1e-9);
+    requireNear(f.cam().pivotWorld, pp.sourceWorld, 1e-9);
+  }
+  SECTION("a queued read rechecks the budget after cancellation") {
+    pick(110);
+    pick(120);
+    f.impl().setMemoryBudget(budget - 1);
+    f.pump();
+    CHECK(f.snap().pickedPoint.sourceUnavailable);
+    CHECK_FALSE(f.snap().pickedPoint.sourceLoading);
+  }
+  SECTION("insufficient headroom falls back without enqueueing a read") {
+    f.impl().setMemoryBudget(budget - 1);
+    pick(110);
+    CHECK(f.io.pending() == 0);
+    CHECK(f.snap().pickedPoint.sourceUnavailable);
+  }
+  SECTION("a failed read releases its reservation") {
+    pick(110);
+    REQUIRE(std::filesystem::remove(f.file("a.pcd")));
+    f.pump();
+    CHECK(f.snap().pickedPoint.sourceUnavailable);
+  }
+  SECTION("a rejected submission does not leave a reservation") {
+    f.io.shutdown();
+    pick(110);
+    CHECK(f.snap().pickedPoint.sourceUnavailable);
+  }
+  SECTION("a workspace change discards a queued read but waits to release the running one") {
+    pick(110);
+    pick(120);
+    f.engine->clearWorkspace();
+    CHECK(ledger.reservedBytes() == need);
+    CHECK(f.io.runAll() == 1);
+    f.engine->processPendingEvents();
+    CHECK(f.io.pending() == 0);
+    CHECK_FALSE(f.snap().pickedPoint.valid);
+  }
+  SECTION("a file switch waits for the LZF buffers and respects a changed budget") {
+    f.engine->debugSetCacheEnabled(false);
+    std::filesystem::copy_file(f.file("a.pcd"), f.file("b.pcd"));
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    const auto target = f.idOf("b.pcd");
+    REQUIRE(target != 0);
+    const uint64_t peak = io::estimateDecodePeakBytes(header, io::planDecode(header));
+    f.impl().setMemoryBudget(ledger.usedBytes() + peak);
+    pick(110);
+    f.clock.advance(1.0);
+    f.engine->selectFile(target, false);
+    REQUIRE(f.snap().hud.requested == target);
+    CHECK(f.decode.pending() == 0);
+    CHECK(ledger.reservedBytes() == need);
+    SECTION("the full cloud fits as soon as the read finishes") {
+      REQUIRE(f.io.runNext());
+      f.engine->processPendingEvents();
+      CHECK(f.decode.pending() == 1);
+      CHECK(ledger.committedBytes() <= ledger.budget());
+      f.pump();
+      REQUIRE(f.snap().hud.displayed == target);
+      CHECK(f.frame().clouds.at(0).pickPointCount == points.size());
+    }
+    SECTION("a slightly smaller budget still fits a subset") {
+      f.impl().setMemoryBudget(ledger.usedBytes() + peak - 1);
+      f.pump();
+      REQUIRE(f.snap().hud.displayed == target);
+      CHECK(f.snap().hud.status == LoadStatus::Subset);
+      CHECK(ledger.committedBytes() <= ledger.budget());
+    }
+    SECTION("a smaller budget no longer fits even one block") {
+      const uint64_t fixed = io::estimateDecodePeakBytes(header, io::planDecode(header, 0));
+      f.impl().setMemoryBudget(ledger.usedBytes() + fixed - 1);
+      f.pump();
+      CHECK_FALSE(f.impl().loadInFlight());
+      CHECK(f.snap().hud.failure == FileError::ExceedsMemoryBudget);
+    }
+  }
+  SECTION("an overlay load waiting for a pick cannot get stuck behind a smaller cloud") {
+    const bool requestLarge = GENERATE(false, true);
+    const bool finishSmallFirst = !requestLarge && GENERATE(false, true);
+    CAPTURE(requestLarge, finishSmallFirst);
+    f.engine->debugSetCacheEnabled(false);
+    std::filesystem::copy_file(f.file("a.pcd"), f.file("b.pcd"));
+    spec.width = 130;
+    writePcd(f.file("c.pcd"), spec, fieldValue);
+    if (finishSmallFirst) writePcd(f.file("d.pcd"), spec, fieldValue);
+    f.engine->perform(Action::ReloadFolder);
+    f.pump();
+    REQUIRE(f.key(Key::O));
+    f.pump();
+    const auto large = f.idOf("b.pcd");
+    const auto small = f.idOf("c.pcd");
+    // B fits exactly after A's read finishes. C can start earlier, but its
+    // resident buffers would then leave B too little room to ever start.
+    const auto peak = io::estimateDecodePeakBytes(header, io::planDecode(header));
+    f.impl().setMemoryBudget(ledger.usedBytes() + peak);
+    pick(110);
+    f.clock.advance(1.0);
+    if (requestLarge) f.engine->selectFile(large, false);
+    else f.engine->setVisible(large, true);
+    REQUIRE(f.impl().loadInFlight());
+    REQUIRE(f.decode.pending() == 0);
+    REQUIRE(ledger.reservedBytes() == need);
+    if (requestLarge) {
+      f.engine->setVisible(small, true);
+    } else {
+      if (finishSmallFirst) f.engine->setVisible(f.idOf("d.pcd"), true);
+      f.engine->selectFile(small, false);
+      if (finishSmallFirst) {
+        // C publishes before the pick finishes. When the pick releases its
+        // buffers and B is refused, D must still get the next decode slot.
+        REQUIRE(f.decode.runNext());
+        f.engine->processPendingEvents();
+        REQUIRE(f.snap().hud.displayed == small);
+        REQUIRE(ledger.reservedBytes() == need);
+      }
+    }
+    CHECK(ledger.committedBytes() <= ledger.budget());
+    f.pump();
+    const auto hud = f.snap().hud;
+    const auto& visible = f.impl().visibleFiles();
+    CHECK_FALSE(f.impl().loadInFlight());
+    CHECK(hud.requested == 0);
+    CHECK(hud.status == LoadStatus::Idle);
+    CHECK(hud.selected == (requestLarge ? large : small));
+    CHECK(hud.displayed == hud.selected);
+    CHECK(visible.contains(f.idOf("a.pcd")));
+    CHECK(visible.contains(small));
+    CHECK(visible.contains(large) == requestLarge);
+    if (finishSmallFirst) CHECK(visible.contains(f.idOf("d.pcd")));
+    CHECK(f.frame().clouds.size() == visible.size());
+    if (!requestLarge) CHECK(hud.toast.kind == ToastKind::NotEnoughMemory);
+    CHECK(ledger.committedBytes() <= ledger.budget());
+  }
+  SECTION("a reselected file changing on disk invalidates pending point reads") {
+    pick(110);
+    pick(120);
+    const bool removed = GENERATE(false, true);
+    CAPTURE(removed);
+    if (removed) {
+      REQUIRE(std::filesystem::remove(f.file("a.pcd")));
+    } else {
+      writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 3, 3, 1.0));
+    }
+    f.engine->selectFile(f.idOf("a.pcd"), false);
+    REQUIRE(f.io.runLast());  // finish the file's stat check before the old pick
+    f.engine->processPendingEvents();
+    CHECK_FALSE(f.snap().pickedPoint.valid);
+    f.pump();
+    CHECK_FALSE(f.snap().pickedPoint.valid);
+  }
+  CHECK(ledger.reservedBytes() == 0);
+}

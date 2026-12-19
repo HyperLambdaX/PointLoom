@@ -167,6 +167,7 @@ targets:
       - path: App/Platform/OpenTargets.swift
       - path: App/Platform/RecentItems.swift
       - path: App/Platform/ReselectMonitor.swift
+      - path: App/Platform/WorkspaceOpener.swift
       - path: App/Views/SearchField.swift
       - path: App/Views/SettingsView.swift
       - path: App/Views/SidebarView.swift

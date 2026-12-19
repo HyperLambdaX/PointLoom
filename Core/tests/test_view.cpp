@@ -723,6 +723,117 @@ TEST_CASE("refresh of an active Added File preserves manual view and discards st
   requireSameView(f.cam(), camera);
 }
 
+TEST_CASE("a refresh during a viewport folder drop still overlays the dropped clouds",
+          "[workspace][overlay][refresh]") {
+  ShownCloud f;
+  TempDir results;
+  const auto wire = results.path() / "wire.pcd";
+  writeTestCloud(wire, gridCloud(kHere, 3, 3, 1.0));
+  const auto active = f.snap().hud.selected;
+  const auto camera = f.cam();
+  writeTestCloud(f.file("new.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  const bool automatic = GENERATE(false, true);
+  CAPTURE(automatic);
+  if (automatic) f.engine->notifyFolderChanged();  // schedule before the drop, fire during its scan
+  REQUIRE(f.engine->addFolder(results.path().c_str(), true) == OpenResult::Opened);
+  REQUIRE(f.snap().scanning);
+  if (automatic) {
+    REQUIRE(f.io.runNext());  // the timer fires before the queued listing is processed
+    f.clock.advance(0.31);
+    f.engine->processPendingEvents();
+  } else {
+    f.engine->perform(Action::ReloadFolder);
+  }
+  f.pump();
+  CHECK_FALSE(f.snap().scanning);
+  CHECK(f.snap().mode == DisplayMode::Overlay);
+  CHECK(f.snap().hud.selected == active);
+  CHECK(f.snap().totalFiles == 3);  // the original folder was refreshed, too
+  CHECK(f.snap().hud.visibleCount == 2);
+  CHECK(f.impl().overlayClouds().contains(f.impl().workspace().idForCanonicalPath(wire)));
+  CHECK(f.frame().clouds.size() == 2);
+  requireSameView(f.cam(), camera);
+
+  // The one-time drop must not apply to files created later in the same folder.
+  writeTestCloud(results.path() / "later.pcd", gridCloud(kHere, 6, 6, 1.0));
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.snap().totalFiles == 4);
+  CHECK(f.snap().hud.visibleCount == 2);
+}
+
+TEST_CASE("a queued folder drop does not let an obsolete refresh remove the active cloud",
+          "[workspace][overlay][refresh]") {
+  ShownCloud f;
+  TempDir results;
+  const auto wire = results.path() / "wire.pcd";
+  writeTestCloud(wire, gridCloud(kHere, 3, 3, 1.0));
+  const auto active = f.snap().hud.selected;
+  const auto camera = f.cam();
+
+  // The first listing saw a gap during a replacement. Its result is still queued.
+  std::filesystem::rename(f.file("a.pcd"), f.file("a.tmp"));
+  f.engine->perform(Action::ReloadFolder);
+  REQUIRE(f.io.runNext());
+  std::filesystem::rename(f.file("a.tmp"), f.file("a.pcd"));
+  writeTestCloud(f.file("new.pcd"), gridCloud(kHere, 4, 4, 1.0));
+  const bool viewport = GENERATE(false, true);
+  REQUIRE(f.engine->addFolder(results.path().c_str(), viewport) == OpenResult::Opened);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+
+  CHECK_FALSE(f.snap().scanning);
+  CHECK(f.snap().totalFiles == 3);
+  CHECK(f.snap().hud.selected == active);
+  CHECK(f.snap().hud.displayed == active);
+  CHECK(f.impl().overlayClouds().contains(f.impl().workspace().idForCanonicalPath(wire)) == viewport);
+  CHECK(f.frame().clouds.size() == (viewport ? 2u : 1u));
+  requireSameView(f.cam(), camera);
+}
+
+TEST_CASE("replacing the initial refresh opens the primary folder before a queued viewport drop",
+          "[workspace][overlay][refresh]") {
+  ViewFixture f;
+  TempDir results;
+  writeTestCloud(f.file("a.pcd"), gridCloud(kHere, 3, 3, 1.0));
+  writeTestCloud(results.path() / "wire.pcd", gridCloud(kHere, 4, 4, 1.0));
+  REQUIRE(f.engine->openFolder(f.dir.path().c_str()) == OpenResult::Opened);
+  f.engine->perform(Action::ReloadFolder);
+  REQUIRE(f.engine->addFolder(results.path().c_str(), true) == OpenResult::Opened);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.snap().hud.selected == f.idOf("a.pcd"));
+  CHECK(f.snap().hud.visibleCount == 2);
+  CHECK(f.frame().clouds.size() == 2);
+}
+
+TEST_CASE("refresh keeps queued viewport drops distinct from sidebar additions and later visibility changes",
+          "[workspace][overlay][refresh]") {
+  ShownCloud f;
+  TempDir first, sidebar, last;
+  const auto wire = first.path() / "wire.pcd";
+  const auto tower = last.path() / "tower.pcd";
+  writeTestCloud(wire, gridCloud(kHere, 3, 3, 1.0));
+  writeTestCloud(sidebar.path() / "side.pcd", gridCloud(kHere, 4, 4, 1.0));
+  writeTestCloud(tower, gridCloud(kHere, 5, 5, 1.0));
+  REQUIRE(f.engine->addFolder(first.path().c_str(), true) == OpenResult::Opened);
+  REQUIRE(f.engine->addFolder(sidebar.path().c_str(), false) == OpenResult::Opened);
+  REQUIRE(f.engine->addFolder(last.path().c_str(), true) == OpenResult::Opened);
+  REQUIRE(f.io.runNext());
+  f.engine->processPendingEvents();  // only the first folder has been listed
+  REQUIRE(f.snap().hud.visibleCount == 2);
+  const auto hidden = f.impl().workspace().idForCanonicalPath(wire);
+  f.engine->setVisible(hidden, false);
+  f.engine->perform(Action::ReloadFolder);
+  f.engine->perform(Action::ReloadFolder);
+  f.pump();
+  CHECK(f.snap().totalFiles == 4);
+  CHECK(f.snap().hud.visibleCount == 2);
+  CHECK(f.impl().overlayClouds().contains(f.impl().workspace().idForCanonicalPath(tower)));
+  CHECK_FALSE(f.impl().overlayClouds().contains(hidden));
+  CHECK(f.frame().clouds.size() == 2);
+}
+
 TEST_CASE("a pending viewport folder drop respects a later switch to Single", "[workspace][interaction-review]") {
   ShownCloud f;
   TempDir results;
@@ -733,6 +844,8 @@ TEST_CASE("a pending viewport folder drop respects a later switch to Single", "[
   REQUIRE(f.snap().mode == DisplayMode::Overlay);
   REQUIRE(f.key(Key::O));
   REQUIRE(f.snap().mode == DisplayMode::Single);
+  const bool refresh = GENERATE(false, true);
+  if (refresh) f.engine->perform(Action::ReloadFolder);
   f.pump();
   CHECK(f.snap().mode == DisplayMode::Single);
   CHECK(f.snap().totalFiles == 2);

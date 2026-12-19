@@ -216,9 +216,9 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
 
   const workspace::FileEntry* entry = cloud.file != 0 ? workspace_.find(cloud.file) : nullptr;
   const bool canReadSource = hasSourceIdx && entry != nullptr && entry->header && !entry->header->compressed();
-  const uint64_t inspectId = nextPickInspectId_++;
-  activePickInspectId_ = inspectId;
-  pivotInspectId_ = inspectId;
+  cancelCompressedRead();
+  activePickInspectId_ = nextJobId_++;  // reservations share the load job id space
+  pivotInspectId_ = activePickInspectId_;
 
   if (!canReadSource) {
     info.sourceUnavailable = true;
@@ -226,47 +226,100 @@ void Engine::Impl::startPointRecordRead(const DisplayCloud& cloud, uint64_t disp
     return;
   }
 
-  const uint64_t headroom = ledger_.committedBytes() < ledger_.budget()
-                                ? ledger_.budget() - ledger_.committedBytes()
-                                : 0;
-  if (entry->header->layout.format == io::PcdDataFormat::BinaryCompressed) {
-    const uint64_t need = entry->header->layout.compressedBytes + entry->header->layout.uncompressedBytes;
-    if (need > headroom) {
-      info.sourceUnavailable = true;
-      pickedPoint_ = std::move(info);
-      return;
-    }
-  }
-
   info.sourceLoading = true;
   pickedPoint_ = std::move(info);
-
-  const uint64_t epoch = workspaceEpoch_;
-  const std::filesystem::path path = workspace_.absolutePath(*entry);
   io::CloudHeader header = *entry->header;
   header.layout.revision = cloud.revision;
-  const double quantization = cloud.stats.sourceQuantization;
+  Dataset dataset(workspace_.absolutePath(*entry), std::move(header), cloud.stats.sourceQuantization);
+  if (compressedReadId_ && dataset.header().layout.format == io::PcdDataFormat::BinaryCompressed) {
+    queuedCompressedRead_ = std::move(dataset);
+    return;
+  }
+  const int lasRgbShift = cloud.format == io::CloudFormat::Las ? (cloud.wideColor ? 8 : 0) : -1;
+  submitPointRecordRead(std::move(dataset), lasRgbShift);
+}
+
+void Engine::Impl::cancelCompressedRead() noexcept {
+  queuedCompressedRead_.reset();
+  if (compressedReadCancel_) compressedReadCancel_->store(true, std::memory_order_relaxed);
+}
+
+void Engine::Impl::invalidatePickedPoint(FileId file) noexcept {
+  if (!pickedPoint_.valid || pickedPoint_.file != file) return;
+  cancelCompressedRead();
+  pickedPoint_ = {};
+  activePickInspectId_ = 0;
+  pivotInspectId_ = 0;
+}
+
+void Engine::Impl::submitPointRecordRead(Dataset dataset, int lasRgbShift) {
+  const uint64_t epoch = workspaceEpoch_;
+  const uint64_t inspectId = activePickInspectId_;
   const uint64_t sourceIndex = pickedPoint_.sourceIndex;
-  const int lasRgbShift = header.format == io::CloudFormat::Las ? (cloud.wideColor ? 8 : 0) : -1;
-  const bool submitted = io_->submit([this, epoch, inspectId, path, header = std::move(header), quantization,
-                                      sourceIndex, headroom, lasRgbShift]() mutable {
-    Dataset ds(std::move(path), std::move(header), quantization);
-    PointRecordReadEvent ev;
-    ev.epoch = epoch;
-    ev.inspectId = inspectId;
-    io::ReadControl control;
-    control.maxTemporaryBytes = headroom;
-    ev.error = ds.readPointRecord(sourceIndex, ev.record, control, lasRgbShift);
-    events_.push(std::move(ev));
-    notifier_.signalPendingWork();
-  });
+  const auto& layout = dataset.header().layout;
+  const uint64_t need = layout.format == io::PcdDataFormat::BinaryCompressed
+                            ? uint64_t{layout.compressedBytes} + layout.uncompressedBytes
+                            : 0;
+  bool submitted = false;
+  try {
+    std::shared_ptr<std::atomic<bool>> cancel;
+    if (need) {
+      const uint64_t used = ledger_.committedBytes();
+      if (used >= ledger_.budget() || need > ledger_.budget() - used) {
+        pickedPoint_.sourceLoading = false;
+        pickedPoint_.sourceUnavailable = true;
+        return;
+      }
+      cancel = std::make_shared<std::atomic<bool>>(false);
+      ledger_.reserve(inspectId, need);
+    }
+    submitted = io_->submit([this, epoch, inspectId, dataset = std::move(dataset), sourceIndex,
+                              need, cancel, lasRgbShift] {
+      PointRecordReadEvent ev;
+      ev.epoch = epoch;
+      ev.inspectId = inspectId;
+      try {
+        io::ReadControl control;
+        control.cancel = cancel.get();
+        control.maxTemporaryBytes = need;
+        ev.error = dataset.readPointRecord(sourceIndex, ev.record, control, lasRgbShift);
+      } catch (const std::bad_alloc&) {
+        ev.error.code = io::ReadErrorCode::OutOfMemory;
+      } catch (...) {
+        ev.error.code = io::ReadErrorCode::Internal;
+      }
+      events_.push(std::move(ev));
+      notifier_.signalPendingWork();
+    });
+    if (submitted && need) {
+      compressedReadId_ = inspectId;
+      compressedReadCancel_ = std::move(cancel);
+    }
+  } catch (...) {
+    // Failed to reserve or enqueue. The displayed coordinates remain usable.
+  }
   if (!submitted) {
+    if (need) ledger_.unreserve(inspectId);
     pickedPoint_.sourceLoading = false;
     pickedPoint_.sourceUnavailable = true;
   }
 }
 
 void Engine::Impl::handleEvent(PointRecordReadEvent& e) {
+  // Even a cancelled or stale read owns its reservation until the worker
+  // returns. Give waiting loads first use of the released memory.
+  if (e.inspectId == compressedReadId_) {
+    ledger_.unreserve(e.inspectId);
+    compressedReadId_ = 0;
+    compressedReadCancel_.reset();
+    markUiChanged();
+    tryStartWaiting();
+    if (queuedCompressedRead_) {
+      Dataset latest = std::move(*queuedCompressedRead_);
+      queuedCompressedRead_.reset();
+      submitPointRecordRead(std::move(latest), -1);
+    }
+  }
   if (e.epoch != workspaceEpoch_ || e.inspectId != activePickInspectId_ || !pickedPoint_.valid) return;
   pickedPoint_.sourceLoading = false;
   if (!e.error.ok()) {

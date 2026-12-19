@@ -274,6 +274,20 @@ TEST_CASE("a prefetch never pushes out a cloud more likely to be needed; it is s
   f.requireWithinBudget();
 }
 
+TEST_CASE("memory samples distinguish an empty cache from completed GPU releases", "[loading][memory][cache]") {
+  LoadFixture f(2);
+  f.openFolder();
+  REQUIRE(f.cached() == f.ids({2}));
+  f.engine->debugSetCacheEnabled(false);
+  const auto draining = f.snap().perf;
+  CHECK(draining.cachedClouds == 0);
+  CHECK(draining.memoryReservedBytes == 0);
+  CHECK(draining.memoryTransientBytes > 0);
+  f.pump();
+  CHECK(f.snap().perf.memoryTransientBytes == 0);
+  CHECK(f.snap().perf.memoryInUseBytes == draining.memoryInUseBytes - draining.memoryTransientBytes);
+}
+
 TEST_CASE("a request evicts outside the prefetch window first, then the window from its lowest priority",
           "[loading][cache][memory]") {
   LoadFixture f(9);

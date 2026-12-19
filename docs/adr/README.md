@@ -31,6 +31,7 @@
 | ADR-021 | 块级打乱在解码时完成，不用打乱临时区 | 已接受 | [ADR-021](ADR-021-in-decode-block-shuffle.md) |
 | ADR-022 | 打开对话框由 App 直接弹出 | 已接受 | [ADR-022](ADR-022-app-shows-open-panel.md) |
 | ADR-023 | 切换文件后的第一帧在调用返回前立即绘制 | 已接受 | [ADR-023](ADR-023-draw-switch-frame-at-once.md) |
+| ADR-024 | 默认 Trackball 旋转模式与可选 Turntable 模式 | 已接受 | [ADR-024](ADR-024-trackball-rotation-mode.md) |
 
 ## 如何新增 ADR
 

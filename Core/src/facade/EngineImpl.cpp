@@ -425,7 +425,6 @@ void Engine::Impl::setSettings(const ViewerSettings& in) {
     }
   }
   const uint64_t previous = ledger_.budget();
-  ledger_.setBudget(budget);
   if (budget < previous) {
     // Less room: what was prefetched goes first, then whatever is not on screen (SPEC 8.4).
     if (LoadJob* job = prefetchJob()) cancelJob(*job);
@@ -433,6 +432,7 @@ void Engine::Impl::setSettings(const ViewerSettings& in) {
     dropCache(/*prefetchedOnly=*/true);
     if (ledger_.committedBytes() > budget) dropCache(false);
   }
+  setMemoryBudget(budget);
   schedulePrefetch();
   markUiChanged();
   requestRedraw();
@@ -669,6 +669,7 @@ void Engine::Impl::shutdown() noexcept {
   if (shutDown_) return;
   shutDown_ = true;
   // 1. Cancel and wait for background work.
+  cancelCompressedRead();
   if (syntheticCancel_) syntheticCancel_->store(true, std::memory_order_relaxed);
   if (scanCancel_) scanCancel_->store(true, std::memory_order_relaxed);
   for (auto& job : jobs_) {

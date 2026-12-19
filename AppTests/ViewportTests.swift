@@ -114,8 +114,8 @@ final class ViewportTests: XCTestCase {
     /// redraws wait for the display link.
     func testAFileSwitchDrawsItsFirstFrameBeforeTheCallReturns() throws {
         let folder = try makeFolder()
-        for name in ["a", "b", "c"] {
-            try Self.pcd(count: 200, intensity: false).write(to: folder.appendingPathComponent("\(name).pcd"))
+        for (index, name) in ["a", "b", "c"].enumerated() {
+            try Self.pcd(count: 200 + index, intensity: false).write(to: folder.appendingPathComponent("\(name).pcd"))
         }
         let model = EngineModel(physicalMemory: 16 << 30)
         defer { model.shutdown() }
@@ -123,10 +123,19 @@ final class ViewportTests: XCTestCase {
         let window = show(ViewportView(model: model))
         let view = try XCTUnwrap(wait { Self.descendants(of: window.contentView).compactMap { $0 as? PointLoomMetalView }.first })
         XCTAssertEqual(model.openFolder(path: folder.path), .Opened)
-        XCTAssertTrue(spin { model.rows.count == 3 && model.snapshot.hasData && model.snapshot.hud.status == .Idle })
+        guard spin(until: { model.rows.count == 3 && !model.snapshot.scanning && model.snapshot.hasData }) else {
+            return XCTFail("The three-file workspace did not finish loading.")
+        }
         let a = model.rows[0].id, b = model.rows[1].id
-        XCTAssertTrue(spin { model.coreRowState(b) == .Ready }, "the next file is prefetched")
-        XCTAssertTrue(settle(view))
+        // ADR-023 allows the display link to take over with two frames in flight.
+        // Check the cache and the GPU together immediately before switching.
+        guard spin(until: {
+            let gpu = model.gpuProbe()
+            return model.snapshot.hud.displayed == a && model.snapshot.hud.status == .Idle
+                && model.coreRowState(b) == .Ready && gpu.lastFramePoints == 200 && gpu.framesInFlight <= 1
+        }) else {
+            return XCTFail("Expected a.pcd drawn and b.pcd prefetched. GPU \(model.gpuProbe()), b \(model.coreRowState(b))")
+        }
 
         let before = view.framesDrawn
         let immediate = view.immediateFrames
@@ -134,6 +143,7 @@ final class ViewportTests: XCTestCase {
         XCTAssertEqual(model.snapshot.hud.displayed, b, "a cache hit is shown within the call")
         XCTAssertEqual(view.framesDrawn, before + 1, "its first frame is drawn before the call returns")
         XCTAssertEqual(view.immediateFrames, immediate + 1)
+        XCTAssertEqual(model.gpuProbe().lastFramePoints, 201, "the immediate frame used b.pcd")
 
         model.selectFile(a, fitActive: false)  // right after a switch: may wait for the debounce
         XCTAssertTrue(spin { model.snapshot.hud.displayed == a && view.framesDrawn >= before + 2 })

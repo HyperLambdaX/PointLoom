@@ -100,6 +100,8 @@ uint64_t Engine::Impl::jobBytes(const LoadJob& job) const noexcept {
 
 uint64_t Engine::Impl::transientBytes() const noexcept {
   uint64_t bytes = ledger_.releasingBytes();
+  // A decode can wait for the temporary LZF buffers instead of loading a subset.
+  if (compressedReadId_) bytes += ledger_.reservationOf(compressedReadId_);
   for (const auto& job : jobs_) {
     if (job->cancelled) bytes += jobBytes(*job);
   }
@@ -209,7 +211,7 @@ LoadJob* Engine::Impl::startJob(FileId file, LoadJob::Role role, int rank, Switc
   // prefetch only uses scanned headers.
   if (!reload && !entry->loadFailed && entry->meta == workspace::MetaState::Ready && entry->header) {
     job.header = entry->header;
-    admit(job);
+    if (admit(job)) tryStartWaiting();
   } else if (role == LoadJob::Role::Prefetch) {
     retireJob(id);
   } else {
@@ -309,21 +311,50 @@ bool Engine::Impl::admit(LoadJob& job) {
     }
   }
   job.phase = LoadJob::Phase::WaitingForMemory;
+  return true;
+}
+
+void Engine::Impl::setMemoryBudget(uint64_t bytes) {
+  if (bytes == ledger_.budget()) return;
+  ledger_.setBudget(bytes);
+  // A waiting plan might no longer fit even after all transient buffers
+  // are released. Recompute it now so it can load a subset or report failure.
+  auto reconsider = [this](LoadJob* job) {
+    if (job && job->phase == LoadJob::Phase::WaitingForMemory) admit(*job);
+  };
+  reconsider(requestJob());
+  reconsider(visibleJob());
+  reconsider(prefetchJob());
   tryStartWaiting();
-  return findJob(id) != nullptr;
 }
 
 void Engine::Impl::tryStartWaiting() {
   for (const LoadJob::Role role : {LoadJob::Role::Request, LoadJob::Role::Prefetch, LoadJob::Role::Visible}) {
-    std::vector<uint64_t> ready;
+    std::vector<uint64_t> waiting;
     for (const auto& job : jobs_) {
       if (job->cancelled || job->role != role || job->phase != LoadJob::Phase::WaitingForMemory) continue;
-      if (ledger_.committedBytes() + job->peakBytes > ledger_.budget()) continue;
-      ready.push_back(job->id);
+      waiting.push_back(job->id);
     }
-    for (uint64_t id : ready) {
+    for (uint64_t id : waiting) {
       LoadJob* job = findJob(id);
-      if (job != nullptr && ledger_.committedBytes() + job->peakBytes <= ledger_.budget()) startDecode(*job);
+      if (!job || job->cancelled || job->phase != LoadJob::Phase::WaitingForMemory) continue;
+      auto fits = [&] { return job->peakBytes <= saturatingSub(ledger_.budget(), ledger_.committedBytes()); };
+      if (!fits()) {
+        // A higher-priority request may have become resident while this job
+        // waited for a pick. Once no more memory is due back, its old plan
+        // can never start. Recompute it or report the refusal now.
+        if (transientBytes() || std::any_of(jobs_.begin(), jobs_.end(), [](const auto& other) {
+              return other->running() || other->phase == LoadJob::Phase::Publishing;
+            })) return;
+        if (!admit(*job)) {
+          // GPU releases and point reads can wake the queue without a
+          // jobEnded() call. A refused layer must still free its slot.
+          if (role == LoadJob::Role::Visible) scheduleVisibleLoads();
+          continue;
+        }
+        if (!fits()) return;  // wait for the evicted buffers to be released
+      }
+      startDecode(*job);
     }
   }
 }
@@ -416,7 +447,7 @@ void Engine::Impl::handleEvent(LoadHeaderRead& e) {
     return;
   }
   job->header = std::move(r.header);
-  admit(*job);
+  if (admit(*job)) tryStartWaiting();
 }
 
 void Engine::Impl::handleEvent(LoadFinished& e) {
@@ -971,6 +1002,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
       return;
     }
     evictCached(e.file);
+    invalidatePickedPoint(e.file);
     releaseOverlayCloud(e.file, false);
     if (displayed_ && displayed_->file == e.file) {
       releaseCloud(*displayed_);
@@ -997,6 +1029,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     // A visible cloud that is not the active one changed on disk: load it again.
     const auto it = overlayClouds_.find(e.file);
     if (it == overlayClouds_.end() || e.revision == it->second.revision) return;
+    invalidatePickedPoint(e.file);
     releaseOverlayCloud(e.file, false);
     entry->meta = workspace::MetaState::Pending;
     entry->header.reset();
@@ -1010,6 +1043,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
   if (displayed_ && displayed_->file == e.file) {
     if (e.revision == displayed_->revision) return;
     // Changed on disk since it was decoded: reload it (SPEC 8.3).
+    invalidatePickedPoint(e.file);
     entry->meta = workspace::MetaState::Pending;
     entry->header.reset();
     requested_ = e.file;

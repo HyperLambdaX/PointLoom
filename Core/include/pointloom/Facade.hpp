@@ -511,6 +511,7 @@ struct PerfInfo {
   uint64_t lastFramePoints = 0;    // points drawn by the last frame (the point budget while moving)
   uint64_t memoryInUseBytes = 0;   // used: allocations (including those the GPU still holds) + index maps
   uint64_t memoryReservedBytes = 0;  // reserved for running decodes
+  uint64_t memoryTransientBytes = 0;  // part of used + reserved still awaiting release or cancellation
   uint64_t memoryBudgetBytes = 0;
   uint32_t cachedClouds = 0;       // clouds kept in the cache (not on screen)
   double lastLoadMs = 0.0;    // from the switch to the file until its cloud was ready
@@ -627,8 +628,8 @@ class Engine {
   /// The defaults on this Mac, for Restore Defaults.
   ViewerSettings defaultSettings() const noexcept;
   /// The App's folder watcher saw a change in `UiSnapshot::watchedFolders`
-  /// (SPEC 8.3, M7). After 0.3 s without another change the core refreshes
-  /// by the ⌘R rules; calls in between postpone it.
+  /// (SPEC 8.3, M7). Refresh after 0.3 s of quiet or 2 s of changes.
+  /// During a walk, coalesce changes into a follow-up after it finishes.
   void notifyFolderChanged() noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.
