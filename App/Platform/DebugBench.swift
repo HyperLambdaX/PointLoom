@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import PointLoomBridge
 
-/// Debug ▸ Run Navigation Stress Test and the measurements behind docs/perf.md
+/// Debug ▸ Run Navigation Stress Test and the performance measurements
 /// (SPEC 10, SPEC 11 performance targets), driven through the real UI path:
 /// the same model calls as the menus and the keyboard. Results go to the
 /// standard output and an alert. Timing here is test pacing only; every rule
@@ -204,7 +204,7 @@ final class DebugBench {
     /// redraw 150 ms after a switch, SPEC 8.6, or a budget frame) and the
     /// frames not completed yet. Warm-up switches, misses, frames not on
     /// screen and switches without a sample are counted apart, not dropped:
-    /// every switch is a CSV row (docs/perf.md, scripts/measure_cadence.sh).
+    /// every switch is a CSV row (scripts/measure_cadence.sh).
     /// `window` resizes the window's content first (points).
     func measureCadence(intervalMs: Int, wanted: Int = 100, warmUp: Int = 4, maxSwitches: Int = 300,
                         window: CGSize? = nil) async -> String {

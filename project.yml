@@ -2,7 +2,7 @@
 # The generated PointLoom.xcodeproj is not committed. Info.plist content lives
 # here (App/Generated/Info.plist is written by XcodeGen and ignored by git).
 # The C++ libraries are built by CMake through the PointLoomNative aggregate
-# target (see scripts/xcode_build_native.sh and docs/adr/ADR-020).
+# target (see scripts/xcode_build_native.sh, ADR-020).
 name: PointLoom
 
 options:

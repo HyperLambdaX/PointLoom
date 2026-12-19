@@ -2,7 +2,7 @@
 # Builds the C++ libraries (PointLoomCore, PointLoomMetal, PointLoomMacBridge)
 # with CMake for the Xcode build. Invoked by the "PointLoomNative" aggregate
 # target in project.yml; CMake stays the single source of truth for which
-# files make up each library (docs/adr/ADR-020).
+# files make up each library (ADR-020).
 set -euo pipefail
 
 # Xcode runs scripts with a minimal PATH; CMake usually lives in Homebrew.

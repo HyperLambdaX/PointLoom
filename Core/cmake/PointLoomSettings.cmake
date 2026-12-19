@@ -5,7 +5,7 @@
 
 include_guard(GLOBAL)
 
-# Apple Silicon only (see docs/adr/ADR-020). The App's project.yml uses the same
+# Apple Silicon only (ADR-020). The App's project.yml uses the same
 # architecture and deployment target so all objects linked into the App agree.
 if(NOT DEFINED CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "")
   set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures" FORCE)

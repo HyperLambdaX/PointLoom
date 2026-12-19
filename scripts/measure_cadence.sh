@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fixed-interval switching (docs/perf.md, "Fixed-interval switching"): for
+# Fixed-interval switching measurement: for
 # each format and interval, starts one measuring instance of a Release
 # measurement build (DEBUG compilation condition, see -a below) with
 # `-PointLoomBench cadence`, waits for it to quit and checks that no

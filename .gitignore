@@ -6,8 +6,9 @@
 .env.*
 !.env.example
 
-# Claude Code local settings
-.claude/settings.local.json
+# Personal overrides of tool settings
+*.local.json
+*.local.md
 
 # Build output
 build/

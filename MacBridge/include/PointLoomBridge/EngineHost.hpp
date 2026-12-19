@@ -5,7 +5,7 @@
 // Engine, and tears them down in the order required by SPEC 7.1. Swift imports
 // it as a reference-counted class (SWIFT_SHARED_REFERENCE) and calls the
 // Facade through it: every method below forwards 1:1 to pointloom::Engine
-// (Facade.hpp), which itself carries no Swift annotations (docs/adr/ADR-019).
+// (Facade.hpp), which itself carries no Swift annotations (ADR-019).
 // All methods are main-thread only, except that the event callback may be
 // invoked by the core on any thread.
 

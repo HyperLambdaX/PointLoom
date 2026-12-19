@@ -9,7 +9,7 @@
 // under load). --cloud draws that file instead of the synthetic cloud
 // (pointCount is then ignored), --edl turns on Eye-Dome Lighting, --light
 // uses the light canvas, and --save writes the first frame (the fitted view)
-// as a 24-bit BMP. Used for docs/perf.md.
+// as a 24-bit BMP. Used for the performance measurements.
 
 #include <algorithm>
 #include <atomic>

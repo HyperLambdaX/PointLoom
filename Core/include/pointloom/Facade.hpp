@@ -11,7 +11,7 @@
 //    No std::optional / std::pair / std::array / std::function / C arrays.
 //  - Point data never crosses this boundary; the App only sees snapshots.
 //  - Swift interop annotations do NOT belong here; they live in
-//    PointLoomMacBridge (see docs/adr/ADR-019).
+//    PointLoomMacBridge (ADR-019).
 
 #include <cstdint>
 #include <memory>

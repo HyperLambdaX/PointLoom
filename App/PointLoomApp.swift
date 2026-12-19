@@ -51,7 +51,7 @@ struct PointLoomApp: App {
         }
         // `-PointLoomBench stress|switching|overlay|rotation` runs a Debug menu
         // measurement once a cloud is on screen and prints the result;
-        // `-PointLoomBenchQuit YES` quits afterwards (docs/perf.md).
+        // `-PointLoomBenchQuit YES` quits afterwards.
         // `cadence` switches at a fixed interval (`-PointLoomBenchInterval <ms>`,
         // `-PointLoomBenchSamples <n>`, `-PointLoomBenchWindow <w>x<h>` in
         // points); scripts/measure_cadence.sh runs it per format and interval.
