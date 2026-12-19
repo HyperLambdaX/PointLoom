@@ -290,7 +290,7 @@ struct Engine::Impl final : BackendEventSink {
   const loading::CloudCache& cache() const noexcept { return cache_; }
   const std::vector<std::unique_ptr<LoadJob>>& jobs() const noexcept { return jobs_; }
   LoadState loadStateOf(FileId file) const;
-  void setMemoryBudget(uint64_t bytes) noexcept { ledger_.setBudget(bytes); }
+  void setMemoryBudget(uint64_t bytes);
   void setPointBudget(uint64_t points) noexcept { pointBudget_ = points; }
   bool pickingPivot() const noexcept { return pickingPivot_; }
   bool pickPending() const noexcept { return pick_.has_value(); }
@@ -438,7 +438,7 @@ struct Engine::Impl final : BackendEventSink {
   void retireJob(uint64_t id) noexcept;
   void jobEnded();
   uint64_t jobBytes(const LoadJob& job) const noexcept;
-  /// Memory that is on its way out: released allocations and cancelled jobs.
+  /// Released allocations, cancelled jobs and temporary point inspection buffers.
   uint64_t transientBytes() const noexcept;
   uint64_t cloudBytes(const DisplayCloud& cloud) const noexcept;
   /// The selection moved to `target`: requests for other files become
@@ -579,6 +579,9 @@ struct Engine::Impl final : BackendEventSink {
   void discardPendingPick() noexcept;
   void finishPick(const PendingPick& pick, const Vec3d* point, const DisplayCloud* hitCloud, uint64_t displayIndex);
   void startPointRecordRead(const DisplayCloud& cloud, uint64_t displayIndex, const Vec3d& displayWorld);
+  void submitPointRecordRead(Dataset dataset, int lasRgbShift);
+  void cancelCompressedRead() noexcept;
+  void invalidatePickedPoint(FileId file) noexcept;
   void resolveAutoPick(const Vec3d* point);
   /// SPEC 8.7 levels 3-4: a point on the view line at the distance of the
   /// visible cloud's robust centre (when it is in view), else of the old pivot.
@@ -702,9 +705,13 @@ struct Engine::Impl final : BackendEventSink {
   uint64_t nextPickId_ = 1;
   std::optional<DeferredMotion> deferred_;
   PickedPointInfo pickedPoint_;
-  uint64_t nextPickInspectId_ = 1;
   uint64_t activePickInspectId_ = 0;
   uint64_t pivotInspectId_ = 0;  // only this record may refine the current pivot
+  // One LZF read can hold the entire compressed file and its decoded planes.
+  // Keep its reservation until completion and coalesce later picks to the newest.
+  uint64_t compressedReadId_ = 0;
+  std::shared_ptr<std::atomic<bool>> compressedReadCancel_;
+  std::optional<Dataset> queuedCompressedRead_;
 
   // Presentation state
   /// The mode the user chose; each cloud falls back when it lacks the
