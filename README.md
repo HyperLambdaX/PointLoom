@@ -1,5 +1,8 @@
 # PointLoom
 
+[![CI](https://github.com/HyperLambdaX/PointLoom/actions/workflows/ci.yml/badge.svg)](https://github.com/HyperLambdaX/PointLoom/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A lightweight, high-performance point cloud viewer for macOS.
 
 Open a folder and flip through point clouds with ↑/↓ like photos in Finder;
@@ -42,7 +45,9 @@ clouds sit kilometres apart at UTM-scale coordinates.
 
 ## Download and first launch
 
-PointLoom requires macOS 15 or later on Apple Silicon.
+PointLoom requires macOS 15 or later on Apple Silicon. It is developed on
+macOS 27 and its automated tests run on macOS 26. On macOS 15 each release is
+only checked to start and open a point cloud.
 
 1. Download `PointLoom-<version>-macOS-arm64.dmg` from
    [Releases](https://github.com/HyperLambdaX/PointLoom/releases) when available.
@@ -75,6 +80,9 @@ build provenance with the [GitHub CLI](https://cli.github.com):
 shasum -a 256 -c PointLoom-<version>-macOS-arm64.dmg.sha256
 gh attestation verify PointLoom-<version>-macOS-arm64.dmg -R HyperLambdaX/PointLoom
 ```
+
+To uninstall, move PointLoom from Applications to the Trash. Its settings
+can be removed with `defaults delete io.github.hyperlambdax.pointloom`.
 
 ## Keyboard and mouse
 
@@ -190,6 +198,12 @@ scripts/package_dmg.sh --notarize
 | `PointLoomMetal` (`Metal/`) | C++ + [metal-cpp](https://github.com/apple/metal-cpp) | GPU memory, pipelines and drawing. |
 | `PointLoomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
 | App (`App/`) | SwiftUI + a little AppKit | Windows, menus, input capture, text formatting. |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report problems and send
+changes, [SECURITY.md](SECURITY.md) for security reports and
+[CHANGELOG.md](CHANGELOG.md) for what each release contains.
 
 ## License
 
