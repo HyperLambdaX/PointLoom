@@ -100,6 +100,8 @@ uint64_t Engine::Impl::jobBytes(const LoadJob& job) const noexcept {
 
 uint64_t Engine::Impl::transientBytes() const noexcept {
   uint64_t bytes = ledger_.releasingBytes();
+  // A decode can wait for the temporary LZF buffers instead of loading a subset.
+  if (compressedReadId_) bytes += ledger_.reservationOf(compressedReadId_);
   for (const auto& job : jobs_) {
     if (job->cancelled) bytes += jobBytes(*job);
   }
@@ -311,6 +313,19 @@ bool Engine::Impl::admit(LoadJob& job) {
   job.phase = LoadJob::Phase::WaitingForMemory;
   tryStartWaiting();
   return findJob(id) != nullptr;
+}
+
+void Engine::Impl::setMemoryBudget(uint64_t bytes) {
+  if (bytes == ledger_.budget()) return;
+  ledger_.setBudget(bytes);
+  // A waiting plan might no longer fit even after all transient buffers
+  // are released. Recompute it now so it can load a subset or report failure.
+  auto reconsider = [this](LoadJob* job) {
+    if (job && job->phase == LoadJob::Phase::WaitingForMemory) admit(*job);
+  };
+  reconsider(requestJob());
+  reconsider(visibleJob());
+  reconsider(prefetchJob());
 }
 
 void Engine::Impl::tryStartWaiting() {
@@ -971,6 +986,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
       return;
     }
     evictCached(e.file);
+    invalidatePickedPoint(e.file);
     releaseOverlayCloud(e.file, false);
     if (displayed_ && displayed_->file == e.file) {
       releaseCloud(*displayed_);
@@ -997,6 +1013,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
     // A visible cloud that is not the active one changed on disk: load it again.
     const auto it = overlayClouds_.find(e.file);
     if (it == overlayClouds_.end() || e.revision == it->second.revision) return;
+    invalidatePickedPoint(e.file);
     releaseOverlayCloud(e.file, false);
     entry->meta = workspace::MetaState::Pending;
     entry->header.reset();
@@ -1010,6 +1027,7 @@ void Engine::Impl::handleEvent(StatChecked& e) {
   if (displayed_ && displayed_->file == e.file) {
     if (e.revision == displayed_->revision) return;
     // Changed on disk since it was decoded: reload it (SPEC 8.3).
+    invalidatePickedPoint(e.file);
     entry->meta = workspace::MetaState::Pending;
     entry->header.reset();
     requested_ = e.file;

@@ -234,6 +234,7 @@ void Engine::Impl::beginWorkspace(WorkspaceKind kind, const fs::path& root, bool
   ++viewRequestId_;
   abandonPick();
   pickingPivot_ = false;
+  cancelCompressedRead();
   pickedPoint_ = {};
   activePickInspectId_ = 0;
   pivotInspectId_ = 0;
@@ -483,11 +484,7 @@ void Engine::Impl::invalidateFile(FileId id) {
     releaseCloud(*displayed_);
     displayed_.reset();
   }
-  if (pickedPoint_.valid && pickedPoint_.file == id) {
-    pickedPoint_ = {};
-    activePickInspectId_ = 0;
-    pivotInspectId_ = 0;
-  }
+  invalidatePickedPoint(id);
 }
 
 FileId Engine::Impl::refreshFile(workspace::FileEntry& entry, io::FileRevision revision, const std::string& target) {
