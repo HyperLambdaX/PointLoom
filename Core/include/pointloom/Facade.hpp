@@ -627,8 +627,8 @@ class Engine {
   /// The defaults on this Mac, for Restore Defaults.
   ViewerSettings defaultSettings() const noexcept;
   /// The App's folder watcher saw a change in `UiSnapshot::watchedFolders`
-  /// (SPEC 8.3, M7). After 0.3 s without another change the core refreshes
-  /// by the ⌘R rules; calls in between postpone it.
+  /// (SPEC 8.3, M7). Refresh after 0.3 s of quiet or 2 s of changes.
+  /// During a walk, coalesce changes into a follow-up after it finishes.
   void notifyFolderChanged() noexcept;
   /// Debug helper (M0): generates a synthetic cloud at UTM-scale coordinates
   /// and displays it through the regular coordinate chain.

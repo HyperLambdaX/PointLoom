@@ -297,8 +297,9 @@ void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan)
   const workspace::WorkspaceGroup* grp = workspace_.findGroup(groupId);
   const fs::path root = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
   walking_ = true;
+  overlayOnScan_ = overlayOnScan;
   refreshListing_.clear();
-  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, overlayOnScan, cancel] {
+  const bool submitted = io_->submit([this, root, epoch, scanId, groupId, refresh, cancel] {
     workspace::walkFolder(root, *cancel, kListingBatch,
                           [&](std::vector<workspace::ListedFile>&& batch, bool done, bool complete) {
                             ScanListed ev;
@@ -306,7 +307,6 @@ void Engine::Impl::startWalk(bool refresh, uint32_t groupId, bool overlayOnScan)
                             ev.scanId = scanId;
                             ev.groupId = groupId;
                             ev.refresh = refresh;
-                            ev.overlayOnScan = overlayOnScan;
                             ev.done = done;
                             ev.complete = complete;
                             ev.files = std::move(batch);
@@ -375,7 +375,7 @@ void Engine::Impl::handleEvent(ScanListed& e) {
     const std::vector<FileId> added = workspace_.addListed(e.files, e.groupId);
     scheduleHeaderReads(added);
     // addFolder already switched modes at drop time. A later choice wins.
-    if (e.overlayOnScan && overlay() && !e.files.empty()) {
+    if (overlayOnScan_ && overlay() && !e.files.empty()) {
       const workspace::WorkspaceGroup* grp = workspace_.findGroup(e.groupId);
       const fs::path base = (grp != nullptr && !grp->root.empty()) ? grp->root : workspace_.root();
       for (const auto& f : e.files) {
@@ -456,11 +456,14 @@ void Engine::Impl::reloadFolder() {
       if (entry.groupId == 0) startStatCheck(entry.id, true);
     }
   }
-  pendingWalkGroups_.clear();
+  // A refresh can replace earlier refreshes, but must not cancel or replay a
+  // viewport drop: only the drop's own batches should enable their layers.
+  std::erase_if(pendingWalkGroups_, [](const PendingWalk& walk) { return walk.refresh; });
+  const bool finishDropsFirst = walking_ && (overlayOnScan_ || !pendingWalkGroups_.empty());
   uint32_t firstGroup = 0;
   for (const auto& g : workspace_.groups()) {
     if (g.isAddedFiles || (g.id == 1 && !singleFileName_.empty())) continue;
-    if (firstGroup == 0) {
+    if (!finishDropsFirst && firstGroup == 0) {
       firstGroup = g.id;
     } else {
       pendingWalkGroups_.push_back(PendingWalk{g.id, true});

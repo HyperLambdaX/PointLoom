@@ -197,21 +197,23 @@ final class WorkspaceTests: XCTestCase {
 
         let model = EngineModel()
         defer { model.shutdown() }
-        // Open Raw folder.
-        XCTAssertEqual(model.openFolder(path: rawDir.path), .Opened)
-        let exp1 = expectation(description: "raw scanned")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exp1.fulfill() }
-        wait(for: [exp1], timeout: 2.0)
+        let suite = "PointLoomTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let opener = WorkspaceOpener(model: model, recents: RecentItems(defaults: defaults))
+
+        XCTAssertTrue(opener.handleDrop([rawDir], zone: .emptyHome))
+        XCTAssertTrue(spin { !model.snapshot.scanning && model.snapshot.hasData })
         XCTAssertEqual(model.listState.totalFiles, 1)
         XCTAssertFalse(model.listState.overlay)
 
         // Sidebar addFile appends without entering Overlay.
-        XCTAssertEqual(model.addFile(path: wire.path, overlayInViewport: false), .Opened)
+        XCTAssertTrue(opener.handleDrop([wire], zone: .sidebar))
         XCTAssertEqual(model.listState.totalFiles, 2)
         XCTAssertFalse(model.listState.overlay)
 
         // Viewport addFile appends and enters Overlay without clearing existing files.
-        XCTAssertEqual(model.addFile(path: pylon.path, overlayInViewport: true), .Opened)
+        XCTAssertTrue(opener.handleDrop([pylon], zone: .viewport))
         XCTAssertEqual(model.listState.totalFiles, 3)
         XCTAssertTrue(model.listState.overlay)
         XCTAssertEqual(Set(model.rows.map(\.fullPath)), Set([raw1.path, wire.path, pylon.path]))
@@ -219,7 +221,18 @@ final class WorkspaceTests: XCTestCase {
         // Individual references watch their parent once, even before adding it as a folder.
         XCTAssertEqual(Set(model.watchedFolders), Set([rawDir.path, resDir.path]))
         XCTAssertEqual(model.watchedFolders.count, 2)
-        XCTAssertEqual(model.addFolder(path: resDir.path, overlayInViewport: false), .Opened)
+        XCTAssertTrue(opener.handleDrop([resDir], zone: .sidebar))
         XCTAssertEqual(model.watchedFolders.count, 2)
+        XCTAssertTrue(spin { !model.snapshot.scanning && model.snapshot.perf.visibleLoadedPoints == 6 })
+        let added = model.rows.filter { $0.groupName == "Added Files" }
+        XCTAssertEqual(added.count, 2)
+        let extra = rawDir.appendingPathComponent("002.pcd")
+        try pcd.write(to: extra, atomically: true, encoding: .utf8)
+        model.perform(.ReloadFolder)
+        XCTAssertTrue(spin { !model.snapshot.scanning && model.rows.count == 4 })
+        let refreshed = model.rows.filter { $0.groupName == "Added Files" }
+        XCTAssertEqual(refreshed.map(\.id), added.map(\.id))
+        XCTAssertEqual(refreshed.map(\.visible), added.map(\.visible))
+        XCTAssertEqual(model.snapshot.perf.visibleLoadedPoints, 6)
     }
 }
