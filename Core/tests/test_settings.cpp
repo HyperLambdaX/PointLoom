@@ -232,8 +232,7 @@ TEST_CASE("folder watcher: a refresh seeing a newer revision restarts an obsolet
   CHECK(f.snap().hud.failure == FileError::None);
 }
 
-
-TEST_CASE("Rotation mode defaults to Trackball, clamps sensitivity, and preserves view on mode switch", "[settings][camera]") {
+TEST_CASE("Rotation mode defaults to Trackball and clamps sensitivity", "[settings][camera]") {
   ManualClock clock;
   EngineConfig cfg;
   cfg.clock = &clock;
@@ -261,5 +260,34 @@ TEST_CASE("Rotation mode defaults to Trackball, clamps sensitivity, and preserve
   engine->setSettings(engine->defaultSettings());
   CHECK(engine->settings().rotationMode == RotationMode::Trackball);
   CHECK(engine->settings().rotationSensitivity == Approx(1.0));
+}
+
+TEST_CASE("switching rotation modes preserves an unrolled, off-centre view", "[settings][camera][trackball]") {
+  Shown f;
+  f.pointer(PointerKind::RightDown, 800, 500);
+  f.pointer(PointerKind::RightDrag, 880, 530, 80, 30);
+  f.pointer(PointerKind::RightUp, 880, 530);
+  f.scroll(2);
+  // A vertical drag through the centre produces pitch without roll.
+  f.pointer(PointerKind::LeftDown, 800, 500);
+  f.pointer(PointerKind::LeftDrag, 800, 560, 0, 60);
+  f.pointer(PointerKind::LeftUp, 800, 560);
+  const CameraState before = f.cam();
+  REQUIRE(before.freeOrientation);
+  const Viewport viewport{1600, 1000, 2};
+  const Vec3d landmark = kHere + Vec3d{3, 2, 0};
+  const auto original = camera::project(before, viewport, landmark);
+  REQUIRE(original.inFront);
+  for (auto mode : {RotationMode::Turntable, RotationMode::Trackball}) {
+    auto settings = f.engine->settings();
+    settings.rotationMode = mode;
+    f.engine->setSettings(settings);
+    CHECK(f.engine->settings().rotationMode == mode);
+    CHECK(length(f.cam().pivotWorld - before.pivotWorld) < 1e-9);
+    CHECK(length(f.cam().eyeWorld - before.eyeWorld) < 1e-9);
+    const auto projected = camera::project(f.cam(), viewport, landmark);
+    CHECK(projected.x == Approx(original.x).margin(1e-6));
+    CHECK(projected.y == Approx(original.y).margin(1e-6));
+  }
 }
 

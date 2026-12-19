@@ -26,20 +26,24 @@ final class NavigationStressTests: XCTestCase {
             try LoadingFixtures.binaryPCD(count: 500 * i).write(to: folder.appendingPathComponent("s\(i).pcd"))
         }
         let opened: pointloom.OpenResult = .Opened
+        model.setOverlayMode(false)
         XCTAssertEqual(model.openFolder(path: folder.path), opened)
         let deadline = Date().addingTimeInterval(20)
         while !(model.snapshot.hasData && !model.snapshot.scanning && model.rows.count == 8) && Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(model.rows.count, 8)
+        guard model.snapshot.hasData, !model.snapshot.scanning, model.rows.count == 8 else {
+            return XCTFail("The eight-file stress workspace did not finish loading.")
+        }
 
         let result = await DebugBench(model: model).runStressTest(operations: 60, cancels: 20)
-        XCTAssertNil(result.error)
+        if let error = result.error { return XCTFail(error) }
         XCTAssertEqual(result.operations, 60)
         XCTAssertGreaterThan(result.selectionChanges, 0)
         XCTAssertEqual(result.cancelRequests, 20)
         XCTAssertLessThanOrEqual(result.cancellations, result.cancelRequests)
         XCTAssertLessThanOrEqual(result.peakBytes, result.budgetBytes, result.text)
+        XCTAssertGreaterThan(result.baselineBytes, 0)
         XCTAssertEqual(result.endBytes, result.baselineBytes, result.text)
         XCTAssertGreaterThan(result.latencies.count + result.offScreen, 0, result.text)
     }
