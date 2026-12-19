@@ -1,6 +1,6 @@
 #pragma once
 
-// Folder scanning (SPEC 8.3 "打开与扫描"). Runs on background threads and only
+// Folder scanning (SPEC 8.3, opening and scanning). Runs on background threads and only
 // reports results; the workspace model is updated on the main thread.
 
 #include <atomic>

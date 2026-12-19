@@ -1,6 +1,6 @@
 #pragma once
 
-// PCD header parsing (SPEC 8.1 "PCD 格式要点"). Behaviour follows PCL 1.15's
+// PCD header parsing (SPEC 8.1, PCD format details). Behaviour follows PCL 1.15's
 // reader where it is well defined, with two deliberate differences:
 //   - an unknown header keyword is skipped with a warning (PCL stops parsing
 //     the header there);

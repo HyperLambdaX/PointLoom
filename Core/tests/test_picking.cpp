@@ -1,4 +1,4 @@
-// Picking the pivot (SPEC 7.3 / 8.7, SPEC 10 "拾取转动中心"). The GPU's ID
+// Picking the pivot (SPEC 7.3 / 8.7, SPEC 10 pivot picking). The GPU's ID
 // pass is played by the CPU reference picker, so the whole protocol runs:
 // request in the frame, readback through deliverPickReadback(), validation on
 // the main thread.
@@ -518,7 +518,7 @@ TEST_CASE("no point at the screen centre: the fallback distance (SPEC 8.7 levels
 }
 
 TEST_CASE("with automatic picking off, a rotation turns around the off-screen pivot", "[pick][engine][auto][settings]") {
-  // SPEC 8.7: "设置里可以关掉这个行为" (M7 Settings window).
+  // SPEC 8.7: this behaviour can be turned off in Settings (M7 Settings window).
   PickFixture f;
   ViewerSettings settings = f.engine->settings();
   settings.autoPickOffscreen = false;

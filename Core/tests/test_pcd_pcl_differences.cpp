@@ -1,5 +1,5 @@
 // Every documented difference from PCL 1.15's reader has a test here
-// (SPEC 8.1 "与 PCL 的差异", items D1-D18). Section names carry the item
+// (SPEC 8.1, differences from PCL, items D1-D18). Section names carry the item
 // numbers; keep the two lists in sync.
 
 #include <catch_amalgamated.hpp>

@@ -93,7 +93,7 @@ struct LoadJob {
     WaitingForMemory,  // admitted, waits until memory being freed is gone
     Decoding,          // on a decode thread
     Shrinking,         // copying into right-sized buffers (many invalid points, ADR-021)
-    Publishing,        // handed to the GPU backend ("上传中")
+    Publishing,        // handed to the GPU backend (uploading)
   };
 
   uint64_t id = 0;

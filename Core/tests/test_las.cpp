@@ -1,4 +1,4 @@
-// LAS reading (SPEC 8.1 "LAS 格式要点", SPEC 10): point formats 0-10 in every
+// LAS reading (SPEC 8.1 LAS format details, SPEC 10): point formats 0-10 in every
 // version that defines them, scale / offset, classification, 8 / 16-bit RGB,
 // withheld points, extra bytes, header variants and errors, LAZ judged from
 // the content, coordinate systems and units, precision, robustness.

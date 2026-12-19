@@ -1,5 +1,5 @@
 // Workspace, navigation and loading through the Engine (SPEC 8.3, 8.4 for
-// M2, SPEC 10 "导航和竞态", "刷新与改写检测"). Background jobs run on manual
+// M2, SPEC 10 navigation and races, refresh and rewrite detection). Background jobs run on manual
 // executors and time comes from a ManualClock, so every race is replayed
 // deterministically.
 

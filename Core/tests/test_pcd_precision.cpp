@@ -1,4 +1,4 @@
-// Reading precision (SPEC 10 "读取精度", ADR-002) and decode statistics.
+// Reading precision (SPEC 10 reading precision, ADR-002) and decode statistics.
 
 #include <catch_amalgamated.hpp>
 

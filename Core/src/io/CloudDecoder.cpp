@@ -31,7 +31,7 @@ uint64_t boundedRandom(SplitMix64& rng, uint64_t bound) noexcept {
   }
 }
 
-/// The shared decoding back end (SPEC 8.1 "读取层结构"): takes record batches
+/// The shared decoding back end (SPEC 8.1, reader layering): takes record batches
 /// from any format and writes the display buffers in block-shuffled order,
 /// then compacts them, builds the index map and the statistics.
 class DisplayBuilder {

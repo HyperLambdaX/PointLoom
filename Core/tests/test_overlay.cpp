@@ -1,4 +1,4 @@
-// Overlay mode in M5 (SPEC 8.8, SPEC 10 "多云", ADR-003 / ADR-016): display
+// Overlay mode in M5 (SPEC 8.8, SPEC 10 overlay, ADR-003 / ADR-016): display
 // toggles, the active cloud, ↑ / ↓ among the visible clouds, saving and
 // restoring the visible set, loading the visible clouds, the memory rules,
 // search, Reload Folder, Fit Visible and the By Cloud legend. Background jobs

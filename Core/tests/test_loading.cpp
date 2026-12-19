@@ -1,4 +1,4 @@
-// Loading in M4 (SPEC 8.4, SPEC 10 "内存预算", "导航和竞态", "压力测试"): the
+// Loading in M4 (SPEC 8.4, SPEC 10 memory budget, navigation and races, stress tests): the
 // load state machine, the cache, prefetching, the peak memory budget,
 // subsets, memory pressure, right-sized buffers, progress and the point
 // budget. Background jobs run on manual executors, time on a ManualClock.

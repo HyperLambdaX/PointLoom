@@ -1,4 +1,4 @@
-// Camera math (SPEC 8.7, 10 "相机数学"). All in double.
+// Camera math (SPEC 8.7, SPEC 10 camera math). All in double.
 
 #include <catch_amalgamated.hpp>
 #include <cmath>

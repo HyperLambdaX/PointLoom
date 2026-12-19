@@ -1,4 +1,4 @@
-// Robustness (SPEC 8.1 "健壮性", SPEC 10): damaged, truncated, lying or
+// Robustness (SPEC 8.1 robustness, SPEC 10): damaged, truncated, lying or
 // rewritten files only ever produce an error or a stale result; cancellation
 // returns quickly. The whole suite also runs under AddressSanitizer.
 

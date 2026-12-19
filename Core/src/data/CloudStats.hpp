@@ -1,6 +1,6 @@
 #pragma once
 
-// Statistics of a display cloud (SPEC 8.1 "统计量"), shared by the decoder
+// Statistics of a display cloud (SPEC 8.1, statistics), shared by the decoder
 // (every format) and the synthetic generator. All world coordinates are double.
 
 #include <cstdint>
@@ -16,7 +16,7 @@ namespace pointloom {
 /// spacing ~3.9 mm at 50 km). Empirical, not a guarantee.
 inline constexpr double kLargeLocalMagnitudeMetres = 50000.0;
 /// Above this source quantization the Inspector, the HUD and the file list
-/// show a hint (SPEC 8.1 第 7 点: strictly above 1 cm, with a relative
+/// show a hint (SPEC 8.1 item 7: strictly above 1 cm, with a relative
 /// tolerance, so the common LAS scale 0.01 does not count).
 inline constexpr double kCoarseQuantizationMetres = 0.01;
 inline constexpr double kCoarseQuantizationTolerance = 1e-6;
@@ -42,7 +42,7 @@ struct CloudStats {
   double sourceQuantization = 0.0;
   /// Largest |local coordinate| over the loaded points in the file's units:
   /// x / y (horizontal) and z (vertical) apart, because their units can differ
-  /// (SPEC 8.1 "坐标参考系"; geographic files have degrees and metres).
+  /// (SPEC 8.1, coordinate reference systems; geographic files have degrees and metres).
   double maxLocalHorizontal = 0.0;
   double maxLocalVertical = 0.0;
   /// The larger of the two in metres, converted like sourceQuantization; the

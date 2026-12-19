@@ -1,4 +1,4 @@
-// GPU picking (SPEC 7.3, SPEC 10 "拾取") and the precision test through the
+// GPU picking (SPEC 7.3, SPEC 10 picking) and the precision test through the
 // whole chain: PCD file -> reader -> Engine snapshot -> Metal.
 
 #include <catch_amalgamated.hpp>

@@ -1,6 +1,6 @@
 #pragma once
 
-// Format-neutral header (SPEC 8.1 "读取层结构"): what scanning, the workspace,
+// Format-neutral header (SPEC 8.1, reader layering): what scanning, the workspace,
 // loading, Dataset and the display decoder need from any point cloud file.
 //
 // `layout` describes the records in the PCD header structure, so one
@@ -36,7 +36,7 @@ struct FieldDescription {
   double offset[3] = {0.0, 0.0, 0.0};
 };
 
-/// What only a LAS header tells (SPEC 8.1 "LAS 格式要点", 9.4 Inspector).
+/// What only a LAS header tells (SPEC 8.1, LAS format details; 9.4 Inspector).
 struct LasInfo {
   uint8_t versionMajor = 1;
   uint8_t versionMinor = 2;
@@ -99,7 +99,7 @@ bool hasLasExtension(std::string_view fileName) noexcept;
 /// When the file could be stat'ed, out.revision() is set even on failure.
 ReadError readCloudHeader(const std::filesystem::path& path, CloudHeader& out);
 
-/// Spacing of the source coordinates in metres (SPEC 8.1 第 7 点): PCD float
+/// Spacing of the source coordinates in metres (SPEC 8.1 item 7): PCD float
 /// spacing at the largest magnitude of `sourceBounds` (1 for integers), LAS the
 /// scale; each axis converted with its unit, the largest of the three.
 double sourceQuantizationMetres(const CloudHeader& header, const Bounds3d& sourceBounds) noexcept;

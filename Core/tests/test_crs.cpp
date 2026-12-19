@@ -1,4 +1,4 @@
-// Coordinate reference systems (SPEC 8.1 "坐标参考系"): WKT 1 and 2 (projected,
+// Coordinate reference systems (SPEC 8.1, coordinate reference systems): WKT 1 and 2 (projected,
 // geographic, compound, bound, engineering), units and their sizes, and
 // malformed input. Only recognized: no EPSG database, no reprojection.
 

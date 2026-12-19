@@ -1,6 +1,6 @@
 #pragma once
 
-// Coordinate reference systems as LAS files declare them (SPEC 8.1 "坐标参考系"):
+// Coordinate reference systems as LAS files declare them (SPEC 8.1, coordinate reference systems):
 // GeoTIFF keys or WKT (1 and 2). Only recognized and shown: no EPSG database,
 // no reprojection, coordinates are never converted. The units label the
 // numbers in the UI; metresPerUnit only converts the source quantization.

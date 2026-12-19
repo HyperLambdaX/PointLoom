@@ -1,4 +1,4 @@
-// PCD header parsing (SPEC 8.1 "PCD 格式要点"): keywords, validation, roles,
+// PCD header parsing (SPEC 8.1, PCD format details): keywords, validation, roles,
 // warnings and the limits that keep every size computation bounded.
 
 #include <catch_amalgamated.hpp>

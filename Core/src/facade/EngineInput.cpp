@@ -79,7 +79,7 @@ void Engine::Impl::handlePointer(const PointerEvent& e) {
       press_.startY = e.y;
       press_.lastX = e.x;
       press_.lastY = e.y;
-      if (press_.mode == DragMode::Rotate) beginRotateOrZoom();  // "按下鼠标" starts a rotation
+      if (press_.mode == DragMode::Rotate) beginRotateOrZoom();  // mouse down starts a rotation
       break;
     case PointerKind::RightDown:
       settleCamera();

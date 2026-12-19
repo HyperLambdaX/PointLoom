@@ -1,12 +1,12 @@
 # macOS
 .DS_Store
 
-# 本地环境变量
+# Local environment variables
 .env
 .env.*
 !.env.example
 
-# Claude Code 本机设置
+# Claude Code local settings
 .claude/settings.local.json
 
 # Build output

@@ -1,4 +1,4 @@
-// Index map and Dataset (SPEC 8.2, SPEC 10 "索引映射"): display points map
+// Index map and Dataset (SPEC 8.2, SPEC 10 index mapping): display points map
 // back to source records, and the source can be re-read at full precision.
 
 #include <catch_amalgamated.hpp>

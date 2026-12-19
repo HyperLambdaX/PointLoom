@@ -1,4 +1,4 @@
-// PCD decoding against generated files (SPEC 10 "读取器"): the three DATA
+// PCD decoding against generated files (SPEC 10 readers): the three DATA
 // formats x F4 / F8 coordinates x field combinations x invalid points x CRLF
 // x organized clouds, plus empty / single / all-invalid clouds, subsets and
 // the block shuffle.

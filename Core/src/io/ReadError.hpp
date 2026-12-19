@@ -57,7 +57,7 @@ enum class HeaderWarningCode : uint8_t {
   DuplicateFieldName,  // the first field with this name is used
   FieldRoleIgnored,    // e.g. intensity with COUNT 2: kept in the field list, not displayed
   FieldDropped,        // COUNT 0: the field holds no data and was removed (as in PCL)
-  // LAS (SPEC 8.1 "LAS 格式要点")
+  // LAS (SPEC 8.1, LAS format details)
   PointFormatVersion,  // the point format is not defined for this LAS version; read anyway. token "1.2/6"
   VlrOverflow,         // a VLR runs past the point data; the remaining VLRs were not read
   VlrSkipped,          // a VLR (or the VLR area) beyond the size limit was not read; token = user id

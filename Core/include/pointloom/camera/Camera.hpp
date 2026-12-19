@@ -139,7 +139,7 @@ void resetOrientation(CameraState& cam, std::optional<double> principalYaw,
 double minZoomDistance(double activeRadius) noexcept;
 
 /// Eye position that puts `pivot` at the screen centre, keeping the
-/// orientation and the camera-to-pivot distance (SPEC 8.7 "更换转动中心并居中").
+/// orientation and the camera-to-pivot distance (SPEC 8.7, change pivot and center).
 Vec3d centeredEye(const CameraState& cam, Vec3d pivot) noexcept;
 
 /// True when no part of `bounds` can lie inside the view frustum: all eight

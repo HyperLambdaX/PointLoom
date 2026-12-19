@@ -61,7 +61,7 @@ struct DecodePlan {
 };
 
 /// Buffer sizes for `header`. With maxLoadedPoints < N only whole blocks are
-/// loaded, chosen at random with the shuffle seed (SPEC 8.1 超出内存预算).
+/// loaded, chosen at random with the shuffle seed (SPEC 8.1, exceeding memory budget).
 DecodePlan planDecode(const CloudHeader& header,
                       uint64_t maxLoadedPoints = std::numeric_limits<uint64_t>::max()) noexcept;
 

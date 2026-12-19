@@ -1,7 +1,7 @@
 import AppKit
 import PointLoomBridge
 
-/// Translates key presses into the core's keys (SPEC 8.5 "按键识别"). Pure, so
+/// Translates key presses into the core's keys (SPEC 8.5, key recognition). Pure, so
 /// it can be tested without NSEvent.
 enum KeyTranslation {
     enum KeyCode {

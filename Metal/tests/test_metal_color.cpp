@@ -1,4 +1,4 @@
-// GPU layout and colour (SPEC 7.4, SPEC 10 "布局与颜色"): known points land on
+// GPU layout and colour (SPEC 7.4, SPEC 10 layout and colour): known points land on
 // the expected pixels, colours come back unchanged (no double sRGB
 // conversion), every colour mode reads the right attribute, square and round
 // points, the background gradient and the overlay lines.

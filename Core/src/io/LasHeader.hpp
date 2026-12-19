@@ -1,6 +1,6 @@
 #pragma once
 
-// LAS 1.2-1.4 headers (SPEC 8.1 "LAS 格式要点"): the public header block, the
+// LAS 1.2-1.4 headers (SPEC 8.1, LAS format details): the public header block, the
 // VLRs and, in 1.4, the coordinate system EVLRs at the end of the file. The
 // point records become a binary record layout (CloudHeader::layout) that the
 // shared RecordReader reads; xyz = int32 * scale + offset.

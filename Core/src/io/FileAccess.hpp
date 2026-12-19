@@ -1,6 +1,6 @@
 #pragma once
 
-// File access for readers (SPEC 8.1 "读取方式", ADR-015): sequential pread()
+// File access for readers (SPEC 8.1, file reading, ADR-015): sequential pread()
 // in chunks, never mmap, plus the file revision used to detect files that
 // change while they are read.
 

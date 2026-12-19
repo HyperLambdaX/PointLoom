@@ -1,6 +1,6 @@
 #pragma once
 
-// Statistics shared by readers and generators (SPEC 8.1 "统计量" and ADR-002).
+// Statistics shared by readers and generators (SPEC 8.1, statistics, and ADR-002).
 
 #include <cstddef>
 #include <cstdint>
