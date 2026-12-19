@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fixed-interval switching (docs/perf.md, "Fixed-interval switching"): for
 # each format and interval, starts one measuring instance of a Release
-# measurement build (DEBUG compilation condition, see CLAUDE.md) with
+# measurement build (DEBUG compilation condition, see -a below) with
 # `-PointLoomBench cadence`, waits for it to quit and checks that no
 # PointLoom process is left before the next one. The instance switches back
 # and forth between two ready 8.5M-point files at a strict interval and logs
@@ -12,6 +12,9 @@
 #                                   [-f "las pcd"] [-i "110 165 320"] [-n SAMPLES] [-w WxH]
 #   -a  PointLoom.app of the measurement build
 #       (default: <repo>/build-xcode-release/Build/Products/Release/PointLoom.app)
+#       Build it with: xcodebuild -project PointLoom.xcodeproj -scheme PointLoom
+#       -configuration Release -derivedDataPath build-xcode-release
+#       SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG CODE_SIGNING_ALLOWED=NO build
 #   -g  pcdgen, only needed when DATA_DIR has no files yet (default: <repo>/build/Core/pcdgen)
 #   -d  test data; use empty folders or complete sets (default: $TMPDIR/pointloom-cadence-data):
 #       las/1..7.las  LAS 1.2 point format 3, 8.5M points (RGB, intensity, classification)
@@ -55,7 +58,7 @@ done
 running() { pgrep -x PointLoom > /dev/null 2>&1; }
 
 if [[ ! -x "${app}/Contents/MacOS/PointLoom" ]]; then
-  echo "measure_cadence: no App at ${app} (build the measurement build first, see CLAUDE.md)" >&2
+  echo "measure_cadence: no App at ${app} (build the measurement build first, see -h)" >&2
   exit 2
 fi
 if running; then

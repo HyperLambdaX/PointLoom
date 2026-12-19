@@ -181,12 +181,6 @@ build. The example checks and uploads only that image and its checksum.
 | `PointLoomMacBridge` (`MacBridge/`) | Objective-C++ | Swift interop and the MTKView renderer entry point. |
 | App (`App/`) | SwiftUI + a little AppKit | Windows, menus, input capture, text formatting. |
 
-## Documentation
-
-- `SPEC.md` – requirements and architecture (Chinese)
-- `docs/adr/` – architecture decision records (Chinese)
-- `docs/perf.md` – measured performance
-
 ## License
 
 PointLoom is released under the [MIT License](LICENSE).

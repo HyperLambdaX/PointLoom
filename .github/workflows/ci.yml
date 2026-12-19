@@ -11,6 +11,8 @@ concurrency:
 
 jobs:
   macos:
+    # CI runs in the public repository only; copies of it skip the job.
+    if: github.repository == 'HyperLambdaX/PointLoom'
     # Apple Silicon runner with Xcode 26.x: verifies the "Xcode 26+" floor.
     runs-on: macos-26
     timeout-minutes: 45
