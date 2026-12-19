@@ -67,6 +67,15 @@ download quarantine flag in Terminal before the first launch:
 xattr -dr com.apple.quarantine /Applications/PointLoom.app
 ```
 
+Each release is built by GitHub Actions from its version tag. To check that a
+download is the image built from this repository, verify its checksum and its
+build provenance with the [GitHub CLI](https://cli.github.com):
+
+```sh
+shasum -a 256 -c PointLoom-<version>-macOS-arm64.dmg.sha256
+gh attestation verify PointLoom-<version>-macOS-arm64.dmg -R HyperLambdaX/PointLoom
+```
+
 ## Keyboard and mouse
 
 | Key | Action |
@@ -161,7 +170,8 @@ scripts/package_dmg.sh --background-only  # optional 1x and 2x TIFF preview
 
 The app in the image is signed ad hoc with the hardened runtime and is not
 notarized. Images built on your Mac end in `-adhoc.dmg` to keep them apart
-from published ones.
+from published ones, which the release workflow
+(`.github/workflows/release.yml`) builds from a version tag.
 
 With a Developer ID Application identity and a `notarytool` Keychain profile
 named `PointLoom-Notary` (or set `POINTLOOM_NOTARY_PROFILE`), the following

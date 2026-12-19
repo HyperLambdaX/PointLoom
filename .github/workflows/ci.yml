@@ -2,8 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    # Release candidates on ci/release-* are tested by release.yml, which calls this workflow.
+    branches: ["**", "!ci/release-*"]
   pull_request:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,7 +19,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Toolchain versions
         run: |

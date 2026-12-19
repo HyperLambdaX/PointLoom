@@ -7,6 +7,7 @@ usage() {
   cat <<'HELP'
 From the PointLoom checkout:
   bash scripts/package_dmg.sh                   # private ad hoc test build
+  bash scripts/package_dmg.sh --release         # same, named for publishing (release workflow)
   bash scripts/package_dmg.sh --background-only # export the multi-resolution TIFF
   bash scripts/package_dmg.sh --notarize        # Developer ID + submit DMG to Apple
 
@@ -24,7 +25,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 out="$root/dist"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --notarize|--background-only)
+    --notarize|--background-only|--release)
       [[ "$mode" == adhoc ]] || fail 'Select just one build mode.'
       mode="${1#--}" ;;
     -o|--output)
@@ -164,7 +165,8 @@ if [[ "$mode" == notarize ]]; then
   # helpers are embedded later, sign those first, then sign the app.
   codesign --force --sign "$identity" --timestamp --options runtime "$app"
 else
-  base="$base-adhoc"
+  # Only the release workflow builds images named for publishing.
+  [[ "$mode" == release ]] || base="$base-adhoc"
   codesign --force --sign - --options runtime "$app"
 fi
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -187,6 +189,9 @@ ditto "$app" "$mount/PointLoom.app"
 ln -s /Applications "$mount/Applications"
 cp "$tiff" "$mount/.background.tiff"
 layout_tool write "$mount"
+# macOS may log file events on the writable volume. The log is not part of
+# the image.
+rm -rf "$mount/.fseventsd"
 detach_image || fail 'Cannot detach staging image.'
 hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$image"
 
@@ -216,6 +221,9 @@ fi
 # Re-open the final image, including after signing. Check the actual payload.
 hdiutil verify "$image"
 attach_image -readonly "$image"
+entries="$(ls -A "$mount" | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$entries" == ".DS_Store .background.tiff Applications PointLoom.app " ]] ||
+  fail "Unexpected entries in the image: $entries"
 [[ -L "$mount/Applications" && "$(readlink "$mount/Applications")" == /Applications ]] ||
   fail 'Applications must be a symlink to /Applications.'
 cmp "$tiff" "$mount/.background.tiff"
@@ -229,6 +237,8 @@ mv -f "$image.sha256" "$out/$name.sha256"
 printf '\n%s\n%s\n' "$out/$name" "$out/$name.sha256"
 if [[ "$mode" == adhoc ]]; then
   echo 'Local test image. Ad hoc signature, no Apple notarization.'
+elif [[ "$mode" == release ]]; then
+  echo 'Release image. Ad hoc signature, no Apple notarization.'
 else
   echo 'Signed and notarized. Check the Finder window on another Mac before publishing.'
 fi

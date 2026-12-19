@@ -1,0 +1,202 @@
+name: Release
+
+# A version tag (vX.Y.Z) builds the disk image, attests where it was built,
+# checks that the app starts on macOS 15 and prepares a draft release for the
+# maintainer to publish. A ci/release-* branch or a manual run does the same
+# without the draft and names the image -adhoc: a release candidate.
+on:
+  push:
+    tags: ["v*"]
+    branches: ["ci/release-*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The Xcode the maintainer builds and checks the app with.
+  XCODE_VERSION: "27.3"
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    if: github.repository == 'HyperLambdaX/PointLoom'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image: ${{ steps.package.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Version and tag
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^ *CFBundleShortVersionString: *"\(.*\)" *$/\1/p' project.yml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected version '$version' in project.yml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match version $version in project.yml"; exit 1; }
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tagged commit is not on main"; exit 1; }
+          fi
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+          sw_vers
+          xcodebuild -version
+          cmake --version
+
+      - name: Metal Toolchain
+        run: |
+          if ! xcrun -sdk macosx metal --version > /dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build the disk image
+        id: package
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            scripts/package_dmg.sh --release
+          else
+            scripts/package_dmg.sh
+          fi
+          image="$(cd dist && ls PointLoom-*.dmg)"
+          [[ -f "dist/$image" && -f "dist/$image.sha256" ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the disk image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ steps.package.outputs.image }}
+
+      - name: Upload the disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: disk-image
+          path: |
+            dist/${{ steps.package.outputs.image }}
+            dist/${{ steps.package.outputs.image }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The app declares macOS 15 as its minimum. This only shows that it starts
+  # there and opens a point cloud; it does not replace a walk through the UI.
+  smoke-macos-15:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: disk-image
+          path: dist
+
+      - name: Install from the disk image and open a point cloud
+        run: |
+          set -euo pipefail
+          sw_vers
+          image="$(ls dist/PointLoom-*.dmg)"
+          (cd dist && shasum -a 256 -c "$(basename "$image").sha256")
+          volume="$RUNNER_TEMP/volume"
+          mkdir -p "$volume" smoke "$RUNNER_TEMP/sample"
+          hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$volume" "$image" > /dev/null
+          [[ -L "$volume/Applications" ]]
+          app="$RUNNER_TEMP/PointLoom.app"
+          ditto "$volume/PointLoom.app" "$app"
+          hdiutil detach "$volume" > /dev/null
+          codesign --verify --deep --strict "$app"
+          echo "Minimum system: $(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")"
+
+          printf '%s\n' '# .PCD v0.7 - Point Cloud Data file format' 'VERSION 0.7' \
+            'FIELDS x y z' 'SIZE 4 4 4' 'TYPE F F F' 'COUNT 1 1 1' 'WIDTH 8' 'HEIGHT 1' \
+            'VIEWPOINT 0 0 0 1 0 0 0' 'POINTS 8' 'DATA ascii' \
+            '0 0 0' '1 0 0' '0 1 0' '1 1 0' '0 0 1' '1 0 1' '0 1 1' '1 1 1' > "$RUNNER_TEMP/sample/smoke.pcd"
+          open -n -a "$app" "$RUNNER_TEMP/sample/smoke.pcd"
+
+          # The app lists a file under Open Recent only after the engine opened it.
+          opened=no
+          for _ in $(seq 1 30); do
+            sleep 2
+            pgrep -x PointLoom > /dev/null || break
+            recent="$(defaults read io.github.hyperlambdax.pointloom PointLoomRecentItems 2> /dev/null || true)"
+            if [[ "$recent" == *smoke.pcd* ]]; then opened=yes; break; fi
+          done
+          sleep 3
+          screencapture -x smoke/macos-15.png || true
+          running=no
+          if pgrep -x PointLoom > /dev/null; then running=yes; fi
+          crashed=no
+          for report in "$HOME"/Library/Logs/DiagnosticReports/PointLoom*; do
+            if [[ -e "$report" ]]; then crashed=yes; cp "$report" smoke/; fi
+          done
+          pkill -x PointLoom || true
+          echo "opened=$opened running=$running crashed=$crashed"
+          [[ "$opened" == yes && "$running" == yes && "$crashed" == no ]]
+
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-macos-15
+          path: smoke/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: [test, build, smoke-macos-15]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: disk-image
+          path: dist
+
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          (cd dist && sha256sum -c "$IMAGE.sha256")
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          if [[ -f CHANGELOG.md ]]; then
+            awk -v v="$VERSION" 'index($0, "## ") == 1 { on = index($0, v) > 0; next } on' CHANGELOG.md > "$notes"
+          fi
+          [[ -s "$notes" ]] || echo "PointLoom $VERSION" > "$notes"
+          if draft="$(gh release view "$tag" --json isDraft -q .isDraft 2> /dev/null)"; then
+            [[ "$draft" == true ]] || { echo "::error::release $tag is already published"; exit 1; }
+            gh release upload "$tag" "dist/$IMAGE" "dist/$IMAGE.sha256" --clobber
+          else
+            gh release create "$tag" --draft --verify-tag --title "PointLoom $VERSION" \
+              --notes-file "$notes" "dist/$IMAGE" "dist/$IMAGE.sha256"
+          fi
