@@ -64,14 +64,12 @@ final class DebugBench {
             return result
         }
         var rng = SystemRandomNumberGenerator()
-        model.setCacheEnabled(false)
-        select(row: 0)
-        guard await waitUntilIdle() else {
-            result.error = "The first file did not load."
+        let first = model.rows[0].id
+        defer { model.setCacheEnabled(true) }
+        guard let baseline = await uncachedMemory(for: first) else {
+            result.error = "Could not measure initial memory for file \(first). \(memoryState)"
             return result
         }
-        await settleMemory()  // dropped clouds count until the GPU lets go of them
-        let baseline = model.snapshot.perf.memoryInUseBytes
         model.setCacheEnabled(true)
         let budget = model.snapshot.perf.memoryBudgetBytes
         var peak = baseline
@@ -111,16 +109,14 @@ final class DebugBench {
                 result.pickLatencies.append(p.lastPickMs)
             }
         }
-        select(row: 0)
-        _ = await waitUntilIdle()
-        model.setCacheEnabled(false)
-        await settleMemory()
-        let end = model.snapshot.perf.memoryInUseBytes
-        model.setCacheEnabled(true)
+        guard let end = await uncachedMemory(for: first) else {
+            result.error = "Could not measure final memory for file \(first). \(memoryState)"
+            return result
+        }
         result.operations = operations
         result.baselineBytes = baseline
         result.endBytes = end
-        result.peakBytes = peak
+        result.peakBytes = max(peak, end)
         result.budgetBytes = budget
         return result
     }
@@ -423,7 +419,10 @@ final class DebugBench {
             if !wasOverlay { model.setOverlayMode(false) }
             return "Not every cloud loaded (memory budget?)."
         }
-        await settleMemory()
+        guard await waitUntil(timeout: 5, { self.memoryDrained }) else {
+            if !wasOverlay { model.setOverlayMode(false) }
+            return "Could not measure overlay memory. \(memoryState)"
+        }
         let perf = model.snapshot.perf
         let memory = "\(Formatting.bytes(perf.memoryInUseBytes)) of \(Formatting.bytes(perf.memoryBudgetBytes))"
         let rotation = await rotation(seconds: seconds)
@@ -507,22 +506,30 @@ final class DebugBench {
         return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
     }
 
-    /// Waits until the memory in use stopped changing for 200 ms (released
-    /// buffers are freed once the frames using them completed).
-    private func settleMemory() async {
-        var last = model.snapshot.perf.memoryInUseBytes
-        var quietSince = Date()
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
-            let now = model.snapshot.perf.memoryInUseBytes
-            if now != last {
-                last = now
-                quietSince = Date()
-            } else if Date().timeIntervalSince(quietSince) > 0.2 {
-                return
-            }
+    /// Compare the same displayed file after all cancelled jobs and deferred GPU
+    /// releases have drained. A flat byte count alone cannot establish this.
+    private func uncachedMemory(for file: UInt64) async -> UInt64? {
+        model.setCacheEnabled(false)
+        model.selectFile(file, fitActive: false)
+        let ready = await waitUntil(timeout: 30) {
+            let s = self.model.snapshot
+            return s.hud.selected == file && s.hud.displayed == file && s.hud.requested == 0
+                && (s.hud.status == .Idle || s.hud.status == .Subset)
+                && self.memoryDrained
         }
+        return ready ? model.snapshot.perf.memoryInUseBytes : nil
+    }
+
+    private var memoryDrained: Bool {
+        let p = model.snapshot.perf
+        return p.cachedClouds == 0 && p.memoryReservedBytes == 0 && p.memoryTransientBytes == 0
+    }
+
+    private var memoryState: String {
+        let s = model.snapshot
+        return "Selected \(s.hud.selected), displayed \(s.hud.displayed), requested \(s.hud.requested), "
+            + "status \(s.hud.status.rawValue), cached \(s.perf.cachedClouds), used \(s.perf.memoryInUseBytes), "
+            + "reserved \(s.perf.memoryReservedBytes), transient \(s.perf.memoryTransientBytes) bytes."
     }
 
     private func waitUntilIdle(timeout: Double = 30) async -> Bool {

@@ -511,6 +511,7 @@ struct PerfInfo {
   uint64_t lastFramePoints = 0;    // points drawn by the last frame (the point budget while moving)
   uint64_t memoryInUseBytes = 0;   // used: allocations (including those the GPU still holds) + index maps
   uint64_t memoryReservedBytes = 0;  // reserved for running decodes
+  uint64_t memoryTransientBytes = 0;  // part of used + reserved still awaiting release or cancellation
   uint64_t memoryBudgetBytes = 0;
   uint32_t cachedClouds = 0;       // clouds kept in the cache (not on screen)
   double lastLoadMs = 0.0;    // from the switch to the file until its cloud was ready

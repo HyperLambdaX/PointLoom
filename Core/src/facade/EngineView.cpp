@@ -533,6 +533,7 @@ UiSnapshot Engine::Impl::snapshot() const {
   fillInspector(s.inspector);
   s.perf.memoryInUseBytes = ledger_.usedBytes();
   s.perf.memoryReservedBytes = ledger_.reservedBytes();
+  s.perf.memoryTransientBytes = transientBytes();
   s.perf.memoryBudgetBytes = ledger_.budget();
   s.perf.cachedClouds = static_cast<uint32_t>(cache_.size());
   s.perf.lastFramePoints = lastFramePoints_;
