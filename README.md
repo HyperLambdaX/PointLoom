@@ -42,14 +42,17 @@ clouds sit kilometres apart at UTM-scale coordinates.
 
 ## Download and first launch
 
-Download `PointLoom-<version>-macOS-arm64.zip` from
-[Releases](https://github.com/HyperLambdaX/PointLoom/releases), unzip it and
-move `PointLoom.app` to Applications. It needs macOS 15 or later on Apple
-Silicon.
+PointLoom requires macOS 15 or later on Apple Silicon.
 
-The app is not notarized yet, so macOS blocks it the first time. Open it once,
-then go to **System Settings ▸ Privacy & Security** and click **Open Anyway**
-next to the message about PointLoom.
+1. Download `PointLoom-<version>-macOS-arm64.dmg` from
+   [Releases](https://github.com/HyperLambdaX/PointLoom/releases) when available.
+2. Double-click the disk image. In the Finder window, drag **PointLoom** on
+   the left into **Applications** on the right.
+3. Wait for the copy to finish, eject the **PointLoom** volume in Finder,
+   then open **PointLoom** from **Applications**.
+
+Files ending in `-adhoc.dmg` are local test builds. They have not been
+notarized by Apple.
 
 ## Keyboard and mouse
 
@@ -130,15 +133,44 @@ cmake --build build-core-only -j
 ctest --test-dir build-core-only --output-on-failure
 ```
 
-### Packaging a release
+### Packaging a disk image
+
+Run these commands on macOS with Python 3 and the build tools above.
+The script builds the Release app, checks the executable and licences,
+then copies the app directly into a read-only disk image with a Retina
+background and an Applications shortcut. It verifies the image, layout and
+app signature before writing the DMG and its SHA-256 file to `dist/`.
 
 ```sh
-scripts/package_release.sh            # dist/PointLoom-<version>-macOS-arm64.zip and .sha256
+scripts/package_dmg.sh                    # local test build ending in -adhoc.dmg
+scripts/package_dmg.sh --background-only  # optional 1x and 2x TIFF preview
 ```
 
-The script builds the standard Release configuration (no Debug menu), signs
-the app ad hoc and zips it. Upload the zip to GitHub Releases, for example
-with `gh release create v<version> dist/PointLoom-<version>-macOS-arm64.zip*`.
+For distribution, configure a Developer ID Application identity and a
+`notarytool` Keychain profile named `PointLoom-Notary` (or set
+`POINTLOOM_NOTARY_PROFILE`). The following command signs the app and image,
+submits the DMG to Apple, and staples and validates the ticket. It does not
+publish to GitHub.
+
+```sh
+scripts/package_dmg.sh --notarize
+```
+
+After testing the notarized DMG on a second Mac, a maintainer can use the
+GitHub CLI to prepare a draft release. Set the version to match the tested
+build. The example checks and uploads only that image and its checksum.
+
+```sh
+(
+  set -eu
+  version=0.1.0
+  image="PointLoom-${version}-macOS-arm64.dmg"
+  cd dist
+  shasum -a 256 -c "$image.sha256"
+  xcrun stapler validate "$image"
+  gh release create "v$version" --draft --title "PointLoom $version" "$image" "$image.sha256"
+)
+```
 
 ## Architecture
 
