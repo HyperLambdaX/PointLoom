@@ -346,7 +346,12 @@ void Engine::Impl::tryStartWaiting() {
         if (transientBytes() || std::any_of(jobs_.begin(), jobs_.end(), [](const auto& other) {
               return other->running() || other->phase == LoadJob::Phase::Publishing;
             })) return;
-        if (!admit(*job)) continue;
+        if (!admit(*job)) {
+          // GPU releases and point reads can wake the queue without a
+          // jobEnded() call. A refused layer must still free its slot.
+          if (role == LoadJob::Role::Visible) scheduleVisibleLoads();
+          continue;
+        }
         if (!fits()) return;  // wait for the evicted buffers to be released
       }
       startDecode(*job);

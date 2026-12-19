@@ -685,11 +685,13 @@ TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the 
   }
   SECTION("an overlay load waiting for a pick cannot get stuck behind a smaller cloud") {
     const bool requestLarge = GENERATE(false, true);
-    CAPTURE(requestLarge);
+    const bool finishSmallFirst = !requestLarge && GENERATE(false, true);
+    CAPTURE(requestLarge, finishSmallFirst);
     f.engine->debugSetCacheEnabled(false);
     std::filesystem::copy_file(f.file("a.pcd"), f.file("b.pcd"));
     spec.width = 130;
     writePcd(f.file("c.pcd"), spec, fieldValue);
+    if (finishSmallFirst) writePcd(f.file("d.pcd"), spec, fieldValue);
     f.engine->perform(Action::ReloadFolder);
     f.pump();
     REQUIRE(f.key(Key::O));
@@ -707,8 +709,20 @@ TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the 
     REQUIRE(f.impl().loadInFlight());
     REQUIRE(f.decode.pending() == 0);
     REQUIRE(ledger.reservedBytes() == need);
-    if (requestLarge) f.engine->setVisible(small, true);
-    else f.engine->selectFile(small, false);
+    if (requestLarge) {
+      f.engine->setVisible(small, true);
+    } else {
+      if (finishSmallFirst) f.engine->setVisible(f.idOf("d.pcd"), true);
+      f.engine->selectFile(small, false);
+      if (finishSmallFirst) {
+        // C publishes before the pick finishes. When the pick releases its
+        // buffers and B is refused, D must still get the next decode slot.
+        REQUIRE(f.decode.runNext());
+        f.engine->processPendingEvents();
+        REQUIRE(f.snap().hud.displayed == small);
+        REQUIRE(ledger.reservedBytes() == need);
+      }
+    }
     CHECK(ledger.committedBytes() <= ledger.budget());
     f.pump();
     const auto hud = f.snap().hud;
@@ -721,6 +735,7 @@ TEST_CASE("compressed point inspection reserves one LZF peak and keeps only the 
     CHECK(visible.contains(f.idOf("a.pcd")));
     CHECK(visible.contains(small));
     CHECK(visible.contains(large) == requestLarge);
+    if (finishSmallFirst) CHECK(visible.contains(f.idOf("d.pcd")));
     CHECK(f.frame().clouds.size() == visible.size());
     if (!requestLarge) CHECK(hud.toast.kind == ToastKind::NotEnoughMemory);
     CHECK(ledger.committedBytes() <= ledger.budget());
