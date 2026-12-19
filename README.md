@@ -51,8 +51,21 @@ PointLoom requires macOS 15 or later on Apple Silicon.
 3. Wait for the copy to finish, eject the **PointLoom** volume in Finder,
    then open **PointLoom** from **Applications**.
 
-Files ending in `-adhoc.dmg` are local test builds. They have not been
-notarized by Apple.
+PointLoom is not notarized by Apple yet, so macOS blocks it the first time
+you open each new version:
+
+1. When macOS says it cannot verify PointLoom, click **Done**.
+2. Open **System Settings ▸ Privacy & Security**, scroll down to **Security**
+   and click **Open Anyway** next to the message about PointLoom. The button
+   is there for about an hour after the blocked launch.
+3. Confirm when asked and enter your login password.
+
+After that PointLoom opens like any other app. Alternatively, clear the
+download quarantine flag in Terminal before the first launch:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/PointLoom.app
+```
 
 ## Keyboard and mouse
 
@@ -146,30 +159,17 @@ scripts/package_dmg.sh                    # local test build ending in -adhoc.dm
 scripts/package_dmg.sh --background-only  # optional 1x and 2x TIFF preview
 ```
 
-For distribution, configure a Developer ID Application identity and a
-`notarytool` Keychain profile named `PointLoom-Notary` (or set
-`POINTLOOM_NOTARY_PROFILE`). The following command signs the app and image,
-submits the DMG to Apple, and staples and validates the ticket. It does not
-publish to GitHub.
+The app in the image is signed ad hoc with the hardened runtime and is not
+notarized. Images built on your Mac end in `-adhoc.dmg` to keep them apart
+from published ones.
+
+With a Developer ID Application identity and a `notarytool` Keychain profile
+named `PointLoom-Notary` (or set `POINTLOOM_NOTARY_PROFILE`), the following
+command signs the app and image, submits the DMG to Apple, and staples and
+validates the ticket. Releases do not use it yet.
 
 ```sh
 scripts/package_dmg.sh --notarize
-```
-
-After testing the notarized DMG on a second Mac, a maintainer can use the
-GitHub CLI to prepare a draft release. Set the version to match the tested
-build. The example checks and uploads only that image and its checksum.
-
-```sh
-(
-  set -eu
-  version=0.1.0
-  image="PointLoom-${version}-macOS-arm64.dmg"
-  cd dist
-  shasum -a 256 -c "$image.sha256"
-  xcrun stapler validate "$image"
-  gh release create "v$version" --draft --title "PointLoom $version" "$image" "$image.sha256"
-)
 ```
 
 ## Architecture
