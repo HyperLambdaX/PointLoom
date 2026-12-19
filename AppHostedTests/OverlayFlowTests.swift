@@ -178,6 +178,37 @@ final class OverlayFlowTests: XCTestCase {
         }, "The window should accommodate all three columns when reopening the inspector")
     }
 
+    /// The inspector's column is reserved while it is open or sliding out and
+    /// released afterwards, however quickly it is toggled.
+    func testInspectorReserveFollowsRapidToggles() throws {
+        let model = try XCTUnwrap(AppDelegate.model)
+        let window = try XCTUnwrap(wait { NSApp.windows.first { $0.isVisible && Self.metalView(in: $0) != nil } })
+        let shown = model.contentState.inspectorVisible
+        defer {
+            if shown != model.contentState.inspectorVisible { model.perform(.ToggleInspector) }
+            XCTAssertTrue(spin(timeout: 3) { model.inspectorReserved == shown })
+        }
+        if shown { model.perform(.ToggleInspector) }
+        XCTAssertTrue(spin(timeout: 3) { !model.inspectorReserved && window.contentMinSize.width <= 800 })
+
+        // Open, close, open and close again without a frame in between.
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(model.inspectorReserved, "Reserve the column as soon as the inspector opens")
+        for _ in 0..<3 { model.perform(.ToggleInspector) }
+        XCTAssertFalse(model.contentState.inspectorVisible)
+        XCTAssertTrue(spin(timeout: 3) { !model.inspectorReserved && window.contentMinSize.width <= 800 },
+                      "Release the column once the inspector has closed")
+
+        // Close and reopen at once: the pending release must not win.
+        model.perform(.ToggleInspector)
+        model.perform(.ToggleInspector)
+        model.perform(.ToggleInspector)
+        XCTAssertTrue(model.contentState.inspectorVisible)
+        _ = spin(timeout: 0.6) { false }
+        XCTAssertTrue(model.inspectorReserved)
+        XCTAssertGreaterThanOrEqual(window.contentMinSize.width, 956)
+    }
+
     // MARK: - Helpers
 
     private func spin(timeout: TimeInterval = 20, until condition: () -> Bool) -> Bool {

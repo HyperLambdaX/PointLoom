@@ -1,3 +1,4 @@
+import AppKit
 import CxxStdlib
 import Dispatch
 import Foundation
@@ -181,6 +182,12 @@ final class EngineModel {
     private(set) var menuState = MenuState()
     private(set) var toolbarState = ToolbarState()
     private(set) var contentState = ContentState()
+    /// The inspector's column stays reserved until it has slid out. Kept here,
+    /// where every visibility change arrives in order: a SwiftUI task keyed on
+    /// the visibility can start late or run after its successor, which left
+    /// the column reserved when the inspector was toggled twice within a frame.
+    private(set) var inspectorReserved = false
+    @ObservationIgnored private var inspectorRelease: Task<Void, Never>?
     private(set) var hasMetal = false
     private(set) var engineAvailable = false
     var canvasBackground: CanvasBackground = .auto {
@@ -735,7 +742,25 @@ final class EngineModel {
         content.pickingPivot = s.pickingPivot
         let name = String(s.workspaceName)
         content.title = name.isEmpty ? "PointLoom" : name
+        if content.inspectorVisible != contentState.inspectorVisible { reserveInspector(content.inspectorVisible) }
         if content != contentState { contentState = content }
+    }
+
+    private func reserveInspector(_ visible: Bool) {
+        inspectorRelease?.cancel()
+        inspectorRelease = nil
+        if visible {
+            inspectorReserved = true
+        } else if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            inspectorReserved = false
+        } else if inspectorReserved {
+            // Matches the 0.25 s slide in ContentView.
+            inspectorRelease = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(260))
+                guard let self, !Task.isCancelled, !self.contentState.inspectorVisible else { return }
+                self.inspectorReserved = false
+            }
+        }
     }
 
     /// Re-arms the single one-shot timer for the engine's next deadline.

@@ -12,12 +12,11 @@ struct ContentView: View {
     @State private var dropTargeted = false
     @State private var sidebarWidth: CGFloat = 260
     @State private var sidebar = PanelMotion(open: true)
-    @State private var inspectorReserved = false
 
     var body: some View {
         let shown = model.contentState.inspectorVisible
         let leading = sidebar.reserved ? sidebarWidth + Panel.margin : 0
-        let trailing = inspectorReserved || shown ? Panel.inspectorWidth + Panel.margin : 0
+        let trailing = model.inspectorReserved || shown ? Panel.inspectorWidth + Panel.margin : 0
         let canvasScheme: ColorScheme = model.resolvedCanvasTheme(systemIsDark: colorScheme == .dark) == .Dark ? .dark : .light
         GeometryReader { geometry in
             let titleHeight: CGFloat = 52
@@ -79,23 +78,10 @@ struct ContentView: View {
         .background(WindowChrome())
         .navigationTitle(model.contentState.title)
         .onAppear {
-            inspectorReserved = shown
             model.syncCanvasTheme(systemIsDark: colorScheme == .dark)
         }
         .onChange(of: colorScheme) { _, scheme in model.syncCanvasTheme(systemIsDark: scheme == .dark, drawNow: true) }
         .onChange(of: model.canvasBackground) { _, _ in model.syncCanvasTheme(systemIsDark: colorScheme == .dark, drawNow: true) }
-        .task(id: shown) {
-            if shown {
-                inspectorReserved = true
-            } else {
-                if !reduceMotion {
-                    try? await Task.sleep(for: .milliseconds(260))
-                }
-                if !Task.isCancelled {
-                    inspectorReserved = false
-                }
-            }
-        }
         .dropDestination(for: URL.self) { urls, _ in
             guard urls.contains(where: { opener.canOpen($0) }) else { return false }
             let zone: WorkspaceOpener.DropZone = model.contentState.hasWorkspace ? .viewport : .emptyHome
