@@ -45,7 +45,7 @@
   <span class="tag blocked">需要条件</span>需要硬件或数据
   <span class="tag done">已完成</span>只作记录
 </p>
-<p class="meta">最后更新：2026-12-17。M7 四个阶段和审阅修正（PR #6–#10）都已合进 <code>main</code>。</p>
+<p class="meta">2026-12-19 更新。M7 四个阶段和审阅修正（PR #6–#10）都已合进 <code>main</code>。<a href="#m7-followup">跳到 PR #15–#20 和 P0 修复的实机复测</a>。</p>
 
 <h2>一、审阅 PR #4 / #5 时发现的问题</h2>
 
@@ -229,11 +229,11 @@
       <li>Rotation step 改成 15°：按一下 ← 转 15°；按住仍是平滑连续旋转。</li>
       <li>Pivot marker 改成 Always Show：转动中心标记一直显示（在视锥内时）；改回 Show Briefly 后照常淡出。</li>
       <li>关掉 "Pick the screen center when the pivot is off screen"：把转动中心平移出屏幕后再旋转，直接绕原转动中心转（可能甩出画面，这是预期）；打开时先拾取屏幕中央。</li>
-      <li>Smart framing threshold 调小（比如 0.5）：切换到相邻的文件也会自动取景；调大则更多保持视角。</li>
+      <li>先把 Camera on switch 设为 Smart，再调小 Smart framing threshold（比如 0.5）。在两份点云间切换时更容易自动取景，调大则更容易保持视角。</li>
       <li>Memory budget 调到最小（256 MB）：性能面板的总额跟着变，切换文件仍正常（大文件按 8.4 加载子集）。</li>
       <li>Points per frame while moving 调小（比如 0.5 million）：按住 ← 时性能面板的每帧点数随之变小。</li>
       <li>Camera on switch 和 Inspector 里的 Camera on Switch 同步。</li>
-      <li>退出再打开：全部保留；Restore Defaults 后恢复默认（Camera on switch 回到 Smart，自动刷新打开）。</li>
+      <li>退出再打开后设置保留。2026-12-17 验收时，Restore Defaults 会恢复 Smart 并打开自动刷新。PR #19 已把默认值改为 Always Frame，见第五节。</li>
     </ol>
   </div>
 </div>
@@ -278,6 +278,124 @@
 <div class="item" data-id="m7-4-readme">
   <input type="checkbox"><span class="title">README 截图和内容</span><span class="tag todo">待测</span>
   <div class="body">README 里留了截图的位置（深色和浅色画布各一张，放在 <code>docs/images/</code>），先空着，维护者之后截图给我再补（2026-12-17）。也请通读一遍 README 的功能介绍和快捷键表。</div>
+</div>
+
+<h2 id="m7-followup">五、PR #15–#20 和 P0 修复的实机复测</h2>
+<p class="note">2026-12-19 已在本机用合成样例验证普通视角切换、⌥P、⌘R、Show in Finder 及文件监听。自动化覆盖了三处拖放的处理逻辑和分组折叠。手验优先看实体鼠标和触控板的手感、实际拖放提示和悬停路径。下列各项覆盖更多场景，完成整项后再勾选。</p>
+<p class="note">用包含修复的 Release 包，在本机临时目录准备 A、B 两个文件夹和目录外的独立文件 C。选同一坐标系、形状和点数容易区分的点云。只覆盖、删除测试副本。记录版本、macOS、输入设备和异常复现步骤，没实际跑到的项目留空。</p>
+
+<h3>旋转、平移和转动中心</h3>
+
+<div class="item" data-id="m7-18-rotation">
+  <input type="checkbox"><span class="title">#18 / #19　默认设置、鼠标和触控板旋转手感</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>记下原设置。⌘, 打开设置，点 Restore Defaults。Camera 下应为 Trackball、Rotation sensitivity 1.00×、Camera on switch 为 Always Frame，Folder 下自动刷新开启。</li>
+      <li>在近俯视视角，从画面上半部向右拖，再反向、斜向拖。分别用鼠标左键拖动和实体触控板双指轻扫，确认点云跟手，换向时没有突跳或漂移。</li>
+      <li>从同一视角做等距离短拖，比较 0.25×、1.00×、3.00×，转角应依次变大。改成 Turntable 和非默认灵敏度，退出重开确认保留。两种模式下 ← / → 都绕世界 Z 轴旋转。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-18-switch">
+  <input type="checkbox"><span class="title">#18　切换旋转方式时视点、缩放和转动中心稳定</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>在 Turntable 的普通斜视角双击偏离画面中心的点，缩放后记住地标位置。切到 Trackball，不拖动再切回。画面不跳，继续旋转仍绕同一个点。</li>
+      <li>在 Trackball 下沿视口边缘拖出明显滚转，再切回 Turntable。滚转会归平，接近垂直时俯仰角也可能受限。确认没有重新取景、缩放或重置转动中心。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-19-pan">
+  <input type="checkbox"><span class="title">#19　实体触控板按下拖动和鼠标右键平移</span><span class="tag todo">待测</span>
+  <div class="body">在系统设置启用双指辅助点按。用两指按下触控板并保持按下拖动，对比鼠标右键拖动和 Shift + 左键拖动。横向、纵向、折返都只平移，松手即停，无突跳或菜单干扰。松开再双指轻扫应恢复旋转。</div>
+</div>
+
+<div class="item" data-id="m7-19-reset-pivot">
+  <input type="checkbox"><span class="title">#19　⌥P 重置转动中心，画面保持原位</span><span class="tag todo">待测</span>
+  <div class="body">在 Camera 下设 Pivot marker 为 Always Show。用 P 点选偏心点，再按 ⌥P，标记回到活动点云中心，画面不移动。再分别在 P 等待点选时、按住 ⌥ 双击偏心点的居中动画途中按 ⌥P。等待数秒，确认没有继续居中或被迟到的拾取结果拉回原点。旋转验证新中心。</div>
+</div>
+
+<h3>多来源工作区</h3>
+
+<div class="item" data-id="m7-17-drop">
+  <input type="checkbox"><span class="title">#17 / #19　空窗口、侧栏、视口的提示与落点一致</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>把 A 拖到空窗口，看到 Open 后松手，确认打开 A。再拖 C，在侧栏和视口间往返，提示分别为 Add to Workspace 和 Add &amp; Overlay。取消拖动后提示消失，工作区不变。</li>
+      <li>把 C 拖到侧栏，只加入 Added Files。再把 B 拖到侧栏，出现单独的文件夹组。两次都保留原活动点云和视角。</li>
+      <li>把 C 再拖到视口，切入 Overlay，C 可见且列表无重复项。再把 B 拖到视口，确认组内点云叠加。可按 5 按点云着色，超出视野时按 ⇧F 查看全部。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-17-groups">
+  <input type="checkbox"><span class="title">#17 / #19　分组折叠、同名文件定位和刷新隔离</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>分别折叠、展开 A、B 和 Added Files。用 A、B 中两个同名文件测试，悬停文件名看到各自完整路径，右键 Show in Finder 分别选中正确文件。</li>
+      <li>仅在 A 中新增和删除非活动文件，按 ⌘R 刷新整个工作区。确认只有 A 的文件列表发生变化，B、Added Files 的内容及可见性保留，原活动点云不变。</li>
+      <li>另用 ⇧⌘O 单独打开 C，再把 A 拖到侧栏。确认 C 留在列表中，C 所在目录的其他文件没有被带进来。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-p0-overlay-refresh">
+  <input type="checkbox"><span class="title">P0　拖到视口的文件夹尚在扫描时刷新</span><span class="tag fixed">已修 · 待复测</span>
+  <div class="body">
+    <ol>
+      <li>打开 A，手动选转动中心并缩放。把含较多小点云的 B 拖到视口，扫描结束前连按两次 ⌘R。再开一轮，先往 A 写入新文件，随即拖 B 到视口，让自动刷新与扫描重叠。没遇到重叠时增大目录后重试。</li>
+      <li>两轮都应保留原活动点云和视角，B 中随拖放加入的点云可见。扫描结束后往 B 新增文件，再按 ⌘R，新文件只进列表，不自行叠加。</li>
+      <li>再用多个文件夹交替拖到视口和侧栏。扫描过程中手动隐藏一个已显示的图层并刷新，侧栏加入的组和手动隐藏的图层都不应被点亮。另起一轮在扫描结束前按 O 切回 Single 并刷新，结束后仍为 Single。</li>
+    </ol>
+  </div>
+</div>
+
+<h3>文件变化和自动刷新</h3>
+<p class="note">在 ⌘, ▸ Folder 切换 Refresh automatically when files change。下面的覆盖、删除和改指向用例各做两轮，先关闭自动刷新、每次变化后按 ⌘R，再打开自动刷新、全程不按 ⌘R。每轮开始前还原测试副本。</p>
+
+<div class="item" data-id="m7-15-continuous">
+  <input type="checkbox"><span class="title">#15　持续写入时，刷新不会一直等到停写</span><span class="tag todo">待测</span>
+  <div class="body">
+    <ol>
+      <li>打开本地 A，等初次扫描结束并开启自动刷新。每 0.2 秒放入一份完整的小 PCD，文件名递增，持续至少 6 秒。记录写入期间的列表更新和停写后的最终数量，确认中途有更新、结束后无遗漏。</li>
+      <li>空闲时从引擎收到本轮首个相关通知算起，静默 0.3 秒或持续变化满 2 秒即调度刷新。扫描中收到的变化等扫描结束后再补刷。FSEvents 投递、扫描和解码另需时间。观察列表可确认中途有更新，调度上限由 <code>Core/tests/test_settings.cpp</code> 的计时测试验证。</li>
+    </ol>
+  </div>
+</div>
+
+<div class="item" data-id="m7-20-added-refresh">
+  <input type="checkbox"><span class="title">#20　Added Files 覆盖、隐藏后更新和删除</span><span class="tag todo">待测</span>
+  <div class="body">打开 A，把 C 拖到视口。用点数和大小不同的有效文件覆盖 C，核对图形和点数都更新，原活动点云及视角不变。隐藏 C，再覆盖、刷新后重新显示，应看到最新内容。删除 C 后行和图层都消失，A 仍可用。</div>
+</div>
+
+<div class="item" data-id="m7-20-single-refresh">
+  <input type="checkbox"><span class="title">#15 / #20　单独打开的文件被覆盖或删除</span><span class="tag todo">待测</span>
+  <div class="body">⇧⌘O 只打开 C，双击一个点。用点数和大小不同的点云覆盖 C，确认视口和 Inspector 已更新，没有沿用旧点的拾取记录。再删除 C，确认列表与画面不残留旧点云，也没有自动打开同目录的其他文件。</div>
+</div>
+
+<div class="item" data-id="m7-20-symlink">
+  <input type="checkbox"><span class="title">#20　符号链接换目标后继续跟踪新文件</span><span class="tag todo">待测</span>
+  <div class="body">准备两个不同目录中的点云，均在工作区文件夹以外。用 <code>ln -s</code> 建立指向第一个文件的 <code>result.pcd</code>，拖到视口。用同名新链接替换它，指向第二个文件，确认图层更新且仍只有一行。再覆盖第二个文件，确认再次更新。重复拖入链接也不应增加重复行。</div>
+</div>
+
+<h3>拾取与内存</h3>
+
+<div class="item" data-id="m7-16-inspector">
+  <input type="checkbox"><span class="title">#16　Inspector 读取原始点记录和复制坐标</span><span class="tag todo">待测</span>
+  <div class="body">⌥⌘I 打开 Inspector。用含已知坐标和属性的 PCD、LAS 各试一次 P 点选和双击。出现 Reading source record… 时 Copy XYZ 应禁用。完成后核对 Source precision、Source Index、坐标和源文件已有的强度、颜色等字段。把 Copy XYZ 粘到文本中，确认按 X、Y、Z 顺序用逗号分隔，不带单位。</div>
+</div>
+
+<div class="item" data-id="m7-p0-compressed-picks">
+  <input type="checkbox"><span class="title">P0　大型压缩 PCD 连续拾取和切云</span><span class="tag fixed">已修 · 待复测</span>
+  <div class="body">
+    <ol>
+      <li>打开百万点以上的 <code>DATA binary_compressed</code> PCD。记录点数、文件大小、设置里的内存预算。打开 ⌥⌘P 性能面板和活动监视器，分别记录加载稳定后、单次拾取、连续拾取和停止后的内存。</li>
+      <li>先用能读出 Source precision 的预算，在不同位置快速双击 10 次以上，等读取结束，重复三轮。确认最终坐标对应最后一次拾取，内存峰值没有随次数持续叠加。读取中切到另一份点云，旧结果不能覆盖新选择。</li>
+      <li>降低预算到仍可显示点云、但不足以回读源记录的范围，重新打开后拾取。应提示 Display precision only (float32)，无卡死或持续读取。性能面板的预算与系统报告的进程内存分开记录。测完还原原设置。</li>
+    </ol>
+  </div>
 </div>
 
 </main>
