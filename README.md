@@ -14,8 +14,6 @@ coordinates.
 
 ![A city point cloud in RGB on the light canvas with the inspector open](docs/images/pointloom-light.png)
 
-> No release has been published yet. Version 0.1.0 is in final testing.
-
 ## Features
 
 - **Formats**: PCD (ascii, binary, binary_compressed) and LAS 1.2–1.4. LAZ
@@ -30,44 +28,74 @@ coordinates.
   on its source scan. Drop files or folders onto the window to add them.
 - **Colours**: height, intensity, RGB, label or one colour per cloud, with
   optional Eye-Dome Lighting on dark and light canvases.
-- **Inspector**: fields, header, coordinate system, load timings and the
-  full-precision coordinates of a picked point.
+- **Inspector**: view fields, the file header, coordinate system and load
+  timings. Pick a point to see its coordinates and source attributes. If the
+  source record cannot be read, the inspector labels the coordinates as
+  display precision only.
 
 ## Install
 
-PointLoom requires macOS 15 or later on Apple Silicon. It is mainly tested on
-macOS 26 and 27.
+PointLoom requires **Apple Silicon and macOS 15 or later**. Most testing
+takes place on macOS 26 and 27. On macOS 15, we have only verified that the
+app launches and opens a sample point cloud.
 
-1. Download `PointLoom-<version>-macOS-arm64.dmg` from
-   [Releases](https://github.com/HyperLambdaX/PointLoom/releases).
-2. Open the disk image and drag **PointLoom** into **Applications**.
-3. PointLoom is not notarized by Apple yet, so macOS blocks the first launch
-   of each version. Click **Done**, open **System Settings ▸ Privacy &
-   Security**, click **Open Anyway** next to the message about PointLoom and
-   confirm with your password. The button is there for about an hour.
+### Download and verify
+
+Download the disk image and its checksum from
+[GitHub Releases](https://github.com/HyperLambdaX/PointLoom/releases) into
+the same folder. For version 0.1.0, look for these two files.
+
+- `PointLoom-0.1.0-macOS-arm64.dmg`
+- `PointLoom-0.1.0-macOS-arm64.dmg.sha256`
+
+Before opening the disk image, run this command in that folder and check
+that it reports `OK`.
+
+```sh
+shasum -a 256 -c PointLoom-0.1.0-macOS-arm64.dmg.sha256
+```
+
+You can also use the [GitHub CLI](https://cli.github.com) to verify that
+this repository's GitHub Actions workflow built the disk image.
+
+```sh
+gh attestation verify PointLoom-0.1.0-macOS-arm64.dmg -R HyperLambdaX/PointLoom
+```
+
+If verification fails, stop and download the files again from GitHub Releases.
+
+### First launch
+
+PointLoom is signed ad hoc and has not been notarized by Apple. macOS may
+block the first launch. Only open the app if you trust its source.
+
+1. Open the verified disk image and drag **PointLoom** to **Applications**.
+   Wait for the copy to finish, then eject the disk image.
+2. Double-click **PointLoom** in **Applications**.
+3. If macOS blocks it, click **Done**. In **System Settings ▸ Privacy &
+   Security**, scroll down to **Security** and click **Open Anyway** next
+   to PointLoom. Confirm and authenticate if prompted. The button is
+   available for about an hour after the blocked launch.
 
 <details>
-<summary>Other ways to allow, verify and remove it</summary>
+<summary>Terminal alternative for a verified download</summary>
 
-Instead of step 3 you can clear the download quarantine flag in Terminal:
+After step 1 and before opening PointLoom, you can remove the download
+quarantine flag from this copy of the app. Only do this if you have verified
+the disk image and trust the download.
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/PointLoom.app
 ```
 
-Each release is built by GitHub Actions from its version tag. Check a
-download against its checksum and build provenance with the
-[GitHub CLI](https://cli.github.com):
-
-```sh
-shasum -a 256 -c PointLoom-<version>-macOS-arm64.dmg.sha256
-gh attestation verify PointLoom-<version>-macOS-arm64.dmg -R HyperLambdaX/PointLoom
-```
-
-To uninstall, move PointLoom to the Trash. Its settings can be removed with
-`defaults delete io.github.hyperlambdax.pointloom`.
+Then double-click **PointLoom** in **Applications**.
 
 </details>
+
+### Uninstall
+
+Quit PointLoom and move it to the Trash. To also remove its settings, run
+`defaults delete io.github.hyperlambdax.pointloom`.
 
 ## Keyboard and mouse
 
