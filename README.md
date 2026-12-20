@@ -1,18 +1,37 @@
-# PointLoom
+<p align="center">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="128" height="128" alt="PointLoom app icon">
+</p>
 
-[![CI](https://github.com/HyperLambdaX/PointLoom/actions/workflows/ci.yml/badge.svg)](https://github.com/HyperLambdaX/PointLoom/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<h1 align="center">PointLoom</h1>
 
-A lightweight, high-performance point cloud viewer for macOS.
+<p align="center">
+  <strong>Browse fast. Overlay to compare. Stay precise.</strong><br>
+  A lightweight, high-performance point cloud viewer for macOS.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-15%2B-000000?style=flat-square" alt="macOS 15 or later">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-000000?style=flat-square" alt="Apple Silicon, arm64">
+  <img src="https://img.shields.io/badge/formats-PCD%20%7C%20LAS-000000?style=flat-square" alt="Reads PCD and LAS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c9aff?style=flat-square" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/HyperLambdaX/PointLoom/releases/latest"><strong>Download</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#build-from-source"><strong>Build from source</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/HyperLambdaX/PointLoom/issues/new/choose"><strong>Report an issue</strong></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/pointloom-dark.png" alt="A suspension bridge point cloud coloured by height on the dark canvas">
+</p>
 
 Open a folder and flip through point clouds with ↑/↓ like photos in Finder,
 overlay an algorithm's output on the raw scan to compare them, and orbit the
 cloud you are looking at, even when clouds sit kilometres apart at UTM-scale
 coordinates.
-
-![A suspension bridge point cloud coloured by height on the dark canvas](docs/images/pointloom-dark.png)
-
-![A city point cloud in RGB on the light canvas with the inspector open](docs/images/pointloom-light.png)
 
 ## Features
 
@@ -32,6 +51,10 @@ coordinates.
   timings. Pick a point to see its coordinates and source attributes. If the
   source record cannot be read, the inspector labels the coordinates as
   display precision only.
+
+<p align="center">
+  <img src="docs/images/pointloom-light.png" alt="A city point cloud in RGB on the light canvas with the inspector open">
+</p>
 
 ## Install
 
